@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 
 import discord
@@ -91,6 +92,14 @@ class HayesBot(discord.Client):
                 "Failed to acknowledge message %s in channel %s",
                 message.id, message.channel.id,
             )
+
+    def _review_reason(self, message_id: str) -> str | None:
+        receipt = self.store.get_receipt(message_id)
+        if receipt is None:
+            return None
+        calculation = json.loads(receipt["calculation_json"])
+        reason = calculation.get("reason")
+        return str(reason) if reason else None
 
     async def on_raw_message_edit(self, payload: discord.RawMessageUpdateEvent) -> None:
         if str(payload.channel_id) not in self.processor.registered_channel_ids:
@@ -256,8 +265,11 @@ class HayesBot(discord.Client):
                 mention_author=False,
             )
         elif outcome is ProcessOutcome.REVIEW_REQUIRED:
+            reason = self._review_reason(str(message.id))
+            detail = f" Reason: {reason}" if reason else ""
             await message.reply(
-                "Receipt stored for audit, but admin review is required before reimbursement.",
+                f"⚠️ **INVALID FORMAT** — this receipt could not be processed "
+                f"automatically and has been stored for admin review.{detail}",
                 mention_author=False,
             )
 

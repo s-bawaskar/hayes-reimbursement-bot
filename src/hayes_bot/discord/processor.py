@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 
+from hayes_bot.calculation import CalculationStatus, calculate_receipt
 from hayes_bot.parsing import is_receipt_candidate, parse_receipt
 from hayes_bot.storage import ReceiptStore
 from hayes_bot.workflow import period_for_timestamp
@@ -54,6 +55,7 @@ class MessageProcessor:
             return ProcessOutcome.NOT_A_RECEIPT
 
         parsed = parse_receipt(event.content)
+        calculation = calculate_receipt(parsed)
         period = period_for_timestamp(event.created_at)
         period_id = self.store.create_period(
             period.starts_on.isoformat(), period.ends_on.isoformat()
@@ -66,13 +68,12 @@ class MessageProcessor:
             content=event.content,
             period_id=period_id,
             parsed=parsed,
+            calculation=calculation,
         )
-        if parsed.percentage_error is not None or parsed.reimbursement_percentage is None:
+        if calculation.status is CalculationStatus.REVIEW_REQUIRED:
             return ProcessOutcome.REVIEW_REQUIRED
-        if parsed.reimbursement_percentage != 100:
+        if calculation.status is CalculationStatus.INELIGIBLE_PERCENTAGE:
             return ProcessOutcome.INELIGIBLE
-        if not parsed.repair_lines:
-            return ProcessOutcome.REVIEW_REQUIRED
         return ProcessOutcome.APPROVAL_REQUIRED
 
     def process_deleted(self, message_id: str, channel_id: str) -> ProcessOutcome:

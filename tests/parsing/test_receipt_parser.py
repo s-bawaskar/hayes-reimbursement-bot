@@ -3,7 +3,19 @@ from decimal import Decimal
 import pytest
 
 from hayes_bot.calculation.models import RepairType, Severity
-from hayes_bot.parsing import parse_receipt
+from hayes_bot.parsing import is_receipt_candidate, parse_receipt
+
+LABELED_RECEIPT = """Vehicle Repair
+Customer: Ash Kozlovsky (CID 1073)
+Vehicle: Harlan Fallen Rider (07ZVR807)
+Subtotal: $640.00
+Discount: 100%
+Total: $0.00
+Profit: $-335.00
+Repairs:
+Engine: Minor ($350.00)
+Body: Minor ($290.00)
+By: @Hayes | Dino James"""
 
 SAMPLE_RECEIPT = """Michel Jackson (CID 1874)
 Paragon R (83FAY484)
@@ -119,3 +131,63 @@ def test_case_and_spacing_variation_is_supported() -> None:
     assert parsed.repair_lines[0].repair_type is RepairType.BODY
     assert parsed.repair_lines[0].severity is Severity.MODERATE
     assert parsed.repair_lines[0].quantity == 2
+
+
+def test_labeled_block_format_is_a_receipt_candidate() -> None:
+    assert is_receipt_candidate(LABELED_RECEIPT) is True
+
+
+def test_bare_repairs_header_with_no_items_is_still_a_candidate() -> None:
+    assert is_receipt_candidate("Vehicle Repair\nRepairs:\nBy: @Hayes | Dino James") is True
+
+
+def test_parses_labeled_block_receipt_format() -> None:
+    parsed = parse_receipt(LABELED_RECEIPT)
+
+    assert parsed.reimbursement_percentage == Decimal("100")
+    assert parsed.percentage_error is None
+    assert len(parsed.repair_lines) == 2
+    assert parsed.repair_lines[0].repair_type is RepairType.ENGINE
+    assert parsed.repair_lines[0].severity is Severity.MINOR
+    assert parsed.repair_lines[0].quantity == 1
+    assert parsed.repair_lines[0].customer_price_cents == 35000
+    assert parsed.repair_lines[1].repair_type is RepairType.BODY
+    assert parsed.repair_lines[1].severity is Severity.MINOR
+    assert parsed.repair_lines[1].customer_price_cents == 29000
+
+
+def test_labeled_block_stops_at_signature_line_not_a_repair_item() -> None:
+    parsed = parse_receipt(LABELED_RECEIPT)
+
+    # "By: @Hayes | Dino James" must not be treated as a third repair item.
+    assert len(parsed.repair_lines) == 2
+
+
+def test_labeled_block_without_severity_defaults_quantity_to_one() -> None:
+    parsed = parse_receipt("Discount: 100%\nRepairs:\nDoor: ($65.00)")
+
+    assert parsed.repair_lines[0].repair_type is RepairType.DOOR
+    assert parsed.repair_lines[0].severity is None
+    assert parsed.repair_lines[0].quantity == 1
+    assert parsed.repair_lines[0].customer_price_cents == 6500
+
+
+def test_labeled_block_unknown_repair_requires_review() -> None:
+    parsed = parse_receipt("Discount: 100%\nRepairs:\nSpoiler: Minor ($100.00)")
+
+    assert parsed.repair_lines == ()
+    assert "unknown repair" in parsed.percentage_error.lower()
+
+
+def test_labeled_block_malformed_item_requires_review() -> None:
+    parsed = parse_receipt("Discount: 100%\nRepairs:\n??? not a repair line")
+
+    assert parsed.repair_lines == ()
+    assert "unable to parse" in parsed.percentage_error.lower()
+
+
+def test_bare_repairs_header_with_no_following_lines_requires_review() -> None:
+    parsed = parse_receipt("Discount: 100%\nRepairs:")
+
+    assert parsed.repair_lines == ()
+    assert "repairs" in parsed.percentage_error.lower()
