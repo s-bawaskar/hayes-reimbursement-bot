@@ -1,0 +1,490 @@
+"""Live discord.py adapter for the tested HAYES message processor."""
+
+from __future__ import annotations
+
+import logging
+
+import discord
+from discord import app_commands
+
+from hayes_bot.config import Settings
+from hayes_bot.storage import ReceiptStore
+
+from .processor import MessageEvent, MessageProcessor, ProcessOutcome
+
+APPROVE_EMOJI = "\u2705"
+REJECT_EMOJI = "\u2757"
+
+logger = logging.getLogger(__name__)
+
+
+class HayesBot(discord.Client):
+    """Discord client that delegates reimbursement behavior to MessageProcessor."""
+
+    def __init__(self, settings: Settings, store: ReceiptStore) -> None:
+        intents = discord.Intents.default()
+        intents.message_content = True
+        intents.messages = True
+        super().__init__(intents=intents)
+        self.settings = settings
+        self.store = store
+        self.processor = MessageProcessor(store, settings.registered_channel_ids)
+        self.command_tree = app_commands.CommandTree(self)
+        self.command_tree.on_error = self._on_app_command_error
+        self._reconciled = False
+        self._register_commands()
+
+    async def setup_hook(self) -> None:
+        guild = discord.Object(id=self.settings.discord_guild_id)
+        self.command_tree.copy_global_to(guild=guild)
+        await self.command_tree.sync(guild=guild)
+
+    async def on_ready(self) -> None:
+        logger.info("Connected to Discord as %s", self.user)
+        if self._reconciled:
+            # on_ready can fire again after a gateway reconnect; only reconcile once.
+            return
+        self._reconciled = True
+        await self._reconcile_registered_channels()
+
+    async def on_error(self, event_method: str, /, *args: object, **kwargs: object) -> None:
+        logger.exception("Unhandled error in event handler %s", event_method)
+
+    async def _on_app_command_error(
+        self, interaction: discord.Interaction, error: app_commands.AppCommandError
+    ) -> None:
+        logger.exception(
+            "Slash command %s failed", getattr(interaction.command, "qualified_name", "?"),
+            exc_info=error,
+        )
+        message = "Something went wrong running that command. It has been logged."
+        try:
+            if interaction.response.is_done():
+                await interaction.followup.send(message, ephemeral=True)
+            else:
+                await interaction.response.send_message(message, ephemeral=True)
+        except discord.HTTPException:
+            logger.exception("Failed to report slash command error back to the user")
+
+    async def on_message(self, message: discord.Message) -> None:
+        if message.author.bot:
+            return
+        outcome = self.processor.process_created_or_edited(
+            MessageEvent(
+                message_id=str(message.id),
+                channel_id=str(message.channel.id),
+                author_id=str(message.author.id),
+                created_at=message.created_at,
+                content=message.content,
+            )
+        )
+        if outcome in (ProcessOutcome.IGNORED_CHANNEL, ProcessOutcome.NOT_A_RECEIPT):
+            return
+        logger.info(
+            "Processed message %s in channel %s: %s",
+            message.id, message.channel.id, outcome.value,
+        )
+        try:
+            await self._acknowledge(message, outcome)
+        except discord.HTTPException:
+            logger.exception(
+                "Failed to acknowledge message %s in channel %s",
+                message.id, message.channel.id,
+            )
+
+    async def on_raw_message_edit(self, payload: discord.RawMessageUpdateEvent) -> None:
+        if str(payload.channel_id) not in self.processor.registered_channel_ids:
+            return
+        channel = self.get_channel(payload.channel_id)
+        if channel is None or not hasattr(channel, "fetch_message"):
+            return
+        try:
+            message = await channel.fetch_message(payload.message_id)
+        except discord.NotFound:
+            return
+        except discord.HTTPException:
+            logger.exception("Failed to fetch edited message %s", payload.message_id)
+            return
+        if message.author.bot:
+            return
+        outcome = self.processor.process_created_or_edited(
+            MessageEvent(
+                message_id=str(message.id),
+                channel_id=str(message.channel.id),
+                author_id=str(message.author.id),
+                created_at=message.created_at,
+                content=message.content,
+            )
+        )
+        logger.info(
+            "Processed edited message %s in channel %s: %s",
+            message.id, message.channel.id, outcome.value,
+        )
+
+    async def on_raw_message_delete(self, payload: discord.RawMessageDeleteEvent) -> None:
+        outcome = self.processor.process_deleted(str(payload.message_id), str(payload.channel_id))
+        logger.info(
+            "Processed deleted message %s in channel %s: %s",
+            payload.message_id, payload.channel_id, outcome.value,
+        )
+
+    async def on_raw_reaction_add(self, payload: discord.RawReactionActionEvent) -> None:
+        """Use admin reactions as the quick approval/rejection workflow."""
+        if payload.user_id == self.user.id:
+            return
+        if str(payload.channel_id) not in self.processor.registered_channel_ids:
+            return
+        if payload.member is None or not self._member_is_admin(payload.member):
+            return
+
+        emoji = str(payload.emoji)
+        message_id = str(payload.message_id)
+        try:
+            if emoji == APPROVE_EMOJI:
+                await self._approve_from_reaction(payload, message_id)
+            elif emoji == REJECT_EMOJI:
+                await self._reject_from_reaction(payload, message_id)
+        except ValueError as error:
+            logger.warning("Reaction approval/rejection rejected: %s", error)
+            await self._notify_channel(payload.channel_id, str(error))
+
+    async def _approve_from_reaction(
+        self, payload: discord.RawReactionActionEvent, message_id: str
+    ) -> None:
+        amount = self.store.approve_receipt(message_id, str(payload.user_id))
+        logger.info(
+            "Receipt %s approved by %s for $%.2f", message_id, payload.user_id, amount / 100
+        )
+        await self._notify_channel(
+            payload.channel_id,
+            f"Receipt approved by <@{payload.user_id}>: ${amount / 100:.2f} "
+            "added to the weekly total.",
+        )
+
+    async def _reject_from_reaction(
+        self, payload: discord.RawReactionActionEvent, message_id: str
+    ) -> None:
+        self.store.reject_receipt(
+            message_id,
+            actor_id=str(payload.user_id),
+            reason="Rejected by administrator reaction",
+        )
+        logger.info("Receipt %s rejected by %s", message_id, payload.user_id)
+        await self._notify_channel(
+            payload.channel_id,
+            f"Receipt rejected by <@{payload.user_id}> and excluded from reimbursement.",
+        )
+
+    async def _notify_channel(self, channel_id: int, content: str) -> None:
+        """Best-effort channel message; the underlying DB change already succeeded."""
+        channel = self.get_channel(channel_id)
+        if channel is None or not hasattr(channel, "send"):
+            return
+        try:
+            await channel.send(content)
+        except discord.HTTPException:
+            logger.exception("Failed to send notification to channel %s", channel_id)
+
+    async def _reconcile_registered_channels(self) -> None:
+        logger.info(
+            "Starting startup reconciliation for %d channel(s)",
+            len(self.processor.registered_channel_ids),
+        )
+        for channel_id in self.processor.registered_channel_ids:
+            channel = self.get_channel(int(channel_id))
+            if channel is None or not hasattr(channel, "history"):
+                logger.warning("Skipping reconciliation for unavailable channel %s", channel_id)
+                continue
+            processed = 0
+            try:
+                async for message in channel.history(limit=self.settings.hayes_reconcile_limit):
+                    if message.author.bot:
+                        continue
+                    self.processor.process_created_or_edited(
+                        MessageEvent(
+                            message_id=str(message.id),
+                            channel_id=str(message.channel.id),
+                            author_id=str(message.author.id),
+                            created_at=message.created_at,
+                            content=message.content,
+                        )
+                    )
+                    processed += 1
+            except discord.HTTPException:
+                logger.exception("Reconciliation failed for channel %s", channel_id)
+                continue
+            logger.info("Reconciled %d message(s) in channel %s", processed, channel_id)
+        logger.info("Startup reconciliation complete")
+
+    async def _acknowledge(
+        self, message: discord.Message, outcome: ProcessOutcome
+    ) -> None:
+        if outcome is ProcessOutcome.STORED:
+            await message.reply(
+                "Receipt recorded and added to the weekly total.", mention_author=False
+            )
+        elif outcome is ProcessOutcome.INELIGIBLE:
+            await message.reply(
+                "Receipt stored for audit, but it is ineligible because reimbursement "
+                "is not exactly 100%.",
+                mention_author=False,
+            )
+        elif outcome is ProcessOutcome.APPROVAL_REQUIRED:
+            await message.add_reaction(APPROVE_EMOJI)
+            await message.add_reaction(REJECT_EMOJI)
+            await message.reply(
+                "Receipt calculated and queued for admin approval. React with ✅ to approve "
+                "or ❗ to reject. It is not in the total yet.",
+                mention_author=False,
+            )
+        elif outcome is ProcessOutcome.REVIEW_REQUIRED:
+            await message.reply(
+                "Receipt stored for audit, but admin review is required before reimbursement.",
+                mention_author=False,
+            )
+
+    def _register_commands(self) -> None:
+        group = app_commands.Group(
+            name="reimbursement", description="HAYES reimbursement tools"
+        )
+
+        @group.command(
+            name="status", description="Show this ticket's reimbursement total so far"
+        )
+        async def status(interaction: discord.Interaction) -> None:
+            if not self._is_allowed_guild(interaction):
+                await interaction.response.send_message(
+                    "This command is not available here.", ephemeral=True
+                )
+                return
+            if interaction.channel_id is None:
+                await interaction.response.send_message(
+                    "This command must be used inside a ticket channel.", ephemeral=True
+                )
+                return
+            channel_id = str(interaction.channel_id)
+            finalization = self.store.get_ticket_finalization(channel_id)
+            ticket_status = finalization["status"] if finalization is not None else "OPEN"
+            embed = discord.Embed(title="HAYES VIP REIMBURSEMENT", colour=0x2ECC71)
+            embed.add_field(
+                name="Receipts", value=str(self.store.ticket_receipt_count(channel_id))
+            )
+            embed.add_field(
+                name="Current reimbursement",
+                value=f"${self.store.ticket_total_cents(channel_id) / 100:.2f}",
+            )
+            embed.add_field(name="Status", value=ticket_status)
+            if finalization is not None and finalization["status"] == "FINALIZED":
+                embed.add_field(
+                    name="Payment", value="Paid" if finalization["paid"] else "Not yet paid"
+                )
+            await interaction.response.send_message(embed=embed, ephemeral=True)
+
+        @group.command(
+            name="unresolved",
+            description="List receipts blocking reimbursement finalization",
+        )
+        async def unresolved(interaction: discord.Interaction) -> None:
+            if not self._is_admin(interaction):
+                await interaction.response.send_message(
+                    "Administrator permission required.", ephemeral=True
+                )
+                return
+            rows = self.store.unresolved_receipts()
+            if not rows:
+                await interaction.response.send_message(
+                    "No unresolved receipts found.", ephemeral=True
+                )
+                return
+            lines = ["**Unresolved receipts:**"]
+            for row in rows[:20]:
+                link = (
+                    f"https://discord.com/channels/{self.settings.discord_guild_id}/"
+                    f"{row['channel_id']}/{row['message_id']}"
+                )
+                owner = row["employee_name"] or "Unregistered ticket"
+                lines.append(
+                    f"- [{owner}](<{link}>) | `{row['status']}` | [open receipt](<{link}>)"
+                )
+            if len(rows) > 20:
+                lines.append(f"...and {len(rows) - 20} more.")
+            await interaction.response.send_message("\n".join(lines), ephemeral=True)
+
+        @group.command(
+            name="reset",
+            description="Delete all receipt data while preserving ticket registrations",
+        )
+        @app_commands.describe(confirm="Must be true to permanently delete receipt data")
+        async def reset(interaction: discord.Interaction, confirm: bool = False) -> None:
+            if not self._is_admin(interaction):
+                await interaction.response.send_message(
+                    "Administrator permission required.", ephemeral=True
+                )
+                return
+            if not confirm:
+                await interaction.response.send_message(
+                    "Nothing was deleted. Run `/reimbursement reset confirm:true` to start fresh.",
+                    ephemeral=True,
+                )
+                return
+            self.store.reset_receipt_data()
+            await interaction.response.send_message(
+                "Receipt data, periods, versions, and audit history were deleted. "
+                "Registered tickets were preserved.",
+                ephemeral=True,
+            )
+
+        @group.command(
+            name="register",
+            description="Register this Ticket King channel for reimbursement tracking",
+        )
+        @app_commands.describe(
+            cid="Employee CID shown on the receipt",
+        )
+        async def register(interaction: discord.Interaction, cid: str) -> None:
+            if not self._is_admin(interaction):
+                await interaction.response.send_message(
+                    "Administrator permission required.", ephemeral=True
+                )
+                return
+            if interaction.channel_id is None or interaction.guild_id is None:
+                await interaction.response.send_message(
+                    "This command must be used inside a server ticket channel.",
+                    ephemeral=True,
+                )
+                return
+            try:
+                channel_name = getattr(interaction.channel, "name", "Unknown employee")
+                self.store.register_ticket(
+                    channel_id=str(interaction.channel_id),
+                    guild_id=str(interaction.guild_id),
+                    employee_name=channel_name,
+                    cid=cid,
+                    registered_by=str(interaction.user.id),
+                )
+            except ValueError as error:
+                await interaction.response.send_message(str(error), ephemeral=True)
+                return
+            await interaction.response.send_message(
+                f"This ticket is now registered as {channel_name} (CID {cid.strip()}).",
+                ephemeral=True,
+            )
+
+        @group.command(
+            name="finalize",
+            description="Finalize this ticket whenever it is ready to be paid out",
+        )
+        @app_commands.describe(
+            paid="Has the employee already been paid out in-game?",
+            confirm="Must be true to finalize; leave false to preview first",
+        )
+        async def finalize(
+            interaction: discord.Interaction, paid: bool, confirm: bool = False
+        ) -> None:
+            if not self._is_admin(interaction):
+                await interaction.response.send_message(
+                    "Administrator permission required.", ephemeral=True
+                )
+                return
+            if interaction.channel_id is None:
+                await interaction.response.send_message(
+                    "This command must be used inside a ticket channel.", ephemeral=True
+                )
+                return
+            channel_id = str(interaction.channel_id)
+            if not confirm:
+                unresolved_count = sum(
+                    1
+                    for row in self.store.unresolved_receipts()
+                    if row["channel_id"] == channel_id
+                )
+                payment_text = "paid" if paid else "not yet paid"
+                preview = (
+                    f"This will finalize the ticket with "
+                    f"{self.store.ticket_receipt_count(channel_id)} receipts totaling "
+                    f"${self.store.ticket_total_cents(channel_id) / 100:.2f}, and mark it "
+                    f"as **{payment_text}**."
+                )
+                if unresolved_count:
+                    preview += (
+                        f" It still has {unresolved_count} unresolved receipt(s) that must "
+                        "be approved or rejected first."
+                    )
+                preview += (
+                    f"\nRun `/reimbursement finalize paid:{str(paid).lower()} confirm:true` "
+                    "to proceed."
+                )
+                await interaction.response.send_message(preview, ephemeral=True)
+                return
+            try:
+                total_cents = self.store.finalize_ticket(
+                    channel_id, str(interaction.user.id), paid=paid
+                )
+            except ValueError as error:
+                await interaction.response.send_message(str(error), ephemeral=True)
+                return
+            payment_text = "paid" if paid else "not yet paid"
+            await interaction.response.send_message(
+                f"Ticket finalized: ${total_cents / 100:.2f} total, marked as {payment_text}.",
+                ephemeral=True,
+            )
+
+        @group.command(name="approve", description="Approve a calculated receipt")
+        @app_commands.describe(message_id="Discord message ID of the receipt")
+        async def approve(interaction: discord.Interaction, message_id: str) -> None:
+            if not self._is_admin(interaction):
+                await interaction.response.send_message(
+                    "Administrator permission required.", ephemeral=True
+                )
+                return
+            try:
+                amount = self.store.approve_receipt(message_id, str(interaction.user.id))
+            except ValueError as error:
+                await interaction.response.send_message(str(error), ephemeral=True)
+                return
+            await interaction.response.send_message(
+                f"Receipt approved: ${amount / 100:.2f} added to the weekly total.",
+                ephemeral=True,
+            )
+
+        @group.command(name="reject", description="Reject a calculated receipt")
+        @app_commands.describe(
+            message_id="Discord message ID of the receipt", reason="Reason for rejection"
+        )
+        async def reject(
+            interaction: discord.Interaction, message_id: str, reason: str
+        ) -> None:
+            if not self._is_admin(interaction):
+                await interaction.response.send_message(
+                    "Administrator permission required.", ephemeral=True
+                )
+                return
+            try:
+                self.store.reject_receipt(message_id, str(interaction.user.id), reason)
+            except ValueError as error:
+                await interaction.response.send_message(str(error), ephemeral=True)
+                return
+            await interaction.response.send_message(
+                "Receipt rejected and excluded from reimbursement.", ephemeral=True
+            )
+
+        self.command_tree.add_command(group)
+
+    def _is_allowed_guild(self, interaction: discord.Interaction) -> bool:
+        return interaction.guild_id == self.settings.discord_guild_id
+
+    def _is_admin(self, interaction: discord.Interaction) -> bool:
+        if (
+            not self._is_allowed_guild(interaction)
+            or not isinstance(interaction.user, discord.Member)
+        ):
+            return False
+        return self._member_is_admin(interaction.user)
+
+    def _member_is_admin(self, member: discord.Member) -> bool:
+        return any(role.id == self.settings.discord_admin_role_id for role in member.roles)
+
+
+
+def create_bot(settings: Settings) -> HayesBot:
+    return HayesBot(settings, ReceiptStore(settings.hayes_database_path))

@@ -1,0 +1,121 @@
+from decimal import Decimal
+
+import pytest
+
+from hayes_bot.calculation.models import RepairType, Severity
+from hayes_bot.parsing import parse_receipt
+
+SAMPLE_RECEIPT = """Michel Jackson (CID 1874)
+Paragon R (83FAY484)
+Repairs: Body(Min) x1 $260, Win x3 $180
+Sub $440 -100% ($440)
+Total: $0"""
+
+
+def test_parses_first_supplied_receipt() -> None:
+    parsed = parse_receipt(SAMPLE_RECEIPT)
+
+    assert parsed.reimbursement_percentage == Decimal("100")
+    assert len(parsed.repair_lines) == 2
+    assert parsed.repair_lines[0].repair_type is RepairType.BODY
+    assert parsed.repair_lines[0].severity is Severity.MINOR
+    assert parsed.repair_lines[0].quantity == 1
+    assert parsed.repair_lines[0].customer_price_cents == 26000
+    assert parsed.repair_lines[1].repair_type is RepairType.WINDOW
+    assert parsed.repair_lines[1].quantity == 3
+    assert parsed.repair_lines[1].customer_price_cents == 18000
+
+
+def test_parses_second_supplied_receipt_without_using_customer_prices() -> None:
+    parsed = parse_receipt(
+        """Repairs: Engine(Mod) x1 $495, Body(Mod) x1 $395, Door x1 $100, Oil x1 $750
+        Sub $1740 -100% ($1740)"""
+    )
+
+    assert parsed.reimbursement_percentage == Decimal("100")
+    assert [item.repair_type for item in parsed.repair_lines] == [
+        RepairType.ENGINE,
+        RepairType.BODY,
+        RepairType.DOOR,
+        RepairType.MOTOR_OIL,
+    ]
+    assert [item.customer_price_cents for item in parsed.repair_lines] == [
+        49500,
+        39500,
+        10000,
+        75000,
+    ]
+
+
+@pytest.mark.parametrize("discount", ["-100%", "100%", "-100.0%", "  -100 %"])
+def test_normalizes_exact_100_percent(discount: str) -> None:
+    parsed = parse_receipt(f"Repairs: Door x1\nSub $1 {discount} ($1)")
+
+    assert parsed.reimbursement_percentage == Decimal("100")
+    assert parsed.percentage_error is None
+
+
+@pytest.mark.parametrize("discount", ["-75%", "-50%", "-25%", "75%"])
+def test_parses_non_100_percent_for_engine_eligibility_gate(discount: str) -> None:
+    parsed = parse_receipt(f"Repairs: Door x1\nSub $1 {discount} ($1)")
+
+    assert parsed.reimbursement_percentage < 100
+    assert parsed.percentage_error is None
+
+
+def test_missing_percentage_requires_review() -> None:
+    parsed = parse_receipt("Repairs: Door x1\nSub $65")
+
+    assert parsed.reimbursement_percentage is None
+    assert parsed.repair_lines == ()
+    assert parsed.percentage_error is not None
+
+
+def test_malformed_percentage_requires_review() -> None:
+    parsed = parse_receipt("Repairs: Door x1\nSub $65 -one hundred% ($65)")
+
+    assert parsed.reimbursement_percentage is None
+    assert parsed.percentage_error is not None
+
+
+def test_unknown_repair_requires_review() -> None:
+    parsed = parse_receipt("Repairs: Spoiler x1 $100\nSub $100 -100% ($100)")
+
+    assert parsed.repair_lines == ()
+    assert "unknown repair" in parsed.percentage_error.lower()
+
+
+def test_unknown_severity_requires_review() -> None:
+    parsed = parse_receipt("Repairs: Engine(Catastrophic) x1\nSub $100 -100% ($100)")
+
+    assert parsed.repair_lines == ()
+    assert "unknown severity" in parsed.percentage_error.lower()
+
+
+def test_missing_repairs_line_requires_review() -> None:
+    parsed = parse_receipt("Customer\nSub $100 -100% ($100)")
+
+    assert parsed.repair_lines == ()
+    assert "repairs" in parsed.percentage_error.lower()
+
+
+def test_malformed_repair_item_requires_review() -> None:
+    parsed = parse_receipt("Repairs: Body(Min) ???\nSub $100 -100% ($100)")
+
+    assert parsed.repair_lines == ()
+    assert parsed.percentage_error is not None
+
+
+def test_radiator_is_parsed_for_audit_and_left_to_engine_exclusion() -> None:
+    parsed = parse_receipt("Repairs: Radiator x4 $1000\nSub $1000 -100% ($1000)")
+
+    assert parsed.repair_lines[0].repair_type is RepairType.RADIATOR
+    assert parsed.repair_lines[0].quantity == 4
+
+
+def test_case_and_spacing_variation_is_supported() -> None:
+    parsed = parse_receipt("repairs: body ( mod ) X 2 $999\nsub -100% ($1)")
+
+    assert parsed.repair_lines[0].repair_type is RepairType.BODY
+    assert parsed.repair_lines[0].severity is Severity.MODERATE
+    assert parsed.repair_lines[0].quantity == 2

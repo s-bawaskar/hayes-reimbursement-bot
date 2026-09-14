@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hayes-vip-reimbursement"
+version = "0.1.0"
+description = "Auditable HAYES VIP reimbursement workflow for Discord"
+requires-python = ">=3.12"
+dependencies = [
+    "discord.py>=2.4,<3",
+    "pydantic>=2.7,<3",
+    "pydantic-settings>=2.2,<3",
+    "tzdata>=2024.1",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8,<9",
+    "pytest-cov>=5,<6",
+    "ruff>=0.6,<1",
+]
+
+[project.scripts]
+hayes-bot = "hayes_bot.main:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--strict-markers"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP"]
