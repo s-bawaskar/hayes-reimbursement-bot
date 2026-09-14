@@ -178,7 +178,8 @@ Completed:
 - Mandatory admin review: calculated receipts remain pending at `$0` until approved.
 - Reaction review: admins can use ✅ to approve or ❗ to reject a pending receipt.
 - Live `discord.py` client with raw edit/delete recovery and bounded startup reconciliation.
-- Protected `/reimbursement status`, `/reimbursement approve`, `/reimbursement reject`, and `/reimbursement finalize` slash commands.
+- Protected `/reimbursement status`, `/reimbursement approve`, `/reimbursement reject`, `/reimbursement finalize`, `/reimbursement add`, and `/reimbursement subtract` slash commands.
+- Manual `/reimbursement add` / `/reimbursement subtract` adjustments (with a required reason) for corrections that fall outside normal receipt processing, fully audited and blocked once a ticket is finalized.
 - VPS deployment templates with a restricted `systemd` service and verified daily SQLite backups.
 - 84 independent unit tests covering calculation, parser, persistence, workflow, and adapter rules.
 

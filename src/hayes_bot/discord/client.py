@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+from decimal import Decimal
 
 import discord
 from discord import app_commands
@@ -107,6 +108,46 @@ class HayesBot(discord.Client):
         calculation = json.loads(receipt["calculation_json"])
         reason = calculation.get("reason")
         return str(reason) if reason else None
+
+    async def _apply_adjustment(
+        self, interaction: discord.Interaction, amount: float, reason: str, *, subtract: bool
+    ) -> None:
+        if not self._is_admin(interaction):
+            await interaction.response.send_message(
+                "Administrator permission required.", ephemeral=True
+            )
+            return
+        if interaction.channel_id is None:
+            await interaction.response.send_message(
+                "This command must be used inside a ticket channel.", ephemeral=True
+            )
+            return
+        if amount <= 0:
+            await interaction.response.send_message(
+                "Amount must be a positive number.", ephemeral=True
+            )
+            return
+        channel_id = str(interaction.channel_id)
+        amount_cents = int((Decimal(str(amount)) * 100).to_integral_value())
+        if subtract:
+            amount_cents = -amount_cents
+        try:
+            self.store.add_adjustment(
+                channel_id, amount_cents, reason, str(interaction.user.id)
+            )
+        except ValueError as error:
+            await interaction.response.send_message(str(error), ephemeral=True)
+            return
+        new_total = self.store.ticket_total_cents(channel_id)
+        verb = "Subtracted" if subtract else "Added"
+        logger.info(
+            "Ticket %s adjusted by %s%.2f (%s) by %s",
+            channel_id, "-" if subtract else "+", amount, reason, interaction.user.id,
+        )
+        await interaction.response.send_message(
+            f"{verb} ${amount:.2f} ({reason}). New total: ${new_total / 100:.2f}.",
+            ephemeral=True,
+        )
 
     async def on_raw_message_edit(self, payload: discord.RawMessageUpdateEvent) -> None:
         if str(payload.channel_id) not in self.processor.registered_channel_ids:
@@ -335,12 +376,37 @@ class HayesBot(discord.Client):
                 name="Current reimbursement",
                 value=f"${self.store.ticket_total_cents(channel_id) / 100:.2f}",
             )
+            adjustments_cents = self.store.ticket_adjustments_total_cents(channel_id)
+            if adjustments_cents:
+                embed.add_field(
+                    name="Manual adjustments", value=f"${adjustments_cents / 100:+.2f}"
+                )
             embed.add_field(name="Status", value=ticket_status)
             if finalization is not None and finalization["status"] == "FINALIZED":
                 embed.add_field(
                     name="Payment", value="Paid" if finalization["paid"] else "Not yet paid"
                 )
             await interaction.response.send_message(embed=embed, ephemeral=True)
+
+        @group.command(
+            name="add", description="Manually add an amount to this ticket's total"
+        )
+        @app_commands.describe(
+            amount="Dollar amount to add (e.g. 50 or 12.50)",
+            reason="Why this adjustment is being made",
+        )
+        async def add(interaction: discord.Interaction, amount: float, reason: str) -> None:
+            await self._apply_adjustment(interaction, amount, reason, subtract=False)
+
+        @group.command(
+            name="subtract", description="Manually subtract an amount from this ticket's total"
+        )
+        @app_commands.describe(
+            amount="Dollar amount to subtract (e.g. 50 or 12.50)",
+            reason="Why this adjustment is being made",
+        )
+        async def subtract(interaction: discord.Interaction, amount: float, reason: str) -> None:
+            await self._apply_adjustment(interaction, amount, reason, subtract=True)
 
         @group.command(
             name="unresolved",

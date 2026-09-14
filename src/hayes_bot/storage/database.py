@@ -46,6 +46,15 @@ CREATE TABLE IF NOT EXISTS ticket_finalizations (
     finalized_at TEXT
 );
 
+CREATE TABLE IF NOT EXISTS ticket_adjustments (
+    id INTEGER PRIMARY KEY,
+    channel_id TEXT NOT NULL,
+    amount_cents INTEGER NOT NULL,
+    reason TEXT NOT NULL,
+    actor_id TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS receipts (
     id INTEGER PRIMARY KEY,
     message_id TEXT NOT NULL UNIQUE,
@@ -89,6 +98,7 @@ CREATE INDEX IF NOT EXISTS idx_receipts_period ON receipts(period_id);
 CREATE INDEX IF NOT EXISTS idx_receipts_channel ON receipts(channel_id);
 CREATE INDEX IF NOT EXISTS idx_receipt_versions_receipt ON receipt_versions(receipt_id);
 CREATE INDEX IF NOT EXISTS idx_audit_events_period ON audit_events(period_id);
+CREATE INDEX IF NOT EXISTS idx_ticket_adjustments_channel ON ticket_adjustments(channel_id);
 """
 
 
@@ -545,6 +555,7 @@ class ReceiptStore:
             connection.execute("DELETE FROM receipt_versions")
             connection.execute("DELETE FROM receipts")
             connection.execute("DELETE FROM ticket_finalizations")
+            connection.execute("DELETE FROM ticket_adjustments")
             connection.execute("DELETE FROM periods")
 
     def period_total_cents(self, period_id: int) -> int:
@@ -577,7 +588,7 @@ class ReceiptStore:
             (channel_id,),
         ).fetchone()
         assert row is not None
-        return int(row["total"])
+        return int(row["total"]) + self.ticket_adjustments_total_cents(channel_id)
 
     def ticket_receipt_count(self, channel_id: str) -> int:
         row = self._connection.execute(
@@ -586,6 +597,62 @@ class ReceiptStore:
         ).fetchone()
         assert row is not None
         return int(row["count"])
+
+    def add_adjustment(
+        self, channel_id: str, amount_cents: int, reason: str, actor_id: str
+    ) -> int:
+        """Manually add (positive) or subtract (negative) cents from a ticket's total."""
+        reason = reason.strip()
+        if not reason:
+            raise ValueError("A reason is required for a manual adjustment")
+        if amount_cents == 0:
+            raise ValueError("Adjustment amount must not be zero")
+        now = datetime.now().astimezone().isoformat()
+        with self._transaction() as connection:
+            finalization = connection.execute(
+                "SELECT status FROM ticket_finalizations WHERE channel_id = ?",
+                (channel_id,),
+            ).fetchone()
+            if finalization is not None and finalization["status"] != "OPEN":
+                raise ValueError("Cannot adjust a finalized ticket")
+            cursor = connection.execute(
+                """
+                INSERT INTO ticket_adjustments (
+                    channel_id, amount_cents, reason, actor_id, created_at
+                ) VALUES (?, ?, ?, ?, ?)
+                """,
+                (channel_id, amount_cents, reason, actor_id, now),
+            )
+            adjustment_id = int(cursor.lastrowid)
+            self._audit(
+                connection,
+                event_type="ticket_adjusted",
+                actor_id=actor_id,
+                receipt_id=None,
+                period_id=None,
+                details={
+                    "channel_id": channel_id,
+                    "amount_cents": amount_cents,
+                    "reason": reason,
+                },
+                created_at=now,
+            )
+            return adjustment_id
+
+    def ticket_adjustments(self, channel_id: str) -> list[sqlite3.Row]:
+        return self._connection.execute(
+            "SELECT * FROM ticket_adjustments WHERE channel_id = ? ORDER BY id",
+            (channel_id,),
+        ).fetchall()
+
+    def ticket_adjustments_total_cents(self, channel_id: str) -> int:
+        row = self._connection.execute(
+            "SELECT COALESCE(SUM(amount_cents), 0) AS total FROM ticket_adjustments "
+            "WHERE channel_id = ?",
+            (channel_id,),
+        ).fetchone()
+        assert row is not None
+        return int(row["total"])
 
     @contextmanager
     def _transaction(self) -> Iterator[sqlite3.Connection]:

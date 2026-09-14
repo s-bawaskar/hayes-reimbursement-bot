@@ -478,3 +478,83 @@ def test_reset_deletes_receipt_data_but_preserves_registered_tickets(tmp_path) -
     assert store.get_period(period_id) is None
     assert store.get_registered_ticket("channel-1") is not None
     store.close()
+
+
+def test_manual_adjustment_adds_to_ticket_total(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+
+    adjustment_id = store.add_adjustment("channel-1", 5000, "Bonus for extra work", "admin-1")
+
+    assert adjustment_id > 0
+    assert store.ticket_total_cents("channel-1") == 5000
+    assert store.ticket_adjustments_total_cents("channel-1") == 5000
+    adjustments = store.ticket_adjustments("channel-1")
+    assert len(adjustments) == 1
+    assert adjustments[0]["amount_cents"] == 5000
+    assert adjustments[0]["reason"] == "Bonus for extra work"
+    assert adjustments[0]["actor_id"] == "admin-1"
+    store.close()
+
+
+def test_manual_adjustment_can_subtract_via_negative_amount(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    period_id = store.create_period("2026-09-14", "2026-09-20")
+    store.save_receipt(
+        message_id="message-1",
+        channel_id="channel-1",
+        author_id="author-1",
+        message_created_at="2026-09-14T12:00:00+05:30",
+        content="Repairs: Door x1 -100%",
+        period_id=period_id,
+        parsed=parsed_receipt(RepairLine(RepairType.DOOR)),
+    )
+    store.approve_receipt("message-1", actor_id="admin-1")
+
+    store.add_adjustment("channel-1", -1000, "Correction for duplicate material", "admin-1")
+
+    assert store.ticket_total_cents("channel-1") == 6500 - 1000
+    store.close()
+
+
+def test_manual_adjustment_requires_a_reason_and_nonzero_amount(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+
+    try:
+        store.add_adjustment("channel-1", 1000, "  ", "admin-1")
+    except ValueError as error:
+        assert "reason" in str(error).lower()
+    else:
+        raise AssertionError("A blank reason should be rejected")
+
+    try:
+        store.add_adjustment("channel-1", 0, "No-op", "admin-1")
+    except ValueError as error:
+        assert "zero" in str(error).lower()
+    else:
+        raise AssertionError("A zero-amount adjustment should be rejected")
+    store.close()
+
+
+def test_manual_adjustment_blocked_on_finalized_ticket(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    store.finalize_ticket("channel-1", "admin-1", paid=True)
+
+    try:
+        store.add_adjustment("channel-1", 1000, "Too late", "admin-1")
+    except ValueError as error:
+        assert "finalized" in str(error).lower()
+    else:
+        raise AssertionError("Adjustments must not be allowed on a finalized ticket")
+    store.close()
+
+
+def test_reset_clears_manual_adjustments(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    store.add_adjustment("channel-1", 1000, "Bonus", "admin-1")
+
+    store.reset_receipt_data()
+
+    assert store.ticket_adjustments("channel-1") == []
+    assert store.ticket_total_cents("channel-1") == 0
+    store.close()
+    store.close()
