@@ -520,13 +520,13 @@ class HayesBot(discord.Client):
                 )
                 return
             channel_id = str(interaction.channel_id)
+            payment_text = "paid" if paid else "not yet paid"
             if not confirm:
                 unresolved_count = sum(
                     1
                     for row in self.store.unresolved_receipts()
                     if row["channel_id"] == channel_id
                 )
-                payment_text = "paid" if paid else "not yet paid"
                 preview = (
                     f"This will finalize the ticket with "
                     f"{self.store.ticket_receipt_count(channel_id)} receipts totaling "
@@ -551,7 +551,6 @@ class HayesBot(discord.Client):
             except ValueError as error:
                 await interaction.response.send_message(str(error), ephemeral=True)
                 return
-            payment_text = "paid" if paid else "not yet paid"
             await interaction.response.send_message(
                 f"Ticket finalized: ${total_cents / 100:.2f} total, marked as {payment_text}.",
                 ephemeral=True,
@@ -611,7 +610,6 @@ class HayesBot(discord.Client):
 
     def _member_is_admin(self, member: discord.Member) -> bool:
         return any(role.id == self.settings.discord_admin_role_id for role in member.roles)
-
 
 
 def create_bot(settings: Settings) -> HayesBot:

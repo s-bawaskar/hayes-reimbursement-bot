@@ -16,10 +16,6 @@ class PeriodWindow:
     def starts_at(self) -> datetime:
         return datetime.combine(self.starts_on, time.min, tzinfo=IST)
 
-    @property
-    def ends_at_exclusive(self) -> datetime:
-        return datetime.combine(self.ends_on + timedelta(days=1), time.min, tzinfo=IST)
-
 
 def period_for_timestamp(timestamp: datetime) -> PeriodWindow:
     """Return the IST week containing a message timestamp.
