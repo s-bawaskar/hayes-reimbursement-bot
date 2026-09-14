@@ -41,6 +41,7 @@ HAYES_TIMEZONE=Asia/Kolkata
 HAYES_REGISTERED_CHANNEL_IDS=channel-id-1,channel-id-2
 HAYES_RECONCILE_LIMIT=500
 HAYES_LOG_LEVEL=INFO
+HAYES_REMINDER_USER_ID=discord-user-id-to-ping-every-12-hours
 ```
 
 The token must be accessible to the `hayesbot` group and must not be readable by other users.

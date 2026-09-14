@@ -7,6 +7,7 @@ import logging
 
 import discord
 from discord import app_commands
+from discord.ext import tasks
 
 from hayes_bot.config import Settings
 from hayes_bot.storage import ReceiptStore
@@ -15,6 +16,7 @@ from .processor import MessageEvent, MessageProcessor, ProcessOutcome
 
 APPROVE_EMOJI = "\u2705"
 REJECT_EMOJI = "\u2757"
+REMINDER_INTERVAL_HOURS = 12
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +41,11 @@ class HayesBot(discord.Client):
         guild = discord.Object(id=self.settings.discord_guild_id)
         self.command_tree.copy_global_to(guild=guild)
         await self.command_tree.sync(guild=guild)
+        self._unresolved_reminder.start()
+
+    async def close(self) -> None:
+        self._unresolved_reminder.cancel()
+        await super().close()
 
     async def on_ready(self) -> None:
         logger.info("Connected to Discord as %s", self.user)
@@ -242,6 +249,31 @@ class HayesBot(discord.Client):
                 continue
             logger.info("Reconciled %d message(s) in channel %s", processed, channel_id)
         logger.info("Startup reconciliation complete")
+
+    @tasks.loop(hours=REMINDER_INTERVAL_HOURS)
+    async def _unresolved_reminder(self) -> None:
+        rows_by_channel: dict[str, list] = {}
+        for row in self.store.unresolved_receipts():
+            rows_by_channel.setdefault(row["channel_id"], []).append(row)
+        if not rows_by_channel:
+            return
+        logger.info("Sending unresolved-receipt reminders for %d channel(s)", len(rows_by_channel))
+        for channel_id, rows in rows_by_channel.items():
+            channel = await self._resolve_channel(int(channel_id))
+            if channel is None or not hasattr(channel, "send"):
+                continue
+            owner = rows[0]["employee_name"] or "This ticket"
+            try:
+                await channel.send(
+                    f"<@{self.settings.hayes_reminder_user_id}> reminder: {owner} has "
+                    f"{len(rows)} unresolved receipt(s) awaiting review."
+                )
+            except discord.HTTPException:
+                logger.exception("Failed to send unresolved reminder to channel %s", channel_id)
+
+    @_unresolved_reminder.before_loop
+    async def _before_unresolved_reminder(self) -> None:
+        await self.wait_until_ready()
 
     async def _acknowledge(
         self, message: discord.Message, outcome: ProcessOutcome

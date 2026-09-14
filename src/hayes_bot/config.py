@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     hayes_registered_channel_ids: str = ""
     hayes_reconcile_limit: int = Field(default=500, ge=1, le=5000)
     hayes_log_level: str = "INFO"
+    hayes_reminder_user_id: int = 706477292737527829
 
     model_config = SettingsConfigDict(
         env_file=".env",
