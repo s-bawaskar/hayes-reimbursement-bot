@@ -95,7 +95,7 @@ class HayesBot(discord.Client):
     async def on_raw_message_edit(self, payload: discord.RawMessageUpdateEvent) -> None:
         if str(payload.channel_id) not in self.processor.registered_channel_ids:
             return
-        channel = self.get_channel(payload.channel_id)
+        channel = await self._resolve_channel(payload.channel_id)
         if channel is None or not hasattr(channel, "fetch_message"):
             return
         try:
@@ -177,7 +177,7 @@ class HayesBot(discord.Client):
 
     async def _notify_channel(self, channel_id: int, content: str) -> None:
         """Best-effort channel message; the underlying DB change already succeeded."""
-        channel = self.get_channel(channel_id)
+        channel = await self._resolve_channel(channel_id)
         if channel is None or not hasattr(channel, "send"):
             return
         try:
@@ -185,13 +185,31 @@ class HayesBot(discord.Client):
         except discord.HTTPException:
             logger.exception("Failed to send notification to channel %s", channel_id)
 
+    async def _resolve_channel(self, channel_id: int) -> discord.abc.Messageable | None:
+        """Look up a channel, falling back to the API when the gateway cache misses.
+
+        The cache can miss for a channel/thread the bot has real access to -- e.g. an
+        archived thread, or a guild whose channels hadn't finished loading yet when
+        on_ready fired -- so a cache miss alone must not be treated as "no access".
+        """
+        channel = self.get_channel(channel_id)
+        if channel is not None:
+            return channel
+        try:
+            return await self.fetch_channel(channel_id)
+        except (discord.NotFound, discord.Forbidden):
+            return None
+        except discord.HTTPException:
+            logger.exception("Failed to fetch channel %s", channel_id)
+            return None
+
     async def _reconcile_registered_channels(self) -> None:
         logger.info(
             "Starting startup reconciliation for %d channel(s)",
             len(self.processor.registered_channel_ids),
         )
         for channel_id in self.processor.registered_channel_ids:
-            channel = self.get_channel(int(channel_id))
+            channel = await self._resolve_channel(int(channel_id))
             if channel is None or not hasattr(channel, "history"):
                 logger.warning("Skipping reconciliation for unavailable channel %s", channel_id)
                 continue
