@@ -1,0 +1,10 @@
+[Unit]
+Description=Periodically check for HAYES bot updates
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

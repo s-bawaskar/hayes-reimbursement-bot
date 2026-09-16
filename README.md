@@ -82,12 +82,16 @@ Azure VM
   +-- SQLite database in persistent storage
   +-- rotating logs
   +-- daily database backups
+  +-- 5-minute auto-deploy check against origin/main
   +-- outbound connection to Discord
 ```
 
 The VM keeps the bot online without depending on any local machine being on. It runs under a
 non-root service user, restarts after crashes, and reconciles registered channel history after
-restarts or outages.
+restarts or outages. A `systemd` timer polls `origin/main` every 5 minutes and redeploys
+automatically when there's something new — see "Automatic updates" in
+[deploy/AZURE_DEPLOYMENT.md](deploy/AZURE_DEPLOYMENT.md#7-updates); nothing needs to be pushed
+to the VM by hand once that timer is enabled.
 
 The VM may not be free. Azure billing depends on the VM size/region, storage, public IP,
 snapshots, and free-tier eligibility. Check the Azure Cost Management + Billing blade and

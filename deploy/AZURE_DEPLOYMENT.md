@@ -143,17 +143,25 @@ someone with the **Manage Server** permission (or the server owner) must run
 sudo cp deploy/systemd/hayes-bot.service /etc/systemd/system/
 sudo cp deploy/systemd/hayes-bot-backup.service /etc/systemd/system/
 sudo cp deploy/systemd/hayes-bot-backup.timer /etc/systemd/system/
+sudo cp deploy/systemd/hayes-bot-deploy.service /etc/systemd/system/
+sudo cp deploy/systemd/hayes-bot-deploy.timer /etc/systemd/system/
+sudo chmod +x /opt/hayes-bot/scripts/auto_deploy.sh
 sudo systemctl daemon-reload
 sudo systemctl enable --now hayes-bot.service
 sudo systemctl enable --now hayes-bot-backup.timer
+sudo systemctl enable --now hayes-bot-deploy.timer
 ```
+
+`hayes-bot-deploy.timer` is what makes pushes to `main` show up on the VM automatically (see
+"Automatic updates" below) — it's optional if you'd rather deploy by hand every time, but most
+people want it enabled.
 
 Inspect it with:
 
 ```bash
 systemctl status hayes-bot --no-pager
 journalctl -u hayes-bot -f
-systemctl list-timers hayes-bot-backup.timer
+systemctl list-timers hayes-bot-backup.timer hayes-bot-deploy.timer
 ```
 
 ## 6. Verify the first backup
@@ -167,7 +175,27 @@ Copy at least occasional backups to a separate private location outside this VM 
 Azure Storage account with a lifecycle policy, or `az storage blob upload`). A backup on the
 same VM does not protect against VM deletion, disk failure, or account loss.
 
-## 7. Safe updates
+## 7. Updates
+
+### Automatic (if `hayes-bot-deploy.timer` is enabled)
+
+Every 5 minutes, `scripts/auto_deploy.sh` runs as a `systemd` oneshot: it fetches `origin/main`,
+and if there are new commits, fast-forwards, reinstalls the package, and restarts `hayes-bot`.
+If it's already up to date it's a no-op. Nothing runs if the pull wouldn't be a clean
+fast-forward (e.g. the VM's checkout has diverged) — the script aborts before touching the
+running service, so a bad state on the VM never gets silently overwritten.
+
+Watch it with:
+
+```bash
+journalctl -u hayes-bot-deploy -f
+systemctl list-timers hayes-bot-deploy.timer
+```
+
+A push to `main` should show up on the VM (and in `journalctl -u hayes-bot`) within about 5
+minutes with no one needing to SSH in.
+
+### Manual (works regardless, and is the only option without the timer)
 
 ```bash
 cd /opt/hayes-bot
@@ -178,8 +206,9 @@ sudo systemctl start hayes-bot
 journalctl -u hayes-bot -n 100 --no-pager
 ```
 
-Take a database backup before schema or workflow changes. Do not update production directly
-from an untested branch.
+Take a database backup before schema or workflow changes, automatic or manual. Do not merge
+untested changes to `main` if the deploy timer is enabled — it will ship them within minutes
+with no review gate in between.
 
 ## Recovery behavior
 

@@ -1,0 +1,8 @@
+[Unit]
+Description=Check for and apply HAYES bot updates from git
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/hayes-bot/scripts/auto_deploy.sh
