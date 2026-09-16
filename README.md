@@ -2,7 +2,7 @@
 
 An auditable Discord workflow for calculating HAYES VIP material reimbursements from text receipts posted in reimbursement tickets.
 
-This project starts as an integration-friendly foundation. The reimbursement feature can later be merged into the existing Discord bot or deployed as a separate bot on the same VPS. That decision is intentionally deferred until the existing bot's language, library, database, and deployment model are inspected.
+This project starts as an integration-friendly foundation. The reimbursement feature can later be merged into the existing Discord bot or deployed as a separate bot on the same VM. That decision is intentionally deferred until the existing bot's language, library, database, and deployment model are inspected.
 
 ## Core Rules
 
@@ -68,12 +68,16 @@ src/hayes_bot/
 tests/                # Calculation, parser, storage, and workflow tests
 ```
 
-## Hosting on an Amazon VPS
+## Hosting on an Azure VM
 
-The recommended deployment is a Linux VPS that is already available, running the bot as a `systemd` service. The bot makes an outbound encrypted connection to Discord, so it normally needs no port forwarding, public website, domain, or incoming application port.
+The deployment target is an Azure Linux VM, running the bot as a `systemd` service. The repo
+owner does not have direct access to this VM; a collaborator with Azure access owns the final
+setup steps, following [deploy/AZURE_DEPLOYMENT.md](deploy/AZURE_DEPLOYMENT.md). The bot makes
+an outbound encrypted connection to Discord, so it normally needs no port forwarding, public
+website, domain, or incoming application port — only SSH for administration.
 
 ```text
-Amazon VPS
+Azure VM
   +-- systemd-managed bot process
   +-- SQLite database in persistent storage
   +-- rotating logs
@@ -81,16 +85,20 @@ Amazon VPS
   +-- outbound connection to Discord
 ```
 
-The VPS keeps the bot online without consuming memory on a personal computer. It should run under a non-root service user, restart after crashes, and reconcile registered channel history after restarts or outages.
+The VM keeps the bot online without depending on any local machine being on. It runs under a
+non-root service user, restarts after crashes, and reconciles registered channel history after
+restarts or outages.
 
-The VPS may not be free. Amazon billing depends on the VPS product, region, instance size, storage, public IPv4 usage, snapshots, and free-tier eligibility. Verify the AWS billing console and configure a billing alert before production use.
+The VM may not be free. Azure billing depends on the VM size/region, storage, public IP,
+snapshots, and free-tier eligibility. Check the Azure Cost Management + Billing blade and
+configure a budget alert before production use.
 
 ## Existing Bot Integration
 
 We will decide later whether to:
 
 1. Add this feature as an isolated module in the existing bot process, or
-2. Run it as a separate bot/service on the same VPS.
+2. Run it as a separate bot/service on the same VM.
 
 The reimbursement code is being structured to support both options. Do not share the existing bot's token, credentials, or private keys in this repository or chat.
 
@@ -101,9 +109,9 @@ Before integration, inspect the existing bot's:
 - Database technology
 - Environment-variable conventions
 - Discord intents and permissions
-- Memory and disk usage on the VPS
+- Memory and disk usage on the VM
 
-Separate `systemd` services are preferred over Docker for a small VPS unless Docker is already part of the existing deployment. This minimizes memory and operational overhead.
+Separate `systemd` services are preferred over Docker for a small VM unless Docker is already part of the existing deployment. This minimizes memory and operational overhead.
 
 ## Data and Audit Model
 
@@ -180,7 +188,7 @@ Completed:
 - Live `discord.py` client with raw edit/delete recovery and bounded startup reconciliation.
 - Protected `/reimbursement status`, `/reimbursement approve`, `/reimbursement reject`, `/reimbursement finalize`, `/reimbursement add`, and `/reimbursement subtract` slash commands.
 - Manual `/reimbursement add` / `/reimbursement subtract` adjustments (with a required reason) for corrections that fall outside normal receipt processing, fully audited and blocked once a ticket is finalized.
-- VPS deployment templates with a restricted `systemd` service and verified daily SQLite backups.
+- Azure VM deployment templates with a restricted `systemd` service and verified daily SQLite backups.
 - 84 independent unit tests covering calculation, parser, persistence, workflow, and adapter rules.
 
 Validation:
@@ -217,7 +225,7 @@ Receipt posted
 
 An administrator can react with ❗ to reject a receipt, or use `/reimbursement approve` and `/reimbursement reject` as slash-command fallbacks. Rejected receipts remain in history and contribute `$0`. Editing an approved receipt resets it to `APPROVAL_PENDING`, so the changed calculation must be reviewed again. Finalization is scoped to the ticket (channel) the command is run in and is blocked while that ticket has any receipt still pending or requiring review; other tickets in the same week are unaffected. Finalization is allowed before Sunday, for that ticket only, through `/reimbursement finalize` or the explicit `/reimbursement finalize-early` command once its review is complete.
 
-For Amazon VPS installation, see [deploy/VPS_DEPLOYMENT.md](deploy/VPS_DEPLOYMENT.md). The service and backup timer templates are in `deploy/systemd/`.
+For Azure VM installation, see [deploy/AZURE_DEPLOYMENT.md](deploy/AZURE_DEPLOYMENT.md). The service and backup timer templates are in `deploy/systemd/`.
 
 ## Security
 
@@ -238,11 +246,12 @@ For Amazon VPS installation, see [deploy/VPS_DEPLOYMENT.md](deploy/VPS_DEPLOYMEN
 5. Add Discord event handling and startup reconciliation.
 6. Add status embeds, review commands, and finalization.
 7. Run in observation mode against anonymized real receipts.
-8. Deploy to the VPS with backups, service restart, and recovery testing.
+8. Deploy to the Azure VM with backups, service restart, and recovery testing.
 
-## Local Setup
+## Local Development Setup
 
-The initial project is intentionally lightweight. Once the scaffold is populated:
+This is for running the bot locally during development/testing only. Production hosting is
+the Azure VM described above, run via `systemd`, not a machine that has to stay on.
 
 ```bash
 python -m venv .venv
@@ -252,7 +261,7 @@ copy .env.example .env         # Windows
 python -m hayes_bot
 ```
 
-Do not put a real Discord token in source control. The bot should not be connected to production Discord until the calculation rules and test fixtures are approved.
+Do not put a real Discord token in source control. The bot should not be connected to production Discord until the calculation rules and test fixtures are approved. Once verified, point production traffic at the bot instance running on the Azure VM and stop running a local instance against the same guild/token to avoid duplicate event handling.
 
 ## Testing Requirements
 
