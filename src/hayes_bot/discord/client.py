@@ -39,10 +39,18 @@ class HayesBot(discord.Client):
         self._register_commands()
 
     async def setup_hook(self) -> None:
-        guild = discord.Object(id=self.settings.discord_guild_id)
-        self.command_tree.copy_global_to(guild=guild)
-        await self.command_tree.sync(guild=guild)
         self._unresolved_reminder.start()
+
+    async def _sync_commands_to_guild(self, guild: discord.abc.Snowflake) -> None:
+        self.command_tree.copy_global_to(guild=guild)
+        try:
+            await self.command_tree.sync(guild=guild)
+        except discord.HTTPException:
+            logger.exception("Failed to sync commands to guild %s", guild.id)
+
+    async def on_guild_join(self, guild: discord.Guild) -> None:
+        logger.info("Joined guild %s (%s); syncing commands", guild.name, guild.id)
+        await self._sync_commands_to_guild(guild)
 
     async def close(self) -> None:
         self._unresolved_reminder.cancel()
@@ -54,6 +62,8 @@ class HayesBot(discord.Client):
             # on_ready can fire again after a gateway reconnect; only reconcile once.
             return
         self._reconciled = True
+        for guild in self.guilds:
+            await self._sync_commands_to_guild(guild)
         await self._reconcile_registered_channels()
 
     async def on_error(self, event_method: str, /, *args: object, **kwargs: object) -> None:
@@ -191,7 +201,9 @@ class HayesBot(discord.Client):
             return
         if str(payload.channel_id) not in self.processor.registered_channel_ids:
             return
-        if payload.member is None or not self._member_is_admin(payload.member):
+        if payload.member is None or payload.guild_id is None:
+            return
+        if not self._member_is_admin(payload.member, payload.guild_id):
             return
 
         emoji = str(payload.emoji)
@@ -293,24 +305,34 @@ class HayesBot(discord.Client):
 
     @tasks.loop(hours=REMINDER_INTERVAL_HOURS)
     async def _unresolved_reminder(self) -> None:
-        rows_by_channel: dict[str, list] = {}
-        for row in self.store.unresolved_receipts():
-            rows_by_channel.setdefault(row["channel_id"], []).append(row)
-        if not rows_by_channel:
-            return
-        logger.info("Sending unresolved-receipt reminders for %d channel(s)", len(rows_by_channel))
-        for channel_id, rows in rows_by_channel.items():
-            channel = await self._resolve_channel(int(channel_id))
-            if channel is None or not hasattr(channel, "send"):
+        for guild_id in self.store.unresolved_guild_ids():
+            guild_settings = self.store.get_guild_settings(guild_id)
+            reminder_user_id = guild_settings["reminder_user_id"] if guild_settings else None
+            if not reminder_user_id:
                 continue
-            owner = rows[0]["employee_name"] or "This ticket"
-            try:
-                await channel.send(
-                    f"<@{self.settings.hayes_reminder_user_id}> reminder: {owner} has "
-                    f"{len(rows)} unresolved receipt(s) awaiting review."
-                )
-            except discord.HTTPException:
-                logger.exception("Failed to send unresolved reminder to channel %s", channel_id)
+            rows_by_channel: dict[str, list] = {}
+            for row in self.store.unresolved_receipts(guild_id):
+                rows_by_channel.setdefault(row["channel_id"], []).append(row)
+            if not rows_by_channel:
+                continue
+            logger.info(
+                "Sending unresolved-receipt reminders for guild %s, %d channel(s)",
+                guild_id, len(rows_by_channel),
+            )
+            for channel_id, rows in rows_by_channel.items():
+                channel = await self._resolve_channel(int(channel_id))
+                if channel is None or not hasattr(channel, "send"):
+                    continue
+                owner = rows[0]["employee_name"] or "This ticket"
+                try:
+                    await channel.send(
+                        f"<@{reminder_user_id}> reminder: {owner} has "
+                        f"{len(rows)} unresolved receipt(s) awaiting review."
+                    )
+                except discord.HTTPException:
+                    logger.exception(
+                        "Failed to send unresolved reminder to channel %s", channel_id
+                    )
 
     @_unresolved_reminder.before_loop
     async def _before_unresolved_reminder(self) -> None:
@@ -355,9 +377,11 @@ class HayesBot(discord.Client):
             name="status", description="Show this ticket's reimbursement total so far"
         )
         async def status(interaction: discord.Interaction) -> None:
-            if not self._is_allowed_guild(interaction):
+            if interaction.guild_id is None or not self._guild_configured(interaction.guild_id):
                 await interaction.response.send_message(
-                    "This command is not available here.", ephemeral=True
+                    "This server hasn't been set up yet. Ask an admin to run "
+                    "`/reimbursement setup` first.",
+                    ephemeral=True,
                 )
                 return
             if interaction.channel_id is None:
@@ -418,7 +442,7 @@ class HayesBot(discord.Client):
                     "Administrator permission required.", ephemeral=True
                 )
                 return
-            rows = self.store.unresolved_receipts()
+            rows = self.store.unresolved_receipts(str(interaction.guild_id))
             if not rows:
                 await interaction.response.send_message(
                     "No unresolved receipts found.", ephemeral=True
@@ -427,7 +451,7 @@ class HayesBot(discord.Client):
             lines = ["**Unresolved receipts:**"]
             for row in rows[:20]:
                 link = (
-                    f"https://discord.com/channels/{self.settings.discord_guild_id}/"
+                    f"https://discord.com/channels/{interaction.guild_id}/"
                     f"{row['channel_id']}/{row['message_id']}"
                 )
                 owner = row["employee_name"] or "Unregistered ticket"
@@ -440,7 +464,7 @@ class HayesBot(discord.Client):
 
         @group.command(
             name="reset",
-            description="Delete all receipt data while preserving ticket registrations",
+            description="Delete this server's receipt data while preserving ticket registrations",
         )
         @app_commands.describe(confirm="Must be true to permanently delete receipt data")
         async def reset(interaction: discord.Interaction, confirm: bool = False) -> None:
@@ -455,10 +479,55 @@ class HayesBot(discord.Client):
                     ephemeral=True,
                 )
                 return
-            self.store.reset_receipt_data()
+            assert interaction.guild_id is not None
+            self.store.reset_receipt_data(str(interaction.guild_id))
             await interaction.response.send_message(
-                "Receipt data, periods, versions, and audit history were deleted. "
+                "This server's receipt data, versions, and audit history were deleted. "
                 "Registered tickets were preserved.",
+                ephemeral=True,
+            )
+
+        @group.command(
+            name="setup",
+            description="Configure this server's reimbursement admin role (run this first)",
+        )
+        @app_commands.describe(
+            admin_role="Role allowed to manage reimbursements in this server",
+            reminder_user="Optional user to ping for unresolved-receipt reminders",
+        )
+        async def setup(
+            interaction: discord.Interaction,
+            admin_role: discord.Role,
+            reminder_user: discord.User | None = None,
+        ) -> None:
+            member = interaction.user
+            if interaction.guild_id is None or not isinstance(member, discord.Member):
+                await interaction.response.send_message(
+                    "This command must be used inside a server.", ephemeral=True
+                )
+                return
+            if not (
+                member.id == member.guild.owner_id
+                or member.guild_permissions.manage_guild
+            ):
+                await interaction.response.send_message(
+                    "You need the 'Manage Server' permission to run this.", ephemeral=True
+                )
+                return
+            self.store.set_guild_settings(
+                guild_id=str(interaction.guild_id),
+                admin_role_id=str(admin_role.id),
+                reminder_user_id=str(reminder_user.id) if reminder_user else None,
+                configured_by=str(interaction.user.id),
+            )
+            reminder_text = (
+                f", reminding {reminder_user.mention} of unresolved receipts every "
+                f"{REMINDER_INTERVAL_HOURS} hours"
+                if reminder_user
+                else ""
+            )
+            await interaction.response.send_message(
+                f"Reimbursement admin role set to {admin_role.mention}{reminder_text}.",
                 ephemeral=True,
             )
 
@@ -519,12 +588,13 @@ class HayesBot(discord.Client):
                     "This command must be used inside a ticket channel.", ephemeral=True
                 )
                 return
+            assert interaction.guild_id is not None
             channel_id = str(interaction.channel_id)
             payment_text = "paid" if paid else "not yet paid"
             if not confirm:
                 unresolved_count = sum(
                     1
-                    for row in self.store.unresolved_receipts()
+                    for row in self.store.unresolved_receipts(str(interaction.guild_id))
                     if row["channel_id"] == channel_id
                 )
                 preview = (
@@ -597,19 +667,23 @@ class HayesBot(discord.Client):
 
         self.command_tree.add_command(group)
 
-    def _is_allowed_guild(self, interaction: discord.Interaction) -> bool:
-        return interaction.guild_id == self.settings.discord_guild_id
+    def _guild_configured(self, guild_id: int) -> bool:
+        return self.store.get_guild_settings(str(guild_id)) is not None
 
     def _is_admin(self, interaction: discord.Interaction) -> bool:
-        if (
-            not self._is_allowed_guild(interaction)
-            or not isinstance(interaction.user, discord.Member)
-        ):
+        if interaction.guild_id is None or not isinstance(interaction.user, discord.Member):
             return False
-        return self._member_is_admin(interaction.user)
+        return self._member_is_admin(interaction.user, interaction.guild_id)
 
-    def _member_is_admin(self, member: discord.Member) -> bool:
-        return any(role.id == self.settings.discord_admin_role_id for role in member.roles)
+    def _member_is_admin(self, member: discord.Member, guild_id: int) -> bool:
+        if member.guild.owner_id == member.id:
+            return True
+        guild_settings = self.store.get_guild_settings(str(guild_id))
+        if guild_settings is None:
+            return False
+        return any(
+            str(role.id) == guild_settings["admin_role_id"] for role in member.roles
+        )
 
 
 def create_bot(settings: Settings) -> HayesBot:
