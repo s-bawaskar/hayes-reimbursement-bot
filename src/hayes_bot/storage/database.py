@@ -55,6 +55,14 @@ CREATE TABLE IF NOT EXISTS ticket_adjustments (
     created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS guild_settings (
+    guild_id TEXT PRIMARY KEY,
+    admin_role_id TEXT NOT NULL,
+    reminder_user_id TEXT,
+    configured_by TEXT NOT NULL,
+    configured_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS receipts (
     id INTEGER PRIMARY KEY,
     message_id TEXT NOT NULL UNIQUE,
@@ -166,6 +174,36 @@ class ReceiptStore:
             WHERE channel_id = ? AND active = 1
             """,
             (channel_id,),
+        ).fetchone()
+
+    def set_guild_settings(
+        self,
+        *,
+        guild_id: str,
+        admin_role_id: str,
+        reminder_user_id: str | None,
+        configured_by: str,
+    ) -> None:
+        now = datetime.now().astimezone().isoformat()
+        with self._transaction() as connection:
+            connection.execute(
+                """
+                INSERT INTO guild_settings (
+                    guild_id, admin_role_id, reminder_user_id, configured_by, configured_at
+                ) VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(guild_id) DO UPDATE SET
+                    admin_role_id = excluded.admin_role_id,
+                    reminder_user_id = excluded.reminder_user_id,
+                    configured_by = excluded.configured_by,
+                    configured_at = excluded.configured_at
+                """,
+                (guild_id, admin_role_id, reminder_user_id, configured_by, now),
+            )
+
+    def get_guild_settings(self, guild_id: str) -> sqlite3.Row | None:
+        return self._connection.execute(
+            "SELECT * FROM guild_settings WHERE guild_id = ?",
+            (guild_id,),
         ).fetchone()
 
     def create_period(self, starts_on: str, ends_on: str) -> int:
@@ -524,7 +562,7 @@ class ReceiptStore:
             "SELECT * FROM receipts WHERE message_id = ?", (message_id,)
         ).fetchone()
 
-    def unresolved_receipts(self) -> list[sqlite3.Row]:
+    def unresolved_receipts(self, guild_id: str) -> list[sqlite3.Row]:
         return self._connection.execute(
             """
             SELECT
@@ -538,25 +576,80 @@ class ReceiptStore:
                 reimbursement_tickets.cid
             FROM receipts
             JOIN periods ON periods.id = receipts.period_id
-            LEFT JOIN reimbursement_tickets
+            JOIN reimbursement_tickets
+                ON reimbursement_tickets.channel_id = receipts.channel_id
+            WHERE reimbursement_tickets.guild_id = ?
+                AND receipts.status IN (
+                    'approval_pending', 'review_required', 'duplicate_review',
+                    'POST_FINALIZATION_REVIEW'
+                )
+            ORDER BY periods.starts_on, receipts.id
+            """,
+            (guild_id,),
+        ).fetchall()
+
+    def unresolved_guild_ids(self) -> set[str]:
+        rows = self._connection.execute(
+            """
+            SELECT DISTINCT reimbursement_tickets.guild_id AS guild_id
+            FROM receipts
+            JOIN reimbursement_tickets
                 ON reimbursement_tickets.channel_id = receipts.channel_id
             WHERE receipts.status IN (
                 'approval_pending', 'review_required', 'duplicate_review',
                 'POST_FINALIZATION_REVIEW'
             )
-            ORDER BY periods.starts_on, receipts.id
             """
         ).fetchall()
+        return {str(row["guild_id"]) for row in rows}
 
-    def reset_receipt_data(self) -> None:
-        """Delete receipt history while preserving registered Ticket King tickets."""
+    def reset_receipt_data(self, guild_id: str) -> None:
+        """Delete this guild's receipt history while preserving Ticket King registrations.
+
+        Scoped to the calling guild's channels only -- `periods` is left untouched since it
+        only holds shared calendar week boundaries, not guild-specific data.
+        """
         with self._transaction() as connection:
-            connection.execute("DELETE FROM audit_events")
-            connection.execute("DELETE FROM receipt_versions")
-            connection.execute("DELETE FROM receipts")
-            connection.execute("DELETE FROM ticket_finalizations")
-            connection.execute("DELETE FROM ticket_adjustments")
-            connection.execute("DELETE FROM periods")
+            channel_rows = connection.execute(
+                "SELECT channel_id FROM reimbursement_tickets WHERE guild_id = ?",
+                (guild_id,),
+            ).fetchall()
+            channel_ids = [str(row["channel_id"]) for row in channel_rows]
+            if not channel_ids:
+                return
+            placeholders = ",".join("?" for _ in channel_ids)
+            receipt_rows = connection.execute(
+                f"SELECT id FROM receipts WHERE channel_id IN ({placeholders})",
+                channel_ids,
+            ).fetchall()
+            receipt_ids = [int(row["id"]) for row in receipt_rows]
+            if receipt_ids:
+                receipt_placeholders = ",".join("?" for _ in receipt_ids)
+                connection.execute(
+                    f"DELETE FROM audit_events WHERE receipt_id IN ({receipt_placeholders})",
+                    receipt_ids,
+                )
+                connection.execute(
+                    f"DELETE FROM receipt_versions WHERE receipt_id IN ({receipt_placeholders})",
+                    receipt_ids,
+                )
+            connection.execute(
+                "DELETE FROM audit_events "
+                f"WHERE receipt_id IS NULL "
+                f"AND json_extract(details_json, '$.channel_id') IN ({placeholders})",
+                channel_ids,
+            )
+            connection.execute(
+                f"DELETE FROM receipts WHERE channel_id IN ({placeholders})", channel_ids
+            )
+            connection.execute(
+                f"DELETE FROM ticket_finalizations WHERE channel_id IN ({placeholders})",
+                channel_ids,
+            )
+            connection.execute(
+                f"DELETE FROM ticket_adjustments WHERE channel_id IN ({placeholders})",
+                channel_ids,
+            )
 
     def period_total_cents(self, period_id: int) -> int:
         row = self._connection.execute(

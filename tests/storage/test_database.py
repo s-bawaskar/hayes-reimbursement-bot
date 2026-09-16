@@ -442,12 +442,14 @@ def test_unresolved_receipts_include_ticket_metadata_and_message_link_inputs(tmp
         parsed=parsed_receipt(RepairLine(RepairType.DOOR)),
     )
 
-    rows = store.unresolved_receipts()
+    rows = store.unresolved_receipts("guild-1")
 
     assert len(rows) == 1
     assert rows[0]["message_id"] == "message-1"
     assert rows[0]["employee_name"] == "Rizwan Ahmed Mirza"
     assert rows[0]["status"] == "approval_pending"
+    assert store.unresolved_receipts("guild-2") == []
+    assert store.unresolved_guild_ids() == {"guild-1"}
     store.close()
 
 
@@ -471,12 +473,78 @@ def test_reset_deletes_receipt_data_but_preserves_registered_tickets(tmp_path) -
         parsed=parsed_receipt(RepairLine(RepairType.DOOR)),
     )
 
-    store.reset_receipt_data()
+    store.reset_receipt_data("guild-1")
 
     assert store.get_receipt("message-1") is None
-    assert store.unresolved_receipts() == []
-    assert store.get_period(period_id) is None
+    assert store.unresolved_receipts("guild-1") == []
+    assert store.get_period(period_id) is not None
     assert store.get_registered_ticket("channel-1") is not None
+    store.close()
+
+
+def test_reset_is_scoped_to_the_calling_guild(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    period_id = store.create_period("2026-09-14", "2026-09-20")
+    store.register_ticket(
+        channel_id="channel-1", guild_id="guild-1", cid="1874", registered_by="admin-1"
+    )
+    store.register_ticket(
+        channel_id="channel-2", guild_id="guild-2", cid="2001", registered_by="admin-2"
+    )
+    store.save_receipt(
+        message_id="message-1",
+        channel_id="channel-1",
+        author_id="author-1",
+        message_created_at="2026-09-16T12:00:00+05:30",
+        content="Repairs: Door x1 -100%",
+        period_id=period_id,
+        parsed=parsed_receipt(RepairLine(RepairType.DOOR)),
+    )
+    store.save_receipt(
+        message_id="message-2",
+        channel_id="channel-2",
+        author_id="author-2",
+        message_created_at="2026-09-16T12:00:00+05:30",
+        content="Repairs: Door x1 -100%",
+        period_id=period_id,
+        parsed=parsed_receipt(RepairLine(RepairType.DOOR)),
+    )
+    store.add_adjustment("channel-2", 1000, "Bonus", "admin-2")
+
+    store.reset_receipt_data("guild-1")
+
+    assert store.get_receipt("message-1") is None
+    assert store.get_receipt("message-2") is not None
+    assert store.ticket_adjustments("channel-2") != []
+    store.close()
+
+
+def test_guild_settings_round_trip_and_upsert(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+
+    assert store.get_guild_settings("guild-1") is None
+
+    store.set_guild_settings(
+        guild_id="guild-1",
+        admin_role_id="role-1",
+        reminder_user_id="user-1",
+        configured_by="owner-1",
+    )
+    settings = store.get_guild_settings("guild-1")
+    assert settings is not None
+    assert settings["admin_role_id"] == "role-1"
+    assert settings["reminder_user_id"] == "user-1"
+
+    store.set_guild_settings(
+        guild_id="guild-1",
+        admin_role_id="role-2",
+        reminder_user_id=None,
+        configured_by="owner-1",
+    )
+    settings = store.get_guild_settings("guild-1")
+    assert settings is not None
+    assert settings["admin_role_id"] == "role-2"
+    assert settings["reminder_user_id"] is None
     store.close()
 
 
@@ -550,11 +618,13 @@ def test_manual_adjustment_blocked_on_finalized_ticket(tmp_path) -> None:
 
 def test_reset_clears_manual_adjustments(tmp_path) -> None:
     store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    store.register_ticket(
+        channel_id="channel-1", guild_id="guild-1", cid="1874", registered_by="admin-1"
+    )
     store.add_adjustment("channel-1", 1000, "Bonus", "admin-1")
 
-    store.reset_receipt_data()
+    store.reset_receipt_data("guild-1")
 
     assert store.ticket_adjustments("channel-1") == []
     assert store.ticket_total_cents("channel-1") == 0
-    store.close()
     store.close()
