@@ -188,8 +188,9 @@ Completed:
 - Live `discord.py` client with raw edit/delete recovery and bounded startup reconciliation.
 - Protected `/reimbursement status`, `/reimbursement approve`, `/reimbursement reject`, `/reimbursement finalize`, `/reimbursement add`, and `/reimbursement subtract` slash commands.
 - Manual `/reimbursement add` / `/reimbursement subtract` adjustments (with a required reason) for corrections that fall outside normal receipt processing, fully audited and blocked once a ticket is finalized.
+- Multi-server support: `/reimbursement setup` configures a per-server admin role and optional reminder user, stored in the database; commands sync automatically to every server the bot joins. Admin checks, `/reimbursement unresolved`, and `/reimbursement reset` are all scoped to the calling server, so servers cannot see or affect each other's data.
 - Azure VM deployment templates with a restricted `systemd` service and verified daily SQLite backups.
-- 84 independent unit tests covering calculation, parser, persistence, workflow, and adapter rules.
+- 110 independent unit tests covering calculation, parser, persistence, workflow, and adapter rules.
 
 Validation:
 
@@ -198,7 +199,7 @@ python -m pytest -q
 python -m ruff check src tests
 ```
 
-The live client is now wired, but it must not be started against production until the Discord application has Message Content Intent enabled and `.env` contains the correct guild, admin role, and registered channel IDs. The parser, calculation engine, storage repository, weekly workflow, and message processor remain independently testable.
+The live client is now wired, but it must not be started against production until the Discord application has Message Content Intent enabled. The parser, calculation engine, storage repository, weekly workflow, and message processor remain independently testable.
 
 Run locally after configuring `.env`:
 
@@ -206,13 +207,31 @@ Run locally after configuring `.env`:
 python -m hayes_bot
 ```
 
-`HAYES_REGISTERED_CHANNEL_IDS` is an optional comma-separated allowlist for initial testing or migration. Ticket King channels should normally be registered dynamically from inside each ticket:
+## Adding the bot to a server
+
+The bot is multi-server: it can be invited to any number of Discord servers, and each server
+configures its own admin role and reminder target independently — nothing about one server's
+setup or data is visible to another.
+
+1. Generate an OAuth2 invite URL in the Discord Developer Portal (Application → OAuth2 → URL
+   Generator) with scopes `bot` and `applications.commands`, and bot permissions: View Channel,
+   Read Message History, Send Messages, Embed Links, Add Reactions. Use it to invite the bot to
+   the server.
+2. In that server, someone with the **Manage Server** permission (or the server owner) runs:
+   ```text
+   /reimbursement setup admin_role:@YourAdminRole reminder_user:@SomeoneOptional
+   ```
+   `reminder_user` is optional; leave it out to skip the 12-hour unresolved-receipt reminder for
+   that server. This is a one-time step per server and can be re-run later to change the role.
+3. An admin registers each Ticket King channel dynamically from inside the ticket:
 
 ```text
 /reimbursement register employee_name:Rizwan Ahmed Mirza cid:1874
 ```
 
 An administrator runs `/reimbursement register cid:<CID>` in the current Ticket King ticket. The bot stores the channel ID, guild ID, channel name as the employee label, CID, registering administrator, and registration time in SQLite. Every later Ticket King ticket gets its own channel ID and can be registered independently; all tickets may remain under the same Discord category. Startup reconciliation scans at most `HAYES_RECONCILE_LIMIT` messages per registered channel; increase it deliberately when recovering older history.
+
+`HAYES_REGISTERED_CHANNEL_IDS` is an optional comma-separated allowlist for initial testing or migration, shared across every server the bot is in — normal operation uses per-server `/reimbursement register` instead.
 
 Receipt review workflow:
 
@@ -231,8 +250,9 @@ For Azure VM installation, see [deploy/AZURE_DEPLOYMENT.md](deploy/AZURE_DEPLOYM
 
 - Store the Discord token in an environment variable or protected service environment file.
 - Never commit `.env`, database files, backups, or private keys.
-- Restrict administrative commands by Discord role and verify authorization in code.
+- Restrict administrative commands by each server's own configured admin role and verify authorization in code; `/reimbursement setup` itself requires Discord's Manage Server permission, and the server owner always retains admin access as a safety net.
 - Restrict processing to explicitly registered channels.
+- Scope cross-channel admin operations (`/reimbursement unresolved`, `/reimbursement reset`, the unresolved-receipt reminder) to the calling server only, so one server can never see or delete another's data.
 - Run the service as a non-root user.
 - Keep the database and backups outside publicly served directories.
 - Log every administrative action and ruleset change.

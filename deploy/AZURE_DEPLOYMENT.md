@@ -105,31 +105,37 @@ Set:
 
 ```text
 DISCORD_BOT_TOKEN=replace-with-real-token
-DISCORD_GUILD_ID=your-guild-id
-DISCORD_ADMIN_ROLE_ID=your-admin-role-id
 HAYES_DATABASE_PATH=/var/lib/hayes-bot/hayes.sqlite3
 HAYES_TIMEZONE=Asia/Kolkata
-HAYES_REGISTERED_CHANNEL_IDS=channel-id-1,channel-id-2
+HAYES_REGISTERED_CHANNEL_IDS=
 HAYES_RECONCILE_LIMIT=500
 HAYES_LOG_LEVEL=INFO
-HAYES_REMINDER_USER_ID=discord-user-id-to-ping-every-12-hours
 ```
 
 The token must be accessible to the `hayesbot` group and must not be readable by other users.
 See the **Credentials checklist** below for exactly which values the repo owner needs to hand
 off, and how.
 
-## 4. Enable Discord permissions
+The bot is multi-server: there's no per-guild config in this env file. Each Discord server the
+bot is invited to configures its own admin role and reminder target live, via
+`/reimbursement setup` (see step 4).
 
-In the Discord Developer Portal, enable **Message Content Intent** for the bot. Invite the bot
-with only the permissions it needs:
+## 4. Enable Discord permissions and invite the bot
+
+In the Discord Developer Portal, enable **Message Content Intent** for the bot. Generate an
+OAuth2 invite URL (Application → OAuth2 → URL Generator) with scopes `bot` and
+`applications.commands`, and only the bot permissions it needs:
 
 - View Channel
 - Read Message History
 - Send Messages
 - Embed Links
+- Add Reactions
 
-Limit the bot to the intended guild and reimbursement channels.
+Use that URL to invite the bot to each server it should run in. In every server, once invited,
+someone with the **Manage Server** permission (or the server owner) must run
+`/reimbursement setup admin_role:@YourAdminRole` once to enable admin commands there — see
+[README.md#adding-the-bot-to-a-server](../README.md#adding-the-bot-to-a-server).
 
 ## 5. Install the service
 
@@ -188,7 +194,8 @@ Once the service is running:
 
 1. `systemctl status hayes-bot` shows `active (running)`.
 2. The bot shows as online in the Discord server.
-3. Run `/reimbursement status` in a registered channel and confirm it responds.
+3. Run `/reimbursement setup admin_role:@YourAdminRole` once in that server (see step 4), then
+   `/reimbursement status` in a registered channel and confirm it responds.
 4. `journalctl -u hayes-bot -n 50 --no-pager` shows a clean startup with no repeated
    reconnect/auth errors.
 
@@ -214,12 +221,14 @@ tool, since `DISCORD_BOT_TOKEN` grants full control of the bot account.
 | Value | Where the owner gets it | Required? |
 |---|---|---|
 | `DISCORD_BOT_TOKEN` | Discord Developer Portal → Application → Bot → Reset/Copy Token | Yes |
-| `DISCORD_GUILD_ID` | Discord, right-click server icon → Copy Server ID (Developer Mode on) | Yes |
-| `DISCORD_ADMIN_ROLE_ID` | Discord, right-click the admin role → Copy Role ID | Yes |
-| `HAYES_REMINDER_USER_ID` | Discord, right-click the user to ping → Copy User ID | Yes |
 | `HAYES_REGISTERED_CHANNEL_IDS` | Optional allowlist; channels are normally registered later via `/reimbursement register` | No |
 | SSH access to the Azure VM | Collaborator already has this | N/A |
 | GitHub deploy key / repo access | Collaborator generates the key on the VM (step 2) and the owner (or whoever has repo admin) approves it in GitHub | Yes |
+
+The bot is multi-server, so there's no guild ID, admin role ID, or reminder user ID to hand off
+as secrets — those are configured live, per server, by whoever has Manage Server permission
+there, by running `/reimbursement setup` (see step 4 above). Nothing sensitive about that step
+needs to go through the owner at all.
 
 Nothing above should ever be committed to git — `.env` and `*.sqlite3` are already in
 `.gitignore`. The only file that should reference these values is `/etc/hayes-bot.env` on the
