@@ -239,6 +239,97 @@ low-cost range, but charges still apply for compute, storage, public IP, snapsho
 transfer. Check the Azure Cost Management + Billing blade and set a budget alert before
 leaving this running unattended.
 
+## Web login (hayesvip.shop)
+
+The website with "Sign in with Discord" OAuth login can run either on the same VM as
+the bot, or — as currently set up — on its **own, separate VM**, with the bot hosted
+elsewhere entirely. Either way: gunicorn serves `hayes_bot.web.app:create_app()` on
+`127.0.0.1:8000`, and [Caddy](https://caddyserver.com) reverse-proxies
+`hayesvip.shop`/`www.hayesvip.shop` to it, handling TLS (Let's Encrypt) automatically.
+It reuses the exact same account/path/env-file conventions as the bot (`hayesbot` user,
+`/opt/hayes-bot`, `/etc/hayes-bot.env`) even on a web-only VM, purely so `hayes-web.service`
+and `scripts/auto_deploy.sh` don't need separate naming to stay consistent — no bot
+actually needs to run there for those names to make sense.
+
+Its four OAuth env vars live in `/etc/hayes-bot.env` — the same file the bot uses when
+both run on one VM, or the only env file on a web-only VM:
+
+```text
+DISCORD_CLIENT_ID=replace-with-oauth-client-id
+DISCORD_CLIENT_SECRET=replace-with-oauth-client-secret
+DISCORD_REDIRECT_URI=https://www.hayesvip.shop/callback
+FLASK_SECRET_KEY=replace-with-a-long-random-value
+```
+
+These come from a Discord application's **OAuth2** page (Application → OAuth2 → General),
+which is a different pair of credentials than the bot's `DISCORD_BOT_TOKEN` — they can live
+on the same Discord application as the bot, or a separate one. Generate
+`FLASK_SECRET_KEY` with `python -c "import secrets; print(secrets.token_hex())"`.
+
+`DISCORD_BOT_TOKEN` is still a required field in `Settings()`, which `create_app()` also
+constructs — on a web-only VM, put any non-empty placeholder there (`setup_web.sh` does
+this for you); the web app never reads its value.
+
+### What `deploy/setup_web.sh` does
+
+Run as root, safe to re-run after fixing something or after the manual clone step below:
+
+```bash
+sudo bash deploy/setup_web.sh
+```
+
+It handles a **completely fresh VM** — it does not assume the bot's own setup (steps
+1–3 above) has been done on this machine:
+
+1. Checks it's running as root.
+2. Creates the `hayesbot` system user and `/opt/hayes-bot`, `/var/lib/hayes-bot`,
+   `/var/log/hayes-bot` if they don't exist yet (idempotent — skipped if already there).
+3. Checks whether `/opt/hayes-bot` is actually a git checkout. **If not**, it prints the
+   exact `ssh-keygen`/deploy-key/`git clone` commands and exits cleanly — cloning a
+   private repo needs a deploy key pasted into GitHub's UI, which is the one step that
+   genuinely can't be scripted unattended. Re-run the script once that's done.
+4. Creates the venv and runs `pip install -e .` if the venv doesn't exist yet.
+5. Creates `/etc/hayes-bot.env` with placeholder values if it doesn't exist (or warns if
+   it still has placeholder OAuth values) — the script continues either way so Caddy/TLS/
+   systemd all get set up in the same run, but login won't work until real secrets are in.
+6. Installs Caddy from its official apt repo, skipped if already installed.
+7. Copies `deploy/Caddyfile` to `/etc/caddy/Caddyfile` and validates it.
+8. Copies `deploy/hayes-web.service` to `/etc/systemd/system/`.
+9. Runs `pip install -e .` again as `hayesbot` (picks up gunicorn/Flask either way).
+10. `systemctl daemon-reload`, enables and restarts `hayes-web`.
+11. Enables Caddy, and reloads it if already running or starts it if not.
+12. Prints `systemctl status` and the last 20 log lines for both `hayes-web` and
+    `caddy`, unconditionally — even if something above failed — so a failure is visible
+    immediately instead of requiring a follow-up SSH session to diagnose.
+
+`scripts/auto_deploy.sh` restarts whichever of `hayes-bot`/`hayes-web` is actually
+installed on a given VM (checking each unit file directly), so the same script works
+unmodified on a bot-only VM, a web-only VM, or one running both.
+
+### What this script cannot do (outside the repo, do these yourself)
+
+- **DNS**: add an A record for `hayesvip.shop` (and `www.hayesvip.shop`) at your
+  registrar, pointed at this VM's public IP. Caddy can't obtain a TLS certificate until
+  this resolves correctly.
+- **Azure NSG**: open inbound 80 and 443 on *this* VM's NSG (its resource group/VM name
+  depend on how it was created — check the Networking blade shown in the Portal, or
+  `az vm show`/`az network nsg list` if unsure which NSG is attached):
+  ```bash
+  az vm open-port --resource-group <this-vm's-resource-group> --name <this-vm's-name> --port 80 --priority 110
+  az vm open-port --resource-group <this-vm's-resource-group> --name <this-vm's-name> --port 443 --priority 120
+  ```
+  (Note this is a *different* VM/NSG than `hayes-bot-rg`/`hayes-bot-vm` from the bot
+  setup earlier in this doc, if the bot is hosted separately.)
+- **Discord Developer Portal**: add `https://www.hayesvip.shop/callback` under that
+  application's OAuth2 → Redirects, exactly as written — Discord rejects any callback
+  URI not registered there first.
+- **Production secrets**: `sudoedit /etc/hayes-bot.env` and fill in the real
+  `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, and a freshly generated
+  `FLASK_SECRET_KEY`. You can do this before or after running `setup_web.sh` — it
+  creates that file with placeholders if it's missing and warns if they're still
+  placeholders, but starts the service either way; just `sudo systemctl restart
+  hayes-web` after editing if you fill them in afterward.
+
 ---
 
 ## Credentials checklist (repo owner → collaborator handoff)

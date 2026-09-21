@@ -4,6 +4,10 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .env
+*.pem
+*.ppk
+id_rsa*
+id_ed25519*
 *.sqlite3
 *.sqlite3-*
 logs/

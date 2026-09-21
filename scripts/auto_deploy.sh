@@ -23,5 +23,17 @@ fi
 echo "$LOG_TAG: updating $LOCAL_REV -> $REMOTE_REV"
 runuser -u "$SERVICE_USER" -- git pull --ff-only origin main
 runuser -u "$SERVICE_USER" -- "$REPO_DIR/.venv/bin/pip" install -e .
-systemctl restart hayes-bot
-echo "$LOG_TAG: restarted hayes-bot at $REMOTE_REV"
+
+# This same script/repo can be checked out on a bot-only VM, a web-only VM, or one
+# running both -- restart whichever of hayes-bot/hayes-web is actually installed
+# here rather than assuming both, so it doesn't abort partway on a VM missing one
+# of them. Checking the unit file directly, rather than `systemctl list-unit-files`,
+# since the latter exits 0 even when nothing matches.
+if [ -f /etc/systemd/system/hayes-bot.service ]; then
+    systemctl restart hayes-bot
+    echo "$LOG_TAG: restarted hayes-bot at $REMOTE_REV"
+fi
+if [ -f /etc/systemd/system/hayes-web.service ]; then
+    systemctl restart hayes-web
+    echo "$LOG_TAG: restarted hayes-web at $REMOTE_REV"
+fi
