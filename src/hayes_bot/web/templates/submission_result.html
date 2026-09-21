@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Submission Result — HAYES VIP{% endblock %}
+{% block content %}
+<div class="mx-auto max-w-md py-8 text-center">
+  {% if receipt['status'] == 'approved' %}
+    <div class="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-emerald-100">
+      <svg class="h-8 w-8 text-emerald-600" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M4.5 12.75l6 6 9-13.5" />
+      </svg>
+    </div>
+    <h1 class="mt-4 text-2xl font-bold text-slate-900">Approved</h1>
+    <p class="mt-2 text-lg text-slate-600">
+      Approved for
+      <span class="font-semibold text-emerald-600">${{ '%.2f' % (receipt['contribution_cents'] / 100) }}</span>.
+    </p>
+  {% elif receipt['status'] == 'review_required' %}
+    <div class="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-amber-100">
+      <svg class="h-8 w-8 text-amber-600" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z" />
+      </svg>
+    </div>
+    <h1 class="mt-4 text-2xl font-bold text-slate-900">Queued for Review</h1>
+    <p class="mt-2 text-slate-600">This receipt needs admin review before it counts toward any total.</p>
+  {% else %}
+    <div class="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-red-100">
+      <svg class="h-8 w-8 text-red-600" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+      </svg>
+    </div>
+    <h1 class="mt-4 text-2xl font-bold text-slate-900">Not Eligible</h1>
+    <p class="mt-2 text-slate-600">This receipt did not qualify for reimbursement ($0).</p>
+  {% endif %}
+
+  <div class="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
+    <a href="{{ url_for('submit_form') }}"
+       class="w-full sm:w-auto rounded-md bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-indigo-500">
+      Submit Another
+    </a>
+    <a href="{{ url_for('my_submissions') }}"
+       class="w-full sm:w-auto rounded-md bg-white px-5 py-2.5 text-sm font-semibold text-slate-900 shadow-sm ring-1 ring-inset ring-slate-300 hover:bg-slate-50">
+      My Submissions
+    </a>
+  </div>
+</div>
+{% endblock %}

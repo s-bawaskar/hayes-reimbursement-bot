@@ -16,7 +16,7 @@ from collections.abc import Callable
 from datetime import datetime
 from functools import wraps
 
-from flask import Flask, flash, redirect, render_template_string, request, session, url_for
+from flask import Flask, flash, redirect, render_template, request, session, url_for
 
 from hayes_bot.calculation import calculate_receipt
 from hayes_bot.config import Settings
@@ -29,103 +29,6 @@ from hayes_bot.web.discord_oauth import (
     fetch_discord_user,
 )
 from hayes_bot.workflow import period_for_timestamp
-
-_SUBMIT_TEMPLATE = """
-<!doctype html>
-<title>Submit a receipt</title>
-<h1>Submit a receipt</h1>
-{% if error %}<p style="color:red">{{ error }}</p>{% endif %}
-<form method="post" action="{{ url_for('submit_receipt') }}">
-  <p>
-    <label>Existing ticket:
-      <select name="ticket_id">
-        <option value="">-- select --</option>
-        {% for ticket in tickets %}
-          <option value="{{ ticket['id'] }}">
-            {{ ticket['employee_name'] }} (CID {{ ticket['cid'] }})
-          </option>
-        {% endfor %}
-      </select>
-    </label>
-  </p>
-  <p>Or create a new ticket:</p>
-  <p><label>Employee name: <input type="text" name="new_employee_name"></label></p>
-  <p><label>CID: <input type="text" name="new_cid"></label></p>
-  <p><label>Guild ID: <input type="text" name="new_guild_id"></label></p>
-  <p>Receipt text:</p>
-  <p><textarea name="content" rows="8" cols="60">{{ content or '' }}</textarea></p>
-  <p><button type="submit">Submit</button></p>
-</form>
-<p>
-  <a href="{{ url_for('my_submissions') }}">My submissions</a>
-  | <a href="{{ url_for('logout') }}">Log out</a>
-</p>
-"""
-
-_SUBMISSION_RESULT_TEMPLATE = """
-<!doctype html>
-<title>Submission result</title>
-{% if receipt['status'] == 'approved' %}
-  <h1>Approved</h1>
-  <p>Approved for ${{ '%.2f' % (receipt['contribution_cents'] / 100) }}.</p>
-{% elif receipt['status'] == 'review_required' %}
-  <h1>Queued for review</h1>
-  <p>This receipt needs admin review before it counts toward any total.</p>
-{% else %}
-  <h1>Not eligible</h1>
-  <p>This receipt did not qualify for reimbursement ($0).</p>
-{% endif %}
-<p><a href="{{ url_for('submit_form') }}">Submit another</a>
- | <a href="{{ url_for('my_submissions') }}">My submissions</a></p>
-"""
-
-_MY_SUBMISSIONS_TEMPLATE = """
-<!doctype html>
-<title>My submissions</title>
-<h1>My submissions</h1>
-<table>
-  <tr><th>Submitted</th><th>Status</th><th>Amount</th></tr>
-  {% for receipt in receipts %}
-  <tr>
-    <td>{{ receipt['message_created_at'] }}</td>
-    <td>{{ receipt['status'] }}</td>
-    <td>${{ '%.2f' % (receipt['contribution_cents'] / 100) }}</td>
-  </tr>
-  {% endfor %}
-</table>
-<p><a href="{{ url_for('submit_form') }}">Submit another</a></p>
-"""
-
-_ADMIN_TEMPLATE = """
-<!doctype html>
-<title>Admin dashboard</title>
-<h1>Admin dashboard</h1>
-{% for message in get_flashed_messages() %}
-  <p style="color:green">{{ message }}</p>
-{% endfor %}
-{% for author_id, rows in grouped.items() %}
-  <h2>{{ author_id }}</h2>
-  <table>
-    <tr><th>Ticket</th><th>Status</th><th>Amount</th><th>Action</th></tr>
-    {% for row in rows %}
-    <tr>
-      <td>{{ row['ticket_label'] }}</td>
-      <td>{{ row['status'] }}</td>
-      <td>${{ '%.2f' % (row['contribution_cents'] / 100) }}</td>
-      <td>
-        {% if row['can_reject'] %}
-        <form method="post" action="{{ url_for('admin_reject', receipt_id=row['id']) }}">
-          <input type="text" name="reason" placeholder="Reason" required>
-          <button type="submit">Reject</button>
-        </form>
-        {% endif %}
-      </td>
-    </tr>
-    {% endfor %}
-  </table>
-{% endfor %}
-<p><a href="{{ url_for('index') }}">Home</a></p>
-"""
 
 
 def _session_user() -> SessionUser | None:
@@ -160,6 +63,15 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
     app = Flask(__name__)
     app.secret_key = settings.flask_secret_key
 
+    @app.context_processor
+    def inject_template_globals() -> dict[str, object]:
+        """Make the logged-in user and their admin status available to every
+        template's shared nav bar, without every route having to pass them.
+        """
+        user = _session_user()
+        is_admin_user = bool(admin_guild_ids(store, user.discord_id)) if user is not None else False
+        return {"current_user": user, "is_admin_user": is_admin_user}
+
     @app.get("/login")
     def login():
         state = secrets.token_urlsafe(32)
@@ -186,14 +98,12 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
     @app.get("/")
     @require_login
     def index():
-        user = _session_user()
-        assert user is not None
-        return f"logged in as {user.username}"
+        return render_template("index.html")
 
     def _render_submit_form(*, error: str | None = None, content: str | None = None):
         return (
-            render_template_string(
-                _SUBMIT_TEMPLATE, tickets=store.list_tickets(), error=error, content=content
+            render_template(
+                "submit.html", tickets=store.list_tickets(), error=error, content=content
             ),
             400 if error else 200,
         )
@@ -263,7 +173,7 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
         receipt = store.get_receipt_by_id(receipt_id)
         if receipt is None or receipt["author_id"] != user.discord_id:
             return ("Not found", 404)
-        return render_template_string(_SUBMISSION_RESULT_TEMPLATE, receipt=receipt)
+        return render_template("submission_result.html", receipt=receipt)
 
     @app.get("/my-submissions")
     @require_login
@@ -271,7 +181,7 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
         user = _session_user()
         assert user is not None
         receipts = store.list_receipts_by_submitter(user.discord_id)
-        return render_template_string(_MY_SUBMISSIONS_TEMPLATE, receipts=receipts)
+        return render_template("my_submissions.html", receipts=receipts)
 
     def require_admin(view: Callable) -> Callable:
         """Reject with 403 unless the logged-in user administers at least one guild.
@@ -327,7 +237,7 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
                     "can_reject": can_reject,
                 }
             )
-        return render_template_string(_ADMIN_TEMPLATE, grouped=grouped)
+        return render_template("admin.html", grouped=grouped)
 
     @app.post("/admin/reject/<int:receipt_id>")
     @require_login

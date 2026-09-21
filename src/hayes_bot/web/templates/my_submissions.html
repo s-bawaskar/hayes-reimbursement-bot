@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% from "_macros.html" import status_badge %}
+{% block title %}My Submissions — HAYES VIP{% endblock %}
+{% block content %}
+<div class="flex flex-wrap items-center justify-between gap-3">
+  <h1 class="text-2xl font-bold text-slate-900">My Submissions</h1>
+  <a href="{{ url_for('submit_form') }}"
+     class="rounded-md bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-500">
+    Submit Another
+  </a>
+</div>
+
+{% if receipts %}
+<div class="mt-6 overflow-x-auto rounded-lg border border-slate-200 shadow-sm">
+  <table class="min-w-full divide-y divide-slate-200">
+    <thead class="bg-slate-50">
+      <tr>
+        <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">Submitted</th>
+        <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">Status</th>
+        <th class="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wide text-slate-500">Amount</th>
+      </tr>
+    </thead>
+    <tbody class="divide-y divide-slate-200 bg-white">
+      {% for receipt in receipts %}
+      <tr>
+        <td class="whitespace-nowrap px-4 py-3 text-sm text-slate-600">{{ receipt['message_created_at'] }}</td>
+        <td class="px-4 py-3 text-sm">{{ status_badge(receipt['status']) }}</td>
+        <td class="px-4 py-3 text-right text-sm font-medium text-slate-900">
+          ${{ '%.2f' % (receipt['contribution_cents'] / 100) }}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<div class="mt-6 rounded-lg border border-dashed border-slate-300 p-8 text-center text-slate-500">
+  You haven't submitted any receipts yet.
+</div>
+{% endif %}
+{% endblock %}

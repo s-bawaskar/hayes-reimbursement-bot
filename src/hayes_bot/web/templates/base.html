@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en" class="h-full">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}HAYES VIP Reimbursement{% endblock %}</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%92%B5%3C/text%3E%3C/svg%3E">
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="h-full bg-slate-50 text-slate-900 antialiased">
+  <div class="min-h-full flex flex-col">
+    <nav class="bg-white border-b border-slate-200">
+      <div class="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
+        <div class="flex flex-wrap items-center justify-between gap-y-2 py-3">
+          <a href="{{ url_for('index') if current_user else url_for('login') }}"
+             class="text-base sm:text-lg font-bold text-indigo-600">
+            HAYES VIP Reimbursement
+          </a>
+          <div class="flex flex-wrap items-center gap-1 sm:gap-2">
+            {% if current_user %}
+              <a href="{{ url_for('submit_form') }}"
+                 class="rounded-md px-2.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100">
+                Submit Receipt
+              </a>
+              <a href="{{ url_for('my_submissions') }}"
+                 class="rounded-md px-2.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100">
+                My Submissions
+              </a>
+              {% if is_admin_user %}
+                <a href="{{ url_for('admin_dashboard') }}"
+                   class="rounded-md px-2.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100">
+                  Admin
+                </a>
+              {% endif %}
+              <a href="{{ url_for('logout') }}"
+                 class="ml-1 rounded-md bg-slate-100 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-200">
+                Log Out
+              </a>
+            {% else %}
+              <a href="{{ url_for('login') }}"
+                 class="inline-flex items-center gap-2 rounded-md bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-500">
+                Log In with Discord
+              </a>
+            {% endif %}
+          </div>
+        </div>
+      </div>
+    </nav>
+
+    {% with messages = get_flashed_messages() %}
+      {% if messages %}
+        <div class="max-w-5xl mx-auto w-full px-4 sm:px-6 lg:px-8 pt-4">
+          {% for message in messages %}
+            <div class="rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800 mb-2">
+              {{ message }}
+            </div>
+          {% endfor %}
+        </div>
+      {% endif %}
+    {% endwith %}
+
+    <main class="flex-1">
+      <div class="max-w-5xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-8">
+        {% block content %}{% endblock %}
+      </div>
+    </main>
+
+    <footer class="border-t border-slate-200 py-6 text-center text-xs text-slate-400">
+      HAYES VIP Reimbursement
+    </footer>
+  </div>
+</body>
+</html>

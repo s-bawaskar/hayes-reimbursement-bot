@@ -85,7 +85,7 @@ def test_callback_with_matching_state_logs_the_user_in(tmp_path) -> None:
     assert callback_response.location == "/"
     index_response = client.get("/")
     assert index_response.status_code == 200
-    assert b"logged in as Sarkaar" in index_response.data
+    assert b"Sarkaar" in index_response.data
 
 
 def test_callback_rejects_a_missing_state(tmp_path) -> None:
@@ -201,7 +201,7 @@ def test_post_submit_queues_a_review_required_receipt_at_zero(tmp_path) -> None:
     assert response.status_code == 302
     result = client.get(response.location)
     assert result.status_code == 200
-    assert b"Queued for review" in result.data
+    assert b"Queued for Review" in result.data
 
     receipts = store.list_receipts_by_submitter("user-1")
     assert receipts[0]["status"] == "review_required"

@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% from "_macros.html" import status_badge %}
+{% block title %}Admin Dashboard — HAYES VIP{% endblock %}
+{% block content %}
+<h1 class="text-2xl font-bold text-slate-900">Admin Dashboard</h1>
+
+{% if not grouped %}
+<div class="mt-6 rounded-lg border border-dashed border-slate-300 p-8 text-center text-slate-500">
+  No receipts have been submitted yet.
+</div>
+{% endif %}
+
+{% for author_id, rows in grouped.items() %}
+<div class="mt-8">
+  <h2 class="text-sm font-semibold uppercase tracking-wide text-slate-500">Submitted by {{ author_id }}</h2>
+  <div class="mt-2 overflow-x-auto rounded-lg border border-slate-200 shadow-sm">
+    <table class="min-w-full divide-y divide-slate-200">
+      <thead class="bg-slate-50">
+        <tr>
+          <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">Ticket</th>
+          <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">Status</th>
+          <th class="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wide text-slate-500">Amount</th>
+          <th class="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wide text-slate-500">Action</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-slate-200 bg-white">
+        {% for row in rows %}
+        <tr>
+          <td class="px-4 py-3 text-sm text-slate-700">{{ row['ticket_label'] }}</td>
+          <td class="px-4 py-3 text-sm">{{ status_badge(row['status']) }}</td>
+          <td class="px-4 py-3 text-right text-sm font-medium text-slate-900">
+            ${{ '%.2f' % (row['contribution_cents'] / 100) }}
+          </td>
+          <td class="px-4 py-3 text-right text-sm">
+            {% if row['can_reject'] %}
+            <form method="post" action="{{ url_for('admin_reject', receipt_id=row['id']) }}"
+                  class="flex items-center justify-end gap-2"
+                  onsubmit="return confirm('Reject this receipt?');">
+              <input type="text" name="reason" placeholder="Reason" required
+                     class="w-28 rounded-md border-slate-300 text-xs shadow-sm focus:border-red-500 focus:ring-red-500 sm:w-40">
+              <button type="submit"
+                      class="rounded-md bg-red-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-red-500">
+                Reject
+              </button>
+            </form>
+            {% else %}
+            <span class="text-slate-400">&mdash;</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endfor %}
+{% endblock %}
