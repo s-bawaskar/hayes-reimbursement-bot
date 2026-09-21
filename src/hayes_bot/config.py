@@ -12,6 +12,14 @@ class Settings(BaseSettings):
     hayes_reconcile_limit: int = Field(default=500, ge=1, le=5000)
     hayes_log_level: str = "INFO"
 
+    # Web/OAuth login (Phase 3). Default to empty/localhost rather than requiring
+    # these, so the bot process (which never touches the web app) keeps starting
+    # without them configured; `create_app` enforces that they're actually set.
+    discord_client_id: str = ""
+    discord_client_secret: str = ""
+    discord_redirect_uri: str = "http://localhost:5000/callback"
+    flask_secret_key: str = ""
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
