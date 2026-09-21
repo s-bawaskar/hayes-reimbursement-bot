@@ -243,13 +243,24 @@ leaving this running unattended.
 
 The website with "Sign in with Discord" OAuth login can run either on the same VM as
 the bot, or — as currently set up — on its **own, separate VM**, with the bot hosted
-elsewhere entirely. Either way: gunicorn serves `hayes_bot.web.app:create_app()` on
-`127.0.0.1:8000`, and [Caddy](https://caddyserver.com) reverse-proxies
-`hayesvip.shop`/`www.hayesvip.shop` to it, handling TLS (Let's Encrypt) automatically.
-It reuses the exact same account/path/env-file conventions as the bot (`hayesbot` user,
-`/opt/hayes-bot`, `/etc/hayes-bot.env`) even on a web-only VM, purely so `hayes-web.service`
-and `scripts/auto_deploy.sh` don't need separate naming to stay consistent — no bot
+elsewhere entirely. gunicorn serves `hayes_bot.web.app:create_app()` on
+`127.0.0.1:8000`, and **nginx** reverse-proxies `hayesvip.shop`/`www.hayesvip.shop` to
+it, with **certbot** obtaining and auto-renewing the TLS certificate (its own installed
+systemd timer handles renewal, no cron entry needed). It reuses the exact same
+account/path/env-file conventions as the bot (`hayesbot` user, `/opt/hayes-bot`,
+`/etc/hayes-bot.env`) even on a web-only VM, purely so `hayes-web.service` and
+`scripts/auto_deploy.sh` don't need separate naming to stay consistent — no bot
 actually needs to run there for those names to make sense.
+
+**Why nginx and not Caddy**: the original plan here used Caddy, which is simpler to
+configure for a single-purpose VM. In practice, this repo's own production VM
+(`hayesvip.shop`) turned out to already be running nginx for an unrelated personal
+site on the same box, already bound to 80/443 — a genuinely likely scenario for
+anyone reusing a VM they already have rather than provisioning a dedicated one.
+`setup_web.sh` therefore uses nginx + certbot, the same tooling most people already
+have if they're already hosting something else, and only ever writes/manages its own
+`sites-available/hayesvip.shop` file — it never touches any other site's nginx config
+already on the box.
 
 Its four OAuth env vars live in `/etc/hayes-bot.env` — the same file the bot uses when
 both run on one VM, or the only env file on a web-only VM:
@@ -290,16 +301,21 @@ It handles a **completely fresh VM** — it does not assume the bot's own setup 
    genuinely can't be scripted unattended. Re-run the script once that's done.
 4. Creates the venv and runs `pip install -e .` if the venv doesn't exist yet.
 5. Creates `/etc/hayes-bot.env` with placeholder values if it doesn't exist (or warns if
-   it still has placeholder OAuth values) — the script continues either way so Caddy/TLS/
+   it still has placeholder OAuth values) — the script continues either way so nginx/TLS/
    systemd all get set up in the same run, but login won't work until real secrets are in.
-6. Installs Caddy from its official apt repo, skipped if already installed.
-7. Copies `deploy/Caddyfile` to `/etc/caddy/Caddyfile` and validates it.
-8. Copies `deploy/hayes-web.service` to `/etc/systemd/system/`.
-9. Runs `pip install -e .` again as `hayesbot` (picks up gunicorn/Flask either way).
-10. `systemctl daemon-reload`, enables and restarts `hayes-web`.
-11. Enables Caddy, and reloads it if already running or starts it if not.
-12. Prints `systemctl status` and the last 20 log lines for both `hayes-web` and
-    `caddy`, unconditionally — even if something above failed — so a failure is visible
+6. Copies `deploy/hayes-web.service` to `/etc/systemd/system/`, `daemon-reload`s, enables
+   and restarts `hayes-web`.
+7. Installs `nginx`/`certbot`/`python3-certbot-nginx` from the standard Ubuntu archive
+   (no third-party repo needed), skipped if already installed.
+8. Writes `/etc/nginx/sites-available/hayesvip.shop` (a plain HTTP reverse-proxy block to
+   `127.0.0.1:8000`) and symlinks it into `sites-enabled` — every other site already
+   configured on the box is left completely alone. Validates with `nginx -t`, reloads.
+9. Runs `certbot --nginx -d hayesvip.shop -d www.hayesvip.shop`, skipped if a certificate
+   for the domain already exists (checked via `certbot certificates`) — certbot's own
+   `--nginx` plugin edits the site file in place to add the SSL server block and the
+   HTTP→HTTPS redirect, the same way it would if you ran it by hand.
+10. Prints `systemctl status` and the last 20 log lines for `hayes-web`, plus nginx's
+    status, unconditionally — even if something above failed — so a failure is visible
     immediately instead of requiring a follow-up SSH session to diagnose.
 
 `scripts/auto_deploy.sh` restarts whichever of `hayes-bot`/`hayes-web` is actually
@@ -309,8 +325,8 @@ unmodified on a bot-only VM, a web-only VM, or one running both.
 ### What this script cannot do (outside the repo, do these yourself)
 
 - **DNS**: add an A record for `hayesvip.shop` (and `www.hayesvip.shop`) at your
-  registrar, pointed at this VM's public IP. Caddy can't obtain a TLS certificate until
-  this resolves correctly.
+  registrar, pointed at this VM's public IP. certbot can't complete its HTTP-01
+  challenge (and so can't obtain a TLS certificate) until this resolves correctly.
 - **Azure NSG**: open inbound 80 and 443 on *this* VM's NSG (its resource group/VM name
   depend on how it was created — check the Networking blade shown in the Portal, or
   `az vm show`/`az network nsg list` if unsure which NSG is attached):
