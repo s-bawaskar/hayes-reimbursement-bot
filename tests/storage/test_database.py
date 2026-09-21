@@ -628,3 +628,424 @@ def test_reset_clears_manual_adjustments(tmp_path) -> None:
     assert store.ticket_adjustments("channel-1") == []
     assert store.ticket_total_cents("channel-1") == 0
     store.close()
+
+
+def test_add_admin_and_remove_admin_round_trip(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+
+    store.add_admin("user-1", "guild-1", granted_by="owner-1")
+    assert store.is_admin("user-1", "guild-1") is True
+
+    store.remove_admin("user-1", "guild-1")
+    assert store.is_admin("user-1", "guild-1") is False
+    store.close()
+
+
+def test_is_admin_is_scoped_to_the_specific_guild(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    store.add_admin("user-1", "guild-1", granted_by="owner-1")
+
+    assert store.is_admin("user-1", "guild-1") is True
+    assert store.is_admin("user-1", "guild-2") is False
+    assert store.is_admin("user-2", "guild-1") is False
+    store.close()
+
+
+def test_add_admin_twice_updates_granted_by_without_duplicating(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    store.add_admin("user-1", "guild-1", granted_by="owner-1")
+    store.add_admin("user-1", "guild-1", granted_by="owner-2")
+
+    row = store._connection.execute(
+        "SELECT granted_by FROM admins WHERE discord_user_id = ? AND guild_id = ?",
+        ("user-1", "guild-1"),
+    ).fetchone()
+    assert row["granted_by"] == "owner-2"
+    count = store._connection.execute(
+        "SELECT COUNT(*) AS count FROM admins"
+    ).fetchone()["count"]
+    assert count == 1
+    store.close()
+
+
+def test_save_web_receipt_auto_approves_a_clean_eligible_receipt(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    ticket_id = store.create_ticket(
+        employee_name="Employee One", cid="100", created_by="user-1", guild_id="guild-1"
+    )
+    period_id = store.create_period("2026-09-14", "2026-09-20")
+
+    receipt_id, status, contribution_cents = store.save_web_receipt(
+        ticket_id=ticket_id,
+        author_id="user-1",
+        submitted_at="2026-09-16T12:00:00+05:30",
+        content="Repairs: Door x1 -100%",
+        period_id=period_id,
+        parsed=parsed_receipt(RepairLine(RepairType.DOOR)),
+    )
+
+    assert status == "approved"
+    assert contribution_cents > 0
+    row = store.get_receipt_by_id(receipt_id)
+    assert row is not None
+    assert row["status"] == "approved"
+    assert row["contribution_cents"] == contribution_cents
+    assert row["ticket_id"] == ticket_id
+    assert row["author_id"] == "user-1"
+    assert row["message_id"].startswith("web:")
+    assert row["channel_id"] == f"web:ticket:{ticket_id}"
+    store.close()
+
+
+def test_save_web_receipt_queues_a_review_required_result_at_zero(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    ticket_id = store.create_ticket(
+        employee_name="Employee One", cid="100", created_by="user-1", guild_id="guild-1"
+    )
+    period_id = store.create_period("2026-09-14", "2026-09-20")
+
+    receipt_id, status, contribution_cents = store.save_web_receipt(
+        ticket_id=ticket_id,
+        author_id="user-1",
+        submitted_at="2026-09-16T12:00:00+05:30",
+        content="not a receipt at all",
+        period_id=period_id,
+        parsed=ParsedReceipt(None, (), "Reimbursement percentage is missing"),
+    )
+
+    assert status == "review_required"
+    assert contribution_cents == 0
+    row = store.get_receipt_by_id(receipt_id)
+    assert row is not None
+    assert row["status"] == "review_required"
+    assert row["contribution_cents"] == 0
+    store.close()
+
+
+def test_save_web_receipt_rejects_an_unknown_ticket(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    period_id = store.create_period("2026-09-14", "2026-09-20")
+
+    try:
+        store.save_web_receipt(
+            ticket_id=9999,
+            author_id="user-1",
+            submitted_at="2026-09-16T12:00:00+05:30",
+            content="Repairs: Door x1 -100%",
+            period_id=period_id,
+            parsed=parsed_receipt(RepairLine(RepairType.DOOR)),
+        )
+    except ValueError as error:
+        assert "ticket" in str(error).lower()
+    else:
+        raise AssertionError("Expected a ValueError for an unknown ticket_id")
+    store.close()
+
+
+def test_web_receipts_do_not_collide_with_discord_message_id_receipts(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    ticket_id = store.create_ticket(
+        employee_name="Employee One", cid="100", created_by="user-1", guild_id="guild-1"
+    )
+    period_id = store.create_period("2026-09-14", "2026-09-20")
+
+    discord_receipt_id = store.save_receipt(
+        message_id="message-1",
+        channel_id="channel-1",
+        author_id="author-1",
+        message_created_at="2026-09-14T12:00:00+05:30",
+        content="Repairs: Door x1 -100%",
+        period_id=period_id,
+        parsed=parsed_receipt(RepairLine(RepairType.DOOR)),
+    )
+    web_receipt_id, web_status, _ = store.save_web_receipt(
+        ticket_id=ticket_id,
+        author_id="user-1",
+        submitted_at="2026-09-16T12:00:00+05:30",
+        content="Repairs: Door x1 -100%",
+        period_id=period_id,
+        parsed=parsed_receipt(RepairLine(RepairType.DOOR)),
+    )
+
+    assert discord_receipt_id != web_receipt_id
+    assert store.get_receipt("message-1") is not None
+    assert store.get_receipt("message-1")["status"] == "approval_pending"
+    assert web_status == "approved"
+    assert store.period_receipt_count(period_id) == 2
+    store.close()
+
+
+def test_list_receipts_by_submitter_returns_only_that_submitters_receipts(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    ticket_id = store.create_ticket(
+        employee_name="Employee One", cid="100", created_by="user-1", guild_id="guild-1"
+    )
+    period_id = store.create_period("2026-09-14", "2026-09-20")
+    store.save_web_receipt(
+        ticket_id=ticket_id,
+        author_id="user-1",
+        submitted_at="2026-09-16T12:00:00+05:30",
+        content="Repairs: Door x1 -100%",
+        period_id=period_id,
+        parsed=parsed_receipt(RepairLine(RepairType.DOOR)),
+    )
+    store.save_web_receipt(
+        ticket_id=ticket_id,
+        author_id="user-2",
+        submitted_at="2026-09-16T13:00:00+05:30",
+        content="Repairs: Window x1 -100%",
+        period_id=period_id,
+        parsed=parsed_receipt(RepairLine(RepairType.WINDOW)),
+    )
+
+    user_1_receipts = store.list_receipts_by_submitter("user-1")
+
+    assert len(user_1_receipts) == 1
+    assert user_1_receipts[0]["author_id"] == "user-1"
+    store.close()
+
+
+def test_reject_receipt_can_reverse_an_already_approved_receipt(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    period_id = store.create_period("2026-09-14", "2026-09-20")
+    store.save_receipt(
+        message_id="message-1",
+        channel_id="channel-1",
+        author_id="author-1",
+        message_created_at="2026-09-14T12:00:00+05:30",
+        content="Repairs: Door x1 -100%",
+        period_id=period_id,
+        parsed=parsed_receipt(RepairLine(RepairType.DOOR)),
+    )
+    store.approve_receipt("message-1", actor_id="admin-1")
+    assert store.period_total_cents(period_id) == 6500
+
+    store.reject_receipt("message-1", actor_id="admin-2", reason="Submitted by mistake")
+
+    receipt = store.get_receipt("message-1")
+    assert receipt["status"] == "rejected"
+    assert receipt["contribution_cents"] == 0
+    assert store.period_total_cents(period_id) == 0
+    audit = store._connection.execute(
+        "SELECT event_type, actor_id, details_json FROM audit_events "
+        "WHERE receipt_id = ? ORDER BY id DESC",
+        (receipt["id"],),
+    ).fetchone()
+    assert audit["event_type"] == "receipt_rejected"
+    assert audit["actor_id"] == "admin-2"
+    assert "Submitted by mistake" in audit["details_json"]
+    store.close()
+
+
+def test_reject_receipt_rejects_an_already_rejected_receipt(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    period_id = store.create_period("2026-09-14", "2026-09-20")
+    store.save_receipt(
+        message_id="message-1",
+        channel_id="channel-1",
+        author_id="author-1",
+        message_created_at="2026-09-14T12:00:00+05:30",
+        content="Repairs: Door x1 -100%",
+        period_id=period_id,
+        parsed=parsed_receipt(RepairLine(RepairType.DOOR)),
+    )
+    store.reject_receipt("message-1", actor_id="admin-1", reason="First rejection")
+
+    try:
+        store.reject_receipt("message-1", actor_id="admin-1", reason="Second attempt")
+    except ValueError as error:
+        assert "approval-pending or approved" in str(error)
+    else:
+        raise AssertionError("Rejecting an already-rejected receipt must fail")
+    store.close()
+
+
+def test_get_receipt_guild_id_resolves_web_receipts_via_ticket_id(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    ticket_id = store.create_ticket(
+        employee_name="Employee One", cid="100", created_by="user-1", guild_id="guild-1"
+    )
+    period_id = store.create_period("2026-09-14", "2026-09-20")
+    receipt_id, _status, _contribution_cents = store.save_web_receipt(
+        ticket_id=ticket_id,
+        author_id="user-1",
+        submitted_at="2026-09-16T12:00:00+05:30",
+        content="Repairs: Door x1 -100%",
+        period_id=period_id,
+        parsed=parsed_receipt(RepairLine(RepairType.DOOR)),
+    )
+
+    assert store.get_receipt_guild_id(receipt_id) == "guild-1"
+    store.close()
+
+
+def test_get_receipt_guild_id_resolves_discord_receipts_via_channel_id(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    store.register_ticket(
+        channel_id="channel-1", guild_id="guild-9", cid="1874", registered_by="admin-1"
+    )
+    period_id = store.create_period("2026-09-14", "2026-09-20")
+    receipt_id = store.save_receipt(
+        message_id="message-1",
+        channel_id="channel-1",
+        author_id="author-1",
+        message_created_at="2026-09-14T12:00:00+05:30",
+        content="Repairs: Door x1 -100%",
+        period_id=period_id,
+        parsed=parsed_receipt(RepairLine(RepairType.DOOR)),
+    )
+
+    assert store.get_receipt_guild_id(receipt_id) == "guild-9"
+    store.close()
+
+
+def test_get_receipt_guild_id_returns_none_when_unresolvable(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    period_id = store.create_period("2026-09-14", "2026-09-20")
+    receipt_id = store.save_receipt(
+        message_id="message-1",
+        channel_id="channel-with-no-ticket",
+        author_id="author-1",
+        message_created_at="2026-09-14T12:00:00+05:30",
+        content="Repairs: Door x1 -100%",
+        period_id=period_id,
+        parsed=parsed_receipt(RepairLine(RepairType.DOOR)),
+    )
+
+    assert store.get_receipt_guild_id(receipt_id) is None
+    store.close()
+
+
+def test_list_admin_guild_ids_returns_only_that_users_guilds(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    store.add_admin("user-1", "guild-1", granted_by="owner-1")
+    store.add_admin("user-1", "guild-2", granted_by="owner-2")
+    store.add_admin("user-2", "guild-3", granted_by="owner-3")
+
+    assert store.list_admin_guild_ids("user-1") == {"guild-1", "guild-2"}
+    assert store.list_admin_guild_ids("user-2") == {"guild-3"}
+    assert store.list_admin_guild_ids("user-3") == set()
+    store.close()
+
+
+def test_list_all_receipts_includes_both_web_and_discord_sourced_receipts(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    ticket_id = store.create_ticket(
+        employee_name="Employee One", cid="100", created_by="user-1", guild_id="guild-1"
+    )
+    period_id = store.create_period("2026-09-14", "2026-09-20")
+    store.save_receipt(
+        message_id="message-1",
+        channel_id="channel-1",
+        author_id="author-1",
+        message_created_at="2026-09-14T12:00:00+05:30",
+        content="Repairs: Door x1 -100%",
+        period_id=period_id,
+        parsed=parsed_receipt(RepairLine(RepairType.DOOR)),
+    )
+    store.save_web_receipt(
+        ticket_id=ticket_id,
+        author_id="user-1",
+        submitted_at="2026-09-16T12:00:00+05:30",
+        content="Repairs: Window x1 -100%",
+        period_id=period_id,
+        parsed=parsed_receipt(RepairLine(RepairType.WINDOW)),
+    )
+
+    all_receipts = store.list_all_receipts()
+
+    assert len(all_receipts) == 2
+    assert {row["author_id"] for row in all_receipts} == {"author-1", "user-1"}
+    store.close()
+
+
+def test_reject_receipt_is_blocked_on_a_finalized_ticket_via_channel_id(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    period_id = store.create_period("2026-09-14", "2026-09-20")
+    store.save_receipt(
+        message_id="message-1",
+        channel_id="channel-1",
+        author_id="author-1",
+        message_created_at="2026-09-14T12:00:00+05:30",
+        content="Repairs: Door x1 -100%",
+        period_id=period_id,
+        parsed=parsed_receipt(RepairLine(RepairType.DOOR)),
+    )
+    store.approve_receipt("message-1", actor_id="admin-1")
+    store.finalize_ticket("channel-1", "admin-1", paid=True)
+
+    try:
+        store.reject_receipt("message-1", actor_id="admin-2", reason="Too late now")
+    except ValueError as error:
+        assert "open ticket" in str(error)
+    else:
+        raise AssertionError("Rejecting a receipt on a finalized ticket must fail")
+
+    unchanged = store.get_receipt("message-1")
+    assert unchanged["status"] == "approved"
+    assert unchanged["contribution_cents"] > 0
+    store.close()
+
+
+def test_reject_receipt_is_blocked_on_a_finalized_ticket_via_ticket_id(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    ticket_id = store.create_ticket(
+        employee_name="Employee One", cid="100", created_by="user-1", guild_id="guild-1"
+    )
+    period_id = store.create_period("2026-09-14", "2026-09-20")
+    receipt_id, status, _contribution_cents = store.save_web_receipt(
+        ticket_id=ticket_id,
+        author_id="user-1",
+        submitted_at="2026-09-16T12:00:00+05:30",
+        content="Repairs: Door x1 -100%",
+        period_id=period_id,
+        parsed=parsed_receipt(RepairLine(RepairType.DOOR)),
+    )
+    assert status == "approved"
+    # Simulate the finalization row a legacy-migrated ticket would carry: it is
+    # keyed by channel_id (its old Discord channel, irrelevant to this web
+    # receipt) but backfilled with ticket_id -- the column reject_receipt must
+    # resolve through for a ticket that has no real channel_id of its own.
+    store._connection.execute(
+        """
+        INSERT INTO ticket_finalizations (channel_id, ticket_id, status)
+        VALUES (?, ?, 'FINALIZED')
+        """,
+        (f"legacy-channel-for-ticket-{ticket_id}", ticket_id),
+    )
+    store._connection.commit()
+    receipt = store.get_receipt_by_id(receipt_id)
+
+    try:
+        store.reject_receipt(receipt["message_id"], actor_id="admin-1", reason="Too late now")
+    except ValueError as error:
+        assert "open ticket" in str(error)
+    else:
+        raise AssertionError("Rejecting a receipt on a finalized ticket must fail")
+
+    unchanged = store.get_receipt_by_id(receipt_id)
+    assert unchanged["status"] == "approved"
+    assert unchanged["contribution_cents"] > 0
+    store.close()
+
+
+def test_reject_receipt_still_works_on_a_still_open_ticket(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    period_id = store.create_period("2026-09-14", "2026-09-20")
+    store.save_receipt(
+        message_id="message-1",
+        channel_id="channel-1",
+        author_id="author-1",
+        message_created_at="2026-09-14T12:00:00+05:30",
+        content="Repairs: Door x1 -100%",
+        period_id=period_id,
+        parsed=parsed_receipt(RepairLine(RepairType.DOOR)),
+    )
+    store.approve_receipt("message-1", actor_id="admin-1")
+
+    store.reject_receipt("message-1", actor_id="admin-1", reason="Changed my mind")
+
+    reversed_receipt = store.get_receipt("message-1")
+    assert reversed_receipt["status"] == "rejected"
+    assert reversed_receipt["contribution_cents"] == 0
+    store.close()

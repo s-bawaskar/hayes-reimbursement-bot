@@ -9,105 +9,11 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
+from uuid import uuid4
 
 from hayes_bot.calculation.engine import calculate_receipt
 from hayes_bot.calculation.models import CalculationResult, ParsedReceipt
-
-SCHEMA = """
-PRAGMA foreign_keys = ON;
-PRAGMA journal_mode = WAL;
-
-CREATE TABLE IF NOT EXISTS periods (
-    id INTEGER PRIMARY KEY,
-    starts_on TEXT NOT NULL,
-    ends_on TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'OPEN',
-    finalized_by TEXT,
-    finalized_at TEXT,
-    UNIQUE(starts_on, ends_on)
-);
-
-CREATE TABLE IF NOT EXISTS reimbursement_tickets (
-    channel_id TEXT PRIMARY KEY,
-    guild_id TEXT NOT NULL,
-    employee_name TEXT NOT NULL,
-    cid TEXT NOT NULL,
-    registered_by TEXT NOT NULL,
-    registered_at TEXT NOT NULL,
-    active INTEGER NOT NULL DEFAULT 1
-);
-
-CREATE TABLE IF NOT EXISTS ticket_finalizations (
-    channel_id TEXT PRIMARY KEY,
-    status TEXT NOT NULL DEFAULT 'OPEN',
-    paid INTEGER,
-    total_cents INTEGER,
-    finalized_by TEXT,
-    finalized_at TEXT
-);
-
-CREATE TABLE IF NOT EXISTS ticket_adjustments (
-    id INTEGER PRIMARY KEY,
-    channel_id TEXT NOT NULL,
-    amount_cents INTEGER NOT NULL,
-    reason TEXT NOT NULL,
-    actor_id TEXT NOT NULL,
-    created_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS guild_settings (
-    guild_id TEXT PRIMARY KEY,
-    admin_role_id TEXT NOT NULL,
-    reminder_user_id TEXT,
-    configured_by TEXT NOT NULL,
-    configured_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS receipts (
-    id INTEGER PRIMARY KEY,
-    message_id TEXT NOT NULL UNIQUE,
-    channel_id TEXT NOT NULL,
-    author_id TEXT NOT NULL,
-    message_created_at TEXT NOT NULL,
-    current_content TEXT NOT NULL,
-    content_hash TEXT NOT NULL,
-    period_id INTEGER NOT NULL REFERENCES periods(id),
-    status TEXT NOT NULL,
-    contribution_cents INTEGER NOT NULL DEFAULT 0,
-    parsed_json TEXT NOT NULL,
-    calculation_json TEXT NOT NULL,
-    deleted_at TEXT,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS receipt_versions (
-    id INTEGER PRIMARY KEY,
-    receipt_id INTEGER NOT NULL REFERENCES receipts(id),
-    event_type TEXT NOT NULL,
-    content TEXT NOT NULL,
-    content_hash TEXT NOT NULL,
-    parsed_json TEXT NOT NULL,
-    calculation_json TEXT NOT NULL,
-    observed_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS audit_events (
-    id INTEGER PRIMARY KEY,
-    event_type TEXT NOT NULL,
-    actor_id TEXT,
-    receipt_id INTEGER REFERENCES receipts(id),
-    period_id INTEGER REFERENCES periods(id),
-    details_json TEXT NOT NULL,
-    created_at TEXT NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS idx_receipts_period ON receipts(period_id);
-CREATE INDEX IF NOT EXISTS idx_receipts_channel ON receipts(channel_id);
-CREATE INDEX IF NOT EXISTS idx_receipt_versions_receipt ON receipt_versions(receipt_id);
-CREATE INDEX IF NOT EXISTS idx_audit_events_period ON audit_events(period_id);
-CREATE INDEX IF NOT EXISTS idx_ticket_adjustments_channel ON ticket_adjustments(channel_id);
-"""
+from hayes_bot.storage.migrations import run_migrations
 
 
 class ReceiptStore:
@@ -117,12 +23,20 @@ class ReceiptStore:
         self.path = str(path)
         if self.path != ":memory:":
             Path(self.path).parent.mkdir(parents=True, exist_ok=True)
-        self._connection = sqlite3.connect(self.path)
+        # check_same_thread=False: the Discord bot only ever touches this from its
+        # single asyncio event-loop thread, but Flask's dev server (and any real
+        # WSGI server) dispatches requests across multiple threads while sharing
+        # one ReceiptStore/connection built once at app startup. SQLite's default
+        # build is thread-safe at the C level ("serialized" mode); Python's
+        # check_same_thread is an extra guard on top of that, not a safety
+        # requirement, and our own `_transaction()` already serializes writes
+        # with explicit BEGIN/COMMIT/ROLLBACK.
+        self._connection = sqlite3.connect(self.path, check_same_thread=False)
         self._connection.row_factory = sqlite3.Row
         self._connection.execute("PRAGMA foreign_keys = ON")
+        self._connection.execute("PRAGMA journal_mode = WAL")
         self._connection.execute("PRAGMA busy_timeout = 5000")
-        self._connection.executescript(SCHEMA)
-        self._connection.commit()
+        run_migrations(self._connection)
 
     def close(self) -> None:
         self._connection.close()
@@ -176,6 +90,62 @@ class ReceiptStore:
             (channel_id,),
         ).fetchone()
 
+    def create_ticket(
+        self,
+        *,
+        employee_name: str,
+        cid: str,
+        created_by: str,
+        guild_id: str,
+    ) -> int:
+        """Create a ticket independent of any Discord channel_id.
+
+        This is additive alongside `register_ticket`/`reimbursement_tickets`, which
+        the live Discord bot still uses -- it is not yet the bot's source of truth.
+        `guild_id` is required (unlike the nullable column migration 5 added) so every
+        ticket created from here on has a real guild to scope admin permission
+        against; only pre-migration rows are left without one.
+        """
+        employee_name = employee_name.strip()
+        cid = cid.strip()
+        guild_id = guild_id.strip()
+        if not employee_name:
+            raise ValueError("Employee name is required")
+        if not cid:
+            raise ValueError("CID is required")
+        if not guild_id:
+            raise ValueError("Guild ID is required")
+        now = datetime.now().astimezone().isoformat()
+        with self._transaction() as connection:
+            cursor = connection.execute(
+                """
+                INSERT INTO tickets (employee_name, cid, created_by, created_at, active, guild_id)
+                VALUES (?, ?, ?, ?, 1, ?)
+                """,
+                (employee_name, cid, created_by, now, guild_id),
+            )
+            return int(cursor.lastrowid)
+
+    def get_ticket(self, ticket_id: int) -> sqlite3.Row | None:
+        return self._connection.execute(
+            "SELECT * FROM tickets WHERE id = ?", (ticket_id,)
+        ).fetchone()
+
+    def list_tickets(self, *, active_only: bool = True) -> list[sqlite3.Row]:
+        if active_only:
+            return self._connection.execute(
+                "SELECT * FROM tickets WHERE active = 1 ORDER BY id"
+            ).fetchall()
+        return self._connection.execute("SELECT * FROM tickets ORDER BY id").fetchall()
+
+    def get_ticket_id_for_channel(self, channel_id: str) -> int | None:
+        """Look up the migrated `tickets.id` for a legacy Discord channel_id, if any."""
+        row = self._connection.execute(
+            "SELECT ticket_id FROM ticket_channel_map WHERE channel_id = ?",
+            (channel_id,),
+        ).fetchone()
+        return int(row["ticket_id"]) if row is not None else None
+
     def set_guild_settings(
         self,
         *,
@@ -205,6 +175,35 @@ class ReceiptStore:
             "SELECT * FROM guild_settings WHERE guild_id = ?",
             (guild_id,),
         ).fetchone()
+
+    def add_admin(self, discord_user_id: str, guild_id: str, *, granted_by: str) -> None:
+        """Grant `discord_user_id` admin rights for `guild_id`; re-granting updates it."""
+        now = datetime.now().astimezone().isoformat()
+        with self._transaction() as connection:
+            connection.execute(
+                """
+                INSERT INTO admins (discord_user_id, guild_id, granted_by, granted_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(discord_user_id, guild_id) DO UPDATE SET
+                    granted_by = excluded.granted_by,
+                    granted_at = excluded.granted_at
+                """,
+                (discord_user_id, guild_id, granted_by, now),
+            )
+
+    def remove_admin(self, discord_user_id: str, guild_id: str) -> None:
+        with self._transaction() as connection:
+            connection.execute(
+                "DELETE FROM admins WHERE discord_user_id = ? AND guild_id = ?",
+                (discord_user_id, guild_id),
+            )
+
+    def is_admin(self, discord_user_id: str, guild_id: str) -> bool:
+        row = self._connection.execute(
+            "SELECT 1 FROM admins WHERE discord_user_id = ? AND guild_id = ?",
+            (discord_user_id, guild_id),
+        ).fetchone()
+        return row is not None
 
     def create_period(self, starts_on: str, ends_on: str) -> int:
         with self._transaction() as connection:
@@ -456,6 +455,122 @@ class ReceiptStore:
             )
             return receipt_id
 
+    def save_web_receipt(
+        self,
+        *,
+        ticket_id: int,
+        author_id: str,
+        submitted_at: str,
+        content: str,
+        period_id: int,
+        parsed: ParsedReceipt,
+        calculation: CalculationResult | None = None,
+    ) -> tuple[int, str, int]:
+        """Store a receipt submitted through the website against `tickets`.
+
+        There is no Discord message behind this, so `message_id` is a synthetic
+        `web:<uuid>` value (still unique, still satisfies the existing NOT NULL
+        UNIQUE constraint) and `channel_id` is a synthetic `web:ticket:<id>`
+        placeholder -- neither is a real Discord identifier, and neither is read
+        by the Discord-era `channel_id`-keyed queries (`ticket_finalizations`,
+        `unresolved_receipts`, etc.), which this method does not touch. The real,
+        queryable link to the submitted-against ticket is the `ticket_id` column
+        added in migration 4.
+
+        Unlike `save_receipt`, a clean 100%-eligible result is approved
+        immediately instead of left `approval_pending` for manual admin review --
+        review-required and ineligible-percentage results still queue at $0,
+        exactly like the Discord path. Returns (receipt_id, stored_status,
+        stored_contribution_cents) so the caller can show the outcome without a
+        second read.
+        """
+        calculation = calculation or calculate_receipt(parsed)
+        stored_status = calculation.status.value
+        stored_contribution_cents = calculation.contribution_cents
+        if calculation.status.value == "eligible":
+            stored_status = "approved"
+        message_id = f"web:{uuid4().hex}"
+        channel_id = f"web:ticket:{ticket_id}"
+        now = datetime.now().astimezone().isoformat()
+        content_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
+        parsed_json = json.dumps(_parsed_to_dict(parsed), sort_keys=True)
+        calculation_json = json.dumps(_calculation_to_dict(calculation), sort_keys=True)
+
+        with self._transaction() as connection:
+            period = connection.execute(
+                "SELECT id FROM periods WHERE id = ?", (period_id,)
+            ).fetchone()
+            if period is None:
+                raise ValueError(f"Unknown reimbursement period: {period_id}")
+            ticket = connection.execute(
+                "SELECT id FROM tickets WHERE id = ?", (ticket_id,)
+            ).fetchone()
+            if ticket is None:
+                raise ValueError(f"Unknown ticket: {ticket_id}")
+            cursor = connection.execute(
+                """
+                INSERT INTO receipts (
+                    message_id, channel_id, author_id, message_created_at,
+                    current_content, content_hash, period_id, status,
+                    contribution_cents, parsed_json, calculation_json, ticket_id,
+                    created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    message_id,
+                    channel_id,
+                    author_id,
+                    submitted_at,
+                    content,
+                    content_hash,
+                    period_id,
+                    stored_status,
+                    stored_contribution_cents,
+                    parsed_json,
+                    calculation_json,
+                    ticket_id,
+                    now,
+                    now,
+                ),
+            )
+            receipt_id = int(cursor.lastrowid)
+            connection.execute(
+                """
+                INSERT INTO receipt_versions (
+                    receipt_id, event_type, content, content_hash,
+                    parsed_json, calculation_json, observed_at
+                ) VALUES (?, 'created', ?, ?, ?, ?, ?)
+                """,
+                (receipt_id, content, content_hash, parsed_json, calculation_json, now),
+            )
+            self._audit(
+                connection,
+                event_type="web_receipt_submitted",
+                actor_id=author_id,
+                receipt_id=receipt_id,
+                period_id=period_id,
+                details={
+                    "message_id": message_id,
+                    "content_hash": content_hash,
+                    "ticket_id": ticket_id,
+                    "status": stored_status,
+                    "contribution_cents": stored_contribution_cents,
+                },
+                created_at=now,
+            )
+            return receipt_id, stored_status, stored_contribution_cents
+
+    def get_receipt_by_id(self, receipt_id: int) -> sqlite3.Row | None:
+        return self._connection.execute(
+            "SELECT * FROM receipts WHERE id = ?", (receipt_id,)
+        ).fetchone()
+
+    def list_receipts_by_submitter(self, author_id: str) -> list[sqlite3.Row]:
+        return self._connection.execute(
+            "SELECT * FROM receipts WHERE author_id = ? ORDER BY created_at DESC, id DESC",
+            (author_id,),
+        ).fetchall()
+
     def mark_deleted(self, message_id: str, actor_id: str | None = None) -> bool:
         now = datetime.now().astimezone().isoformat()
         with self._transaction() as connection:
@@ -526,19 +641,46 @@ class ReceiptStore:
             return contribution_cents
 
     def reject_receipt(self, message_id: str, actor_id: str, reason: str) -> None:
+        """Reject a receipt, or reverse one that was already approved.
+
+        Both `approval_pending` (the original Discord admin-review case) and
+        `approved` (an already-decided receipt, including one Phase 4a
+        auto-approved -- the web dashboard's "undo" case) are valid starting
+        states; any other status (already rejected, deleted, review-required,
+        ineligible-percentage, post-finalization-review) is not, since none of
+        those are currently contributing money to reverse. Also blocked, exactly
+        like `approve_receipt`, if the receipt's ticket has already been
+        finalized -- finalization is supposed to lock the books, so a rejection
+        must not reverse a contribution after payout any more than an approval
+        should add one. The receipt's own `channel_id`/`ticket_id` columns are
+        used to find that ticket's finalization row either way (Discord-sourced
+        receipts via `channel_id`, web-sourced ones via `ticket_id`).
+        """
         now = datetime.now().astimezone().isoformat()
         reason = reason.strip()
         if not reason:
             raise ValueError("A rejection reason is required")
         with self._transaction() as connection:
             row = connection.execute(
-                "SELECT id, period_id, status FROM receipts WHERE message_id = ?",
+                "SELECT id, period_id, status, channel_id, ticket_id FROM receipts "
+                "WHERE message_id = ?",
                 (message_id,),
             ).fetchone()
             if row is None:
                 raise ValueError("Receipt message was not found")
-            if row["status"] != "approval_pending":
-                raise ValueError("Only an approval-pending receipt can be rejected")
+            if row["status"] not in ("approval_pending", "approved"):
+                raise ValueError(
+                    "Only an approval-pending or approved receipt can be rejected"
+                )
+            finalization = connection.execute(
+                """
+                SELECT status FROM ticket_finalizations
+                WHERE channel_id = ? OR (ticket_id IS NOT NULL AND ticket_id = ?)
+                """,
+                (row["channel_id"], row["ticket_id"]),
+            ).fetchone()
+            if finalization is not None and finalization["status"] != "OPEN":
+                raise ValueError("Only receipts in an open ticket can be rejected")
             connection.execute(
                 """
                 UPDATE receipts
@@ -556,6 +698,43 @@ class ReceiptStore:
                 details={"message_id": message_id, "reason": reason},
                 created_at=now,
             )
+
+    def get_receipt_guild_id(self, receipt_id: int) -> str | None:
+        """Resolve which guild a receipt's ticket belongs to, for admin permission checks.
+
+        A web-submitted receipt carries `ticket_id` directly into `tickets`, which
+        has its own `guild_id` (migration 5). A Discord-sourced receipt never
+        populates `ticket_id`; its guild instead comes from the legacy
+        `channel_id` -> `reimbursement_tickets.guild_id` link. Returns None if
+        neither resolves (e.g. a ticket created before migration 5, or a channel
+        never registered as a Ticket King ticket) -- that is a genuine "we don't
+        know" case, not one to guess at, so no admin can act on it until resolved.
+        """
+        receipt = self.get_receipt_by_id(receipt_id)
+        if receipt is None:
+            return None
+        if receipt["ticket_id"] is not None:
+            ticket = self.get_ticket(receipt["ticket_id"])
+            if ticket is not None and ticket["guild_id"]:
+                return str(ticket["guild_id"])
+            return None
+        row = self._connection.execute(
+            "SELECT guild_id FROM reimbursement_tickets WHERE channel_id = ?",
+            (receipt["channel_id"],),
+        ).fetchone()
+        return str(row["guild_id"]) if row is not None else None
+
+    def list_admin_guild_ids(self, discord_user_id: str) -> set[str]:
+        rows = self._connection.execute(
+            "SELECT guild_id FROM admins WHERE discord_user_id = ?",
+            (discord_user_id,),
+        ).fetchall()
+        return {str(row["guild_id"]) for row in rows}
+
+    def list_all_receipts(self) -> list[sqlite3.Row]:
+        return self._connection.execute(
+            "SELECT * FROM receipts ORDER BY author_id, created_at DESC, id DESC"
+        ).fetchall()
 
     def get_receipt(self, message_id: str) -> sqlite3.Row | None:
         return self._connection.execute(

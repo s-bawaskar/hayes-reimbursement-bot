@@ -1,0 +1,308 @@
+"""Numbered schema migrations, tracked in `schema_migrations` and applied in order.
+
+Each migration runs inside its own transaction together with the row that records
+it as applied, so a failure leaves `schema_migrations` untouched and the migration
+can be retried; a migration already recorded there is never re-run. `run_migrations`
+assumes `connection.row_factory` is `sqlite3.Row`, matching `ReceiptStore.__init__`.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime
+
+_BASELINE_SCHEMA = """
+CREATE TABLE IF NOT EXISTS periods (
+    id INTEGER PRIMARY KEY,
+    starts_on TEXT NOT NULL,
+    ends_on TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'OPEN',
+    finalized_by TEXT,
+    finalized_at TEXT,
+    UNIQUE(starts_on, ends_on)
+);
+
+CREATE TABLE IF NOT EXISTS reimbursement_tickets (
+    channel_id TEXT PRIMARY KEY,
+    guild_id TEXT NOT NULL,
+    employee_name TEXT NOT NULL,
+    cid TEXT NOT NULL,
+    registered_by TEXT NOT NULL,
+    registered_at TEXT NOT NULL,
+    active INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS ticket_finalizations (
+    channel_id TEXT PRIMARY KEY,
+    status TEXT NOT NULL DEFAULT 'OPEN',
+    paid INTEGER,
+    total_cents INTEGER,
+    finalized_by TEXT,
+    finalized_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS ticket_adjustments (
+    id INTEGER PRIMARY KEY,
+    channel_id TEXT NOT NULL,
+    amount_cents INTEGER NOT NULL,
+    reason TEXT NOT NULL,
+    actor_id TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS guild_settings (
+    guild_id TEXT PRIMARY KEY,
+    admin_role_id TEXT NOT NULL,
+    reminder_user_id TEXT,
+    configured_by TEXT NOT NULL,
+    configured_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS receipts (
+    id INTEGER PRIMARY KEY,
+    message_id TEXT NOT NULL UNIQUE,
+    channel_id TEXT NOT NULL,
+    author_id TEXT NOT NULL,
+    message_created_at TEXT NOT NULL,
+    current_content TEXT NOT NULL,
+    content_hash TEXT NOT NULL,
+    period_id INTEGER NOT NULL REFERENCES periods(id),
+    status TEXT NOT NULL,
+    contribution_cents INTEGER NOT NULL DEFAULT 0,
+    parsed_json TEXT NOT NULL,
+    calculation_json TEXT NOT NULL,
+    deleted_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS receipt_versions (
+    id INTEGER PRIMARY KEY,
+    receipt_id INTEGER NOT NULL REFERENCES receipts(id),
+    event_type TEXT NOT NULL,
+    content TEXT NOT NULL,
+    content_hash TEXT NOT NULL,
+    parsed_json TEXT NOT NULL,
+    calculation_json TEXT NOT NULL,
+    observed_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS audit_events (
+    id INTEGER PRIMARY KEY,
+    event_type TEXT NOT NULL,
+    actor_id TEXT,
+    receipt_id INTEGER REFERENCES receipts(id),
+    period_id INTEGER REFERENCES periods(id),
+    details_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_receipts_period ON receipts(period_id);
+CREATE INDEX IF NOT EXISTS idx_receipts_channel ON receipts(channel_id);
+CREATE INDEX IF NOT EXISTS idx_receipt_versions_receipt ON receipt_versions(receipt_id);
+CREATE INDEX IF NOT EXISTS idx_audit_events_period ON audit_events(period_id);
+CREATE INDEX IF NOT EXISTS idx_ticket_adjustments_channel ON ticket_adjustments(channel_id);
+"""
+
+_TICKET_DECOUPLING_SCHEMA = """
+CREATE TABLE IF NOT EXISTS tickets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    employee_name TEXT NOT NULL,
+    cid TEXT NOT NULL,
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    active INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS ticket_channel_map (
+    channel_id TEXT PRIMARY KEY REFERENCES reimbursement_tickets(channel_id),
+    ticket_id INTEGER NOT NULL REFERENCES tickets(id)
+);
+"""
+
+
+def _execute_script_in_transaction(connection: sqlite3.Connection, script: str) -> None:
+    """Run each statement via `execute`, since `executescript` implicitly commits.
+
+    An implicit commit would end the transaction `run_migrations` opened for this
+    migration, breaking the "schema change and its applied-row commit together"
+    guarantee. The statements here contain no embedded semicolons, so a plain split
+    is safe.
+    """
+    for statement in script.split(";"):
+        statement = statement.strip()
+        if statement:
+            connection.execute(statement)
+
+
+def _apply_baseline_schema(connection: sqlite3.Connection) -> None:
+    _execute_script_in_transaction(connection, _BASELINE_SCHEMA)
+
+
+def _apply_ticket_decoupling(connection: sqlite3.Connection) -> None:
+    """Introduce a `tickets` entity independent of Discord channel_id.
+
+    `reimbursement_tickets` (channel-keyed) is left in place -- the live bot still
+    reads and writes it in this phase. This adds `tickets` plus a channel_id ->
+    ticket_id map so existing rows get a stable new identity without being orphaned,
+    and backfills that id onto `ticket_finalizations`/`ticket_adjustments`. Their
+    channel_id columns are intentionally left in place for this phase.
+    """
+    _execute_script_in_transaction(connection, _TICKET_DECOUPLING_SCHEMA)
+    connection.execute(
+        "ALTER TABLE ticket_finalizations ADD COLUMN ticket_id INTEGER REFERENCES tickets(id)"
+    )
+    connection.execute(
+        "ALTER TABLE ticket_adjustments ADD COLUMN ticket_id INTEGER REFERENCES tickets(id)"
+    )
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS idx_ticket_finalizations_ticket "
+        "ON ticket_finalizations(ticket_id)"
+    )
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS idx_ticket_adjustments_ticket "
+        "ON ticket_adjustments(ticket_id)"
+    )
+
+    existing_tickets = connection.execute(
+        "SELECT channel_id, employee_name, cid, registered_by, registered_at, active "
+        "FROM reimbursement_tickets ORDER BY channel_id"
+    ).fetchall()
+    for row in existing_tickets:
+        cursor = connection.execute(
+            """
+            INSERT INTO tickets (employee_name, cid, created_by, created_at, active)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                row["employee_name"],
+                row["cid"],
+                row["registered_by"],
+                row["registered_at"],
+                row["active"],
+            ),
+        )
+        connection.execute(
+            "INSERT INTO ticket_channel_map (channel_id, ticket_id) VALUES (?, ?)",
+            (row["channel_id"], int(cursor.lastrowid)),
+        )
+
+    connection.execute(
+        """
+        UPDATE ticket_finalizations
+        SET ticket_id = (
+            SELECT ticket_id FROM ticket_channel_map
+            WHERE ticket_channel_map.channel_id = ticket_finalizations.channel_id
+        )
+        """
+    )
+    connection.execute(
+        """
+        UPDATE ticket_adjustments
+        SET ticket_id = (
+            SELECT ticket_id FROM ticket_channel_map
+            WHERE ticket_channel_map.channel_id = ticket_adjustments.channel_id
+        )
+        """
+    )
+
+
+_ADMINS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS admins (
+    discord_user_id TEXT NOT NULL,
+    guild_id TEXT NOT NULL,
+    granted_by TEXT NOT NULL,
+    granted_at TEXT NOT NULL,
+    PRIMARY KEY (discord_user_id, guild_id)
+);
+"""
+
+
+def _apply_admins_table(connection: sqlite3.Connection) -> None:
+    """Add the admins table backing OAuth-era authorization.
+
+    Starts empty -- there is no live `discord.Member.roles` to read from once the
+    bot is no longer required, so authorization becomes a plain per-guild grant
+    instead of a role lookup. Populating it (bootstrapping the first admin per
+    guild) is a later phase's concern, not this migration's.
+    """
+    _execute_script_in_transaction(connection, _ADMINS_SCHEMA)
+
+
+def _apply_web_receipt_support(connection: sqlite3.Connection) -> None:
+    """Let a receipt reference `tickets` instead of requiring a Discord channel_id.
+
+    A web submission (Phase 4a) has no Discord channel; `ReceiptStore.save_web_receipt`
+    populates the existing NOT NULL `channel_id` with a synthetic `web:ticket:<id>`
+    placeholder so that constraint still holds, and relies on this real, nullable
+    `ticket_id` FK for actual lookups. Discord-sourced rows simply leave it NULL.
+    """
+    connection.execute(
+        "ALTER TABLE receipts ADD COLUMN ticket_id INTEGER REFERENCES tickets(id)"
+    )
+    connection.execute("CREATE INDEX IF NOT EXISTS idx_receipts_ticket ON receipts(ticket_id)")
+
+
+def _apply_ticket_guild_id(connection: sqlite3.Connection) -> None:
+    """Add guild_id to tickets so admin permission (guild-scoped) can cover them.
+
+    `tickets` (migration 2) had no guild affiliation at all -- there was no way to
+    check "is this admin allowed to act on this ticket" for a purely web-native
+    ticket, since `admins` (migration 3) is keyed by guild_id. Nullable at the SQL
+    level: existing pre-migration rows have no knowable guild and are left NULL
+    rather than guessed at (an admin can't act on those until backfilled by hand).
+    `ReceiptStore.create_ticket` requires a non-blank guild_id for every new ticket
+    from this point on.
+    """
+    connection.execute("ALTER TABLE tickets ADD COLUMN guild_id TEXT")
+    connection.execute("CREATE INDEX IF NOT EXISTS idx_tickets_guild ON tickets(guild_id)")
+
+
+@dataclass(frozen=True)
+class Migration:
+    version: int
+    description: str
+    apply: Callable[[sqlite3.Connection], None]
+
+
+MIGRATIONS: tuple[Migration, ...] = (
+    Migration(1, "baseline schema", _apply_baseline_schema),
+    Migration(2, "decouple ticket from channel_id", _apply_ticket_decoupling),
+    Migration(3, "add admins table for OAuth-based authorization", _apply_admins_table),
+    Migration(4, "add ticket_id to receipts for web submissions", _apply_web_receipt_support),
+    Migration(5, "add guild_id to tickets for admin permission scoping", _apply_ticket_guild_id),
+)
+
+
+def run_migrations(connection: sqlite3.Connection) -> None:
+    """Apply every migration newer than the highest recorded version, in order."""
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS schema_migrations (
+            version INTEGER PRIMARY KEY,
+            applied_at TEXT NOT NULL
+        )
+        """
+    )
+    connection.commit()
+    row = connection.execute(
+        "SELECT COALESCE(MAX(version), 0) AS version FROM schema_migrations"
+    ).fetchone()
+    current_version = int(row["version"])
+    for migration in MIGRATIONS:
+        if migration.version <= current_version:
+            continue
+        connection.execute("BEGIN")
+        try:
+            migration.apply(connection)
+            connection.execute(
+                "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+                (migration.version, datetime.now().astimezone().isoformat()),
+            )
+        except Exception:
+            connection.rollback()
+            raise
+        else:
+            connection.commit()
