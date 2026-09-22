@@ -1,6 +1,29 @@
+import multiprocessing
 import sqlite3
+import threading
 
 from hayes_bot.storage import ReceiptStore
+from hayes_bot.storage.migrations import MIGRATIONS, run_migrations
+
+
+def _migrate_in_subprocess(db_path: str, barrier, error_queue) -> None:
+    """Module-level so it's picklable for multiprocessing's spawn start method
+    (the default on Windows and macOS) -- exercising a real, separate OS
+    process here (not a thread) is what actually reproduces the bug: Python's
+    GIL serializes two threads' SQLite calls closely enough that they never
+    truly overlap in practice, unlike gunicorn's worker processes, which are
+    independent OS processes genuinely scheduled in parallel.
+    """
+    connection = sqlite3.connect(db_path, timeout=5)
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA busy_timeout = 5000")
+    try:
+        barrier.wait(timeout=5)
+        run_migrations(connection)
+    except BaseException as error:
+        error_queue.put(repr(error))
+    finally:
+        connection.close()
 
 
 def legacy_database(
@@ -247,3 +270,101 @@ def test_create_ticket_requires_employee_name_and_cid(tmp_path) -> None:
     else:
         raise AssertionError("Expected a ValueError for a blank guild_id")
     store.close()
+
+
+def test_run_migrations_is_safe_against_real_processes_racing_on_a_fresh_database(
+    tmp_path,
+) -> None:
+    """Regression test for the production crash: gunicorn's worker processes
+    each construct a ReceiptStore (and so call run_migrations) against the
+    same file at close to the same instant on boot. A stale version read
+    taken once before the loop, combined with a plain (deferred) BEGIN per
+    migration, let two workers each decide the same migration still needed
+    applying and both attempt to INSERT the same schema_migrations row,
+    raising sqlite3.IntegrityError -- exactly the error seen in production.
+
+    This uses real subprocesses (multiprocessing), not threads: an earlier
+    threading-based version of this test, run dozens of times against the
+    known-buggy code, essentially never caught the bug -- Python's GIL
+    serializes two threads' SQLite calls closely enough (each migration's
+    handful of fast local-disk statements complete well within one
+    GIL-holding turn) that they never genuinely overlap. gunicorn's workers
+    are independent OS processes with no such serialization, which is exactly
+    why this surfaced in production but not in a threaded test. Four workers
+    per trial (deploy/hayes-web.service actually runs gunicorn with 2, but a
+    wider field raises the odds of two of them landing in the same race
+    window) catch the known-buggy code roughly 1 trial in 8; repeating many
+    trials against fresh database files gets a reliable cumulative catch rate.
+    """
+    trial_count = 25
+    worker_count = 4
+    for trial in range(trial_count):
+        db_path = str(tmp_path / f"hayes-mp-{trial}.sqlite3")
+        barrier = multiprocessing.Barrier(worker_count)
+        error_queue: multiprocessing.Queue = multiprocessing.Queue()
+        processes = [
+            multiprocessing.Process(
+                target=_migrate_in_subprocess, args=(db_path, barrier, error_queue)
+            )
+            for _ in range(worker_count)
+        ]
+        for process in processes:
+            process.start()
+        for process in processes:
+            process.join(timeout=10)
+
+        errors = []
+        while not error_queue.empty():
+            errors.append(error_queue.get())
+        assert errors == [], f"trial {trial}: {errors}"
+
+        verify_connection = sqlite3.connect(db_path)
+        verify_connection.row_factory = sqlite3.Row
+        rows = verify_connection.execute(
+            "SELECT version FROM schema_migrations ORDER BY version"
+        ).fetchall()
+        versions = [row["version"] for row in rows]
+        verify_connection.close()
+        assert versions == [migration.version for migration in MIGRATIONS], f"trial {trial}"
+
+
+def test_run_migrations_is_safe_against_many_processes_racing_on_a_fresh_database(
+    tmp_path,
+) -> None:
+    """Real-world sanity check alongside the test above, with more workers:
+    several threads genuinely racing to migrate the same fresh file must
+    never error and must leave schema_migrations with exactly one row per
+    migration."""
+    db_path = tmp_path / "hayes.sqlite3"
+    worker_count = 8
+    barrier = threading.Barrier(worker_count)
+    errors: list[BaseException] = []
+
+    def worker() -> None:
+        connection = sqlite3.connect(db_path, check_same_thread=False, timeout=5)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA busy_timeout = 5000")
+        try:
+            barrier.wait(timeout=5)
+            run_migrations(connection)
+        except BaseException as error:
+            errors.append(error)
+        finally:
+            connection.close()
+
+    threads = [threading.Thread(target=worker) for _ in range(worker_count)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+
+    assert errors == []
+
+    verify_connection = sqlite3.connect(db_path)
+    verify_connection.row_factory = sqlite3.Row
+    rows = verify_connection.execute(
+        "SELECT version FROM schema_migrations ORDER BY version"
+    ).fetchall()
+    versions = [row["version"] for row in rows]
+    assert versions == [migration.version for migration in MIGRATIONS]
+    verify_connection.close()

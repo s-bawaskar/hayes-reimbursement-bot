@@ -312,7 +312,21 @@ MIGRATIONS: tuple[Migration, ...] = (
 
 
 def run_migrations(connection: sqlite3.Connection) -> None:
-    """Apply every migration newer than the highest recorded version, in order."""
+    """Apply every migration newer than the highest recorded version, in order.
+
+    Safe against multiple processes opening the same database file at once
+    (e.g. gunicorn's worker processes each constructing their own ReceiptStore
+    on startup): the version check happens fresh inside each migration's own
+    `BEGIN IMMEDIATE` transaction, not once before the loop, and IMMEDIATE
+    acquires SQLite's write lock at BEGIN time rather than deferring it to the
+    first write. A second process's BEGIN IMMEDIATE simply blocks (up to
+    busy_timeout) until the first one commits, then re-reads the now-current
+    version and finds nothing left to apply -- a plain `BEGIN` (deferred locking)
+    doesn't provide that: two processes can each read the same stale "current
+    version" before either has taken the lock, and both then try to apply the
+    same migration, the second failing on schema_migrations' own UNIQUE
+    constraint rather than skipping cleanly.
+    """
     connection.execute(
         """
         CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -322,15 +336,16 @@ def run_migrations(connection: sqlite3.Connection) -> None:
         """
     )
     connection.commit()
-    row = connection.execute(
-        "SELECT COALESCE(MAX(version), 0) AS version FROM schema_migrations"
-    ).fetchone()
-    current_version = int(row["version"])
     for migration in MIGRATIONS:
-        if migration.version <= current_version:
-            continue
-        connection.execute("BEGIN")
+        connection.execute("BEGIN IMMEDIATE")
         try:
+            row = connection.execute(
+                "SELECT COALESCE(MAX(version), 0) AS version FROM schema_migrations"
+            ).fetchone()
+            current_version = int(row["version"])
+            if migration.version <= current_version:
+                connection.rollback()
+                continue
             migration.apply(connection)
             connection.execute(
                 "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
