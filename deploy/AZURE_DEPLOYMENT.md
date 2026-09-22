@@ -262,20 +262,27 @@ have if they're already hosting something else, and only ever writes/manages its
 `sites-available/hayesvip.shop` file — it never touches any other site's nginx config
 already on the box.
 
-Its four OAuth env vars live in `/etc/hayes-bot.env` — the same file the bot uses when
-both run on one VM, or the only env file on a web-only VM:
+Its env vars live in `/etc/hayes-bot.env` — the same file the bot uses when both run on
+one VM, or the only env file on a web-only VM:
 
 ```text
 DISCORD_CLIENT_ID=replace-with-oauth-client-id
 DISCORD_CLIENT_SECRET=replace-with-oauth-client-secret
 DISCORD_REDIRECT_URI=https://www.hayesvip.shop/callback
 FLASK_SECRET_KEY=replace-with-a-long-random-value
+HAYES_ROOT_DISCORD_IDS=replace-with-your-discord-id
 ```
 
-These come from a Discord application's **OAuth2** page (Application → OAuth2 → General),
-which is a different pair of credentials than the bot's `DISCORD_BOT_TOKEN` — they can live
-on the same Discord application as the bot, or a separate one. Generate
+The first four come from a Discord application's **OAuth2** page (Application → OAuth2 →
+General), a different pair of credentials than the bot's `DISCORD_BOT_TOKEN` — they can
+live on the same Discord application as the bot, or a separate one. Generate
 `FLASK_SECRET_KEY` with `python -c "import secrets; print(secrets.token_hex())"`.
+
+`HAYES_ROOT_DISCORD_IDS` is comma-separated and is the entire admin bootstrap: there is
+no admin-granting UI for the very first admin (something has to approve the first
+approver), so at least one real Discord ID must be listed here before anyone can reach
+`/staff`. Everyone else signs in with Discord, fills in an in-game name + CID once, and
+sits at `pending` until a `HAYES_ROOT_DISCORD_IDS` admin approves them from `/staff`.
 
 `DISCORD_BOT_TOKEN` is still a required field in `Settings()`, which `create_app()` also
 constructs — on a web-only VM, put any non-empty placeholder there (`setup_web.sh` does
@@ -340,11 +347,12 @@ unmodified on a bot-only VM, a web-only VM, or one running both.
   application's OAuth2 → Redirects, exactly as written — Discord rejects any callback
   URI not registered there first.
 - **Production secrets**: `sudoedit /etc/hayes-bot.env` and fill in the real
-  `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, and a freshly generated
-  `FLASK_SECRET_KEY`. You can do this before or after running `setup_web.sh` — it
-  creates that file with placeholders if it's missing and warns if they're still
-  placeholders, but starts the service either way; just `sudo systemctl restart
-  hayes-web` after editing if you fill them in afterward.
+  `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, a freshly generated
+  `FLASK_SECRET_KEY`, and your own Discord user ID in `HAYES_ROOT_DISCORD_IDS`
+  (without it, no one can ever reach `/staff`). You can do this before or after
+  running `setup_web.sh` — it creates that file with placeholders if it's missing
+  and warns if they're still placeholders, but starts the service either way; just
+  `sudo systemctl restart hayes-web` after editing if you fill them in afterward.
 
 ---
 
