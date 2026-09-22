@@ -576,14 +576,31 @@ def test_admin_dashboard_hides_the_reject_button_for_a_rejected_receipt(tmp_path
 # --- staff management -----------------------------------------------------
 
 
-def test_staff_management_requires_admin(tmp_path) -> None:
-    app = create_app(settings(), make_store(tmp_path))
+def test_staff_management_requires_manager_rank_or_higher(tmp_path) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "user-1", ingame_name="No Rank")
+    app = create_app(settings(), store)
     client = app.test_client()
     set_logged_in_session(client, discord_id="user-1")
 
     response = client.get("/staff")
 
     assert response.status_code == 403
+    store.close()
+
+
+def test_staff_management_allows_a_manager_ranked_profile(tmp_path) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "manager-1", ingame_name="A Manager")
+    store.set_profile_role("manager-1", "Manager")
+    app = create_app(settings(), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="manager-1")
+
+    response = client.get("/staff")
+
+    assert response.status_code == 200
+    store.close()
 
 
 def test_staff_management_lists_profiles_with_counts(tmp_path) -> None:
@@ -618,6 +635,26 @@ def test_staff_management_search_filters_by_character_name(tmp_path) -> None:
     assert response.status_code == 200
     assert b"Robin Mutneja" in response.data
     assert b"Dmitri Sarkaar" not in response.data
+    store.close()
+
+
+def test_staff_management_role_dropdown_is_capped_at_the_actors_own_rank(tmp_path) -> None:
+    """A Manager viewing the roster must not even be offered Boss/Sarkaar as
+    options to grant -- the dropdown itself is capped, not just the submit."""
+    store = make_store(tmp_path)
+    approve_profile(store, "manager-1", username="manager-disc", ingame_name="A Manager")
+    store.set_profile_role("manager-1", "Manager")
+    approve_profile(store, "user-2", username="lower-disc", ingame_name="Lower Rank")
+    app = create_app(settings(), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="manager-1")
+
+    response = client.get("/staff")
+
+    assert response.status_code == 200
+    assert b"Manager" in response.data
+    assert b"Boss" not in response.data
+    assert b"Sarkaar" not in response.data
     store.close()
 
 
@@ -658,7 +695,7 @@ def test_staff_update_disables_an_approved_profile(tmp_path) -> None:
     store.close()
 
 
-def test_staff_update_requires_admin(tmp_path) -> None:
+def test_staff_update_requires_manager_rank_or_higher(tmp_path) -> None:
     store = make_store(tmp_path)
     store.create_profile(
         "user-1", username="Sarkaar", ingame_name="Dmitri Sarkaar", cid="2501", status="pending"
@@ -673,4 +710,117 @@ def test_staff_update_requires_admin(tmp_path) -> None:
 
     assert response.status_code == 403
     assert store.get_profile("user-1")["status"] == "pending"
+    store.close()
+
+
+def test_staff_update_manager_cannot_grant_the_boss_role(tmp_path) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "manager-1", username="manager-disc", ingame_name="A Manager")
+    store.set_profile_role("manager-1", "Manager")
+    approve_profile(store, "user-2", username="lower-disc", ingame_name="Lower Rank")
+    app = create_app(settings(), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="manager-1")
+
+    response = client.post("/staff/user-2/update", data={"role": "Boss", "action": "save_role"})
+
+    assert response.status_code == 403
+    assert store.get_profile("user-2")["role"] == ""
+    store.close()
+
+
+def test_staff_update_manager_can_grant_a_role_up_to_their_own_rank(tmp_path) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "manager-1", username="manager-disc", ingame_name="A Manager")
+    store.set_profile_role("manager-1", "Manager")
+    approve_profile(store, "user-2", username="lower-disc", ingame_name="Lower Rank")
+    app = create_app(settings(), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="manager-1")
+
+    response = client.post(
+        "/staff/user-2/update", data={"role": "Veteran Mechanic", "action": "save_role"}
+    )
+
+    assert response.status_code == 302
+    assert store.get_profile("user-2")["role"] == "Veteran Mechanic"
+    store.close()
+
+
+def test_staff_update_boss_cannot_grant_the_sarkaar_role(tmp_path) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "boss-1", username="boss-disc", ingame_name="A Boss")
+    store.set_profile_role("boss-1", "Boss")
+    approve_profile(store, "user-2", username="lower-disc", ingame_name="Lower Rank")
+    app = create_app(settings(), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="boss-1")
+
+    response = client.post(
+        "/staff/user-2/update", data={"role": "Sarkaar", "action": "save_role"}
+    )
+
+    assert response.status_code == 403
+    assert store.get_profile("user-2")["role"] == ""
+    store.close()
+
+
+def test_staff_update_manager_cannot_edit_a_boss_ranked_target(tmp_path) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "manager-1", username="manager-disc", ingame_name="A Manager")
+    store.set_profile_role("manager-1", "Manager")
+    approve_profile(store, "boss-1", username="boss-disc", ingame_name="A Boss")
+    store.set_profile_role("boss-1", "Boss")
+    app = create_app(settings(), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="manager-1")
+
+    response = client.post(
+        "/staff/boss-1/update", data={"role": "Manager", "action": "save_role"}
+    )
+
+    assert response.status_code == 403
+    assert store.get_profile("boss-1")["role"] == "Boss"
+    store.close()
+
+
+def test_staff_update_boss_cannot_edit_the_sarkaar_admins_row(tmp_path) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "sarkaar-1", username="the.sid", ingame_name="Dmitri Sarkaar")
+    store.set_profile_role("sarkaar-1", "Sarkaar")
+    approve_profile(store, "boss-1", username="boss-disc", ingame_name="A Boss")
+    store.set_profile_role("boss-1", "Boss")
+    app = create_app(settings(hayes_sarkaar_discord_ids="sarkaar-1"), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="boss-1")
+
+    response = client.post(
+        "/staff/sarkaar-1/update", data={"role": "Boss", "action": "disable"}
+    )
+
+    assert response.status_code == 403
+    profile = store.get_profile("sarkaar-1")
+    assert profile["status"] == "approved"
+    assert profile["role"] == "Sarkaar"
+    store.close()
+
+
+def test_staff_update_the_sarkaar_admin_can_edit_their_own_row(tmp_path) -> None:
+    """'Mine should be Editable as well' -- the hardcoded admin isn't just
+    exempt from being edited by others, they must be able to edit themselves,
+    unlike every other rank which is blocked from self-edits by the strict
+    actor-rank-greater-than-target-rank rule."""
+    store = make_store(tmp_path)
+    approve_profile(store, "sarkaar-1", username="the.sid", ingame_name="Dmitri Sarkaar")
+    store.set_profile_role("sarkaar-1", "Sarkaar")
+    app = create_app(settings(hayes_sarkaar_discord_ids="sarkaar-1"), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="sarkaar-1")
+
+    response = client.post(
+        "/staff/sarkaar-1/update", data={"role": "Sarkaar", "action": "save_role"}
+    )
+
+    assert response.status_code == 302
+    assert store.get_profile("sarkaar-1")["role"] == "Sarkaar"
     store.close()

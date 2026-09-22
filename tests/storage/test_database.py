@@ -739,20 +739,21 @@ def test_set_profile_role_rejects_a_role_outside_the_fixed_list(tmp_path) -> Non
     store.close()
 
 
-def test_set_profile_role_rejects_sarkaar_specifically(tmp_path) -> None:
-    """Sarkaar is only ever the hardcoded Settings.sarkaar_discord_ids allowlist
-    -- it must never be assignable through the Staff Management UI/role list."""
+def test_set_profile_role_accepts_sarkaar_as_a_storable_value(tmp_path) -> None:
+    """Sarkaar sits at the top of PROFILE_ROLES' hierarchy so a real profile row
+    can display/store it, and the persistence layer only validates "is this a
+    known role string" -- same as any other entry. It grants no actual
+    authority by itself (that's solely Settings.sarkaar_discord_ids); who's
+    allowed to *assign* it is a web/app.py hierarchy concern, exercised in
+    tests/web/test_app.py, not this layer's job to enforce."""
     store = ReceiptStore(tmp_path / "hayes.sqlite3")
     store.create_profile(
         "user-1", username="Sarkaar", ingame_name="Dmitri Sarkaar", cid="2501", status="approved"
     )
 
-    try:
-        store.set_profile_role("user-1", "Sarkaar")
-    except ValueError:
-        pass
-    else:
-        raise AssertionError("Sarkaar must not be assignable as a profile role")
+    store.set_profile_role("user-1", "Sarkaar")
+
+    assert store.get_profile("user-1")["role"] == "Sarkaar"
     store.close()
 
 

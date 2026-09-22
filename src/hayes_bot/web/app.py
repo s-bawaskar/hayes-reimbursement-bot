@@ -12,9 +12,16 @@ Authorization model: an admin is a Discord ID hardcoded in
 not per-guild. Everyone else gets a `profiles` row (in-game name + CID)
 created once after their first login, gated behind `status` ('pending' until
 an admin approves it via /staff, then 'approved', or 'disabled' if revoked).
-`require_profile` enforces that gate on ordinary content routes; admin routes
-use `require_admin` instead, deliberately not `require_profile`, so an admin
-isn't locked out of /staff by their own profile not being approved yet.
+`require_profile` enforces that gate on ordinary content routes.
+
+/staff is wider than plain admin-only: Manager- and Boss-ranked profiles can
+also reach it (`require_staff_access`), each capped by the rank hierarchy in
+`_actor_rank`/`profile_role_rank` -- an actor can only edit a strictly
+lower-ranked target and can never grant a role above their own rank. The
+hardcoded Sarkaar admin bypasses all of that (`is_root`). /admin (the receipt
+dashboard) stays hardcoded-admin-only via `require_admin`. Neither uses
+`require_profile`, so an admin isn't locked out of /staff by their own
+profile not being approved yet.
 """
 
 from __future__ import annotations
@@ -30,7 +37,7 @@ from flask import Flask, flash, redirect, render_template, request, session, url
 from hayes_bot.calculation import calculate_receipt
 from hayes_bot.config import Settings
 from hayes_bot.parsing import parse_receipt
-from hayes_bot.storage import PROFILE_ROLES, ReceiptStore
+from hayes_bot.storage import PROFILE_ROLES, ReceiptStore, profile_role_rank
 from hayes_bot.web.auth import SessionUser, is_admin
 from hayes_bot.web.discord_oauth import (
     build_authorization_url,
@@ -39,12 +46,30 @@ from hayes_bot.web.discord_oauth import (
 )
 from hayes_bot.workflow import period_for_timestamp
 
+_SARKAAR_RANK = profile_role_rank("Sarkaar")
+_MANAGER_RANK = profile_role_rank("Manager")
+
 
 def _session_user() -> SessionUser | None:
     data = session.get("user")
     if data is None:
         return None
     return SessionUser(discord_id=data["discord_id"], username=data["username"])
+
+
+def _actor_rank(settings: Settings, store: ReceiptStore, discord_id: str) -> tuple[bool, int]:
+    """Where `discord_id` sits in the Staff Management hierarchy.
+
+    Returns (is_root, rank). `is_root` short-circuits every hierarchy check in
+    this module (the hardcoded Sarkaar admin is exempt, not just top-ranked --
+    see `SARKAAR is ROOT`), independent of whatever their profile's `role`
+    column happens to say. Everyone else's rank comes from their own profile
+    row, or the bottom rank if they have none.
+    """
+    if is_admin(settings, discord_id):
+        return True, _SARKAAR_RANK
+    profile = store.get_profile(discord_id)
+    return False, profile_role_rank(profile["role"] if profile is not None else "")
 
 
 def require_login(view: Callable) -> Callable:
@@ -88,10 +113,14 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
         display_name = profile["ingame_name"] if profile is not None else (
             user.username if user is not None else None
         )
+        can_manage_staff = is_admin_user or (
+            profile is not None and profile["role"] in ("Manager", "Boss")
+        )
         return {
             "current_user": user,
             "is_admin_user": is_admin_user,
             "display_name": display_name,
+            "can_manage_staff": can_manage_staff,
         }
 
     def require_profile(view: Callable) -> Callable:
@@ -134,6 +163,27 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
 
         return wrapped
 
+    def require_staff_access(view: Callable) -> Callable:
+        """Reject with 403 unless the logged-in user can reach Staff Management.
+
+        Wider than `require_admin`: the hardcoded Sarkaar admin, plus anyone
+        whose profile role is Manager or Boss, since they're the ranks allowed
+        to grant roles at all (see `_actor_rank`). Row-level editing rights
+        beyond "can see this page" are still enforced per-request in
+        `staff_update`, not here. Must run after `require_login`.
+        """
+
+        @wraps(view)
+        def wrapped(*args: object, **kwargs: object):
+            user = _session_user()
+            assert user is not None, "require_staff_access must run after require_login"
+            is_root, rank = _actor_rank(settings, store, user.discord_id)
+            if not is_root and rank < _MANAGER_RANK:
+                return ("Staff management access required.", 403)
+            return view(*args, **kwargs)
+
+        return wrapped
+
     @app.get("/login")
     def login():
         state = secrets.token_urlsafe(32)
@@ -150,8 +200,11 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
         access_token = exchange_code_for_token(code, settings)
         user = fetch_discord_user(access_token)
         session["user"] = {"discord_id": user.discord_id, "username": user.username}
-        if store.get_profile(user.discord_id) is not None:
+        profile = store.get_profile(user.discord_id)
+        if profile is not None:
             store.update_profile_username(user.discord_id, user.username)
+            if is_admin(settings, user.discord_id) and profile["role"] != "Sarkaar":
+                store.set_profile_role(user.discord_id, "Sarkaar")
         return redirect(url_for("index"))
 
     @app.get("/logout")
@@ -179,7 +232,8 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
             return redirect(url_for("index"))
         ingame_name = request.form.get("ingame_name", "").strip()
         cid = request.form.get("cid", "").strip()
-        status = "approved" if is_admin(settings, user.discord_id) else "pending"
+        is_root = is_admin(settings, user.discord_id)
+        status = "approved" if is_root else "pending"
         try:
             store.create_profile(
                 user.discord_id,
@@ -190,6 +244,8 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
             )
         except ValueError as error:
             return render_template("complete_profile.html", error=str(error)), 400
+        if is_root:
+            store.set_profile_role(user.discord_id, "Sarkaar")
         return redirect(url_for("index" if status == "approved" else "pending_approval"))
 
     @app.get("/pending-approval")
@@ -323,11 +379,27 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
 
     @app.get("/staff")
     @require_login
-    @require_admin
+    @require_staff_access
     def staff_management():
+        user = _session_user()
+        assert user is not None
+        is_root, actor_rank = _actor_rank(settings, store, user.discord_id)
+        grantable_roles = (
+            PROFILE_ROLES
+            if is_root
+            else tuple(role for role in PROFILE_ROLES if profile_role_rank(role) <= actor_rank)
+        )
+
         search = request.args.get("q", "").strip() or None
         status_filter = request.args.get("status", "").strip() or None
         profiles = store.list_profiles(search=search, status=status_filter)
+        rows = [
+            {
+                "profile": profile,
+                "can_edit": is_root or actor_rank > profile_role_rank(profile["role"]),
+            }
+            for profile in profiles
+        ]
         all_profiles = store.list_profiles()
         counts = {
             "total": len(all_profiles),
@@ -336,17 +408,16 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
         }
         return render_template(
             "staff.html",
-            profiles=profiles,
+            rows=rows,
             counts=counts,
             search=search or "",
             status_filter=status_filter or "",
-            role_choices=PROFILE_ROLES,
-            sarkaar_discord_ids=settings.sarkaar_discord_ids,
+            role_choices=grantable_roles,
         )
 
     @app.post("/staff/<discord_id>/update")
     @require_login
-    @require_admin
+    @require_staff_access
     def staff_update(discord_id: str):
         user = _session_user()
         assert user is not None
@@ -354,8 +425,15 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
         if profile is None:
             return ("Profile not found.", 404)
 
+        is_root, actor_rank = _actor_rank(settings, store, user.discord_id)
+        target_rank = profile_role_rank(profile["role"])
+        if not (is_root or actor_rank > target_rank):
+            return ("You do not have permission to manage this account.", 403)
+
         role = request.form.get("role", "").strip()
         action = request.form.get("action", "").strip()
+        if role and not is_root and profile_role_rank(role) > actor_rank:
+            return ("You cannot grant a role above your own rank.", 403)
         try:
             store.set_profile_role(discord_id, role)
         except ValueError as error:

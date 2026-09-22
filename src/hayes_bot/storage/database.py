@@ -15,11 +15,16 @@ from hayes_bot.calculation.engine import calculate_receipt
 from hayes_bot.calculation.models import CalculationResult, ParsedReceipt
 from hayes_bot.storage.migrations import run_migrations
 
-# A profile's descriptive rank, set by an admin via the Staff Management screen.
-# "" means no rank assigned yet. "Sarkaar" is deliberately excluded -- that
-# identity is only ever the hardcoded Settings.sarkaar_discord_ids allowlist,
-# never something assignable here, so it can never be handed out by mistake
-# through this UI.
+# A profile's descriptive rank, set via the Staff Management screen, lowest to
+# highest -- the ordering itself is meaningful, not just display order: index
+# doubles as rank for the actor-vs-target hierarchy checks in web/app.py (only
+# Manager/Boss/Sarkaar may grant roles at all, never above their own rank, and
+# never to a target ranked at or above themselves). "Sarkaar" sits at the top
+# for that comparison and so a real profile row can display/store it, but
+# storing this string grants no actual authority by itself -- admin identity
+# is still solely `Settings.sarkaar_discord_ids` (see `web.auth.is_admin`);
+# web/app.py is what stops anyone but the hardcoded account from ever being
+# assigned it.
 PROFILE_ROLES: tuple[str, ...] = (
     "",
     "Intern Mechanic",
@@ -29,7 +34,13 @@ PROFILE_ROLES: tuple[str, ...] = (
     "Veteran Mechanic",
     "Manager",
     "Boss",
+    "Sarkaar",
 )
+
+
+def profile_role_rank(role: str) -> int:
+    """Where `role` sits in PROFILE_ROLES' hierarchy; unknown values rank lowest."""
+    return PROFILE_ROLES.index(role) if role in PROFILE_ROLES else 0
 
 
 class ReceiptStore:
