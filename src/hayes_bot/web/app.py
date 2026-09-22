@@ -77,10 +77,22 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
     def inject_template_globals() -> dict[str, object]:
         """Make the logged-in user and their admin status available to every
         template's shared nav bar, without every route having to pass them.
+
+        `display_name` prefers the profile's in-game name over the raw Discord
+        username -- the Discord username isn't meaningful in a GTA-RP context,
+        but a profile doesn't exist yet for someone still on /complete-profile.
         """
         user = _session_user()
         is_admin_user = is_admin(settings, user.discord_id) if user is not None else False
-        return {"current_user": user, "is_admin_user": is_admin_user}
+        profile = store.get_profile(user.discord_id) if user is not None else None
+        display_name = profile["ingame_name"] if profile is not None else (
+            user.username if user is not None else None
+        )
+        return {
+            "current_user": user,
+            "is_admin_user": is_admin_user,
+            "display_name": display_name,
+        }
 
     def require_profile(view: Callable) -> Callable:
         """Gate ordinary content routes behind a completed, approved profile.
@@ -329,6 +341,7 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
             search=search or "",
             status_filter=status_filter or "",
             role_choices=PROFILE_ROLES,
+            sarkaar_discord_ids=settings.sarkaar_discord_ids,
         )
 
     @app.post("/staff/<discord_id>/update")

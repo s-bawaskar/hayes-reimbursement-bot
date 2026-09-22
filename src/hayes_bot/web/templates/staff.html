@@ -62,14 +62,20 @@
         <td class="px-4 py-3 text-sm">
           <form method="post" action="{{ url_for('staff_update', discord_id=profile['discord_id']) }}"
                 id="row-form-{{ loop.index }}">
-            <select name="role"
-                    class="w-36 rounded-md border-slate-300 text-xs shadow-sm focus:border-indigo-500 focus:ring-indigo-500">
-              {% for choice in role_choices %}
-                <option value="{{ choice }}" {{ "selected" if profile['role'] == choice else "" }}>
-                  {{ choice if choice else "-- none --" }}
-                </option>
-              {% endfor %}
-            </select>
+            {% if profile['discord_id'] in sarkaar_discord_ids %}
+              <span class="inline-flex items-center rounded-full bg-indigo-100 px-2.5 py-1 text-xs font-semibold text-indigo-800">
+                Sarkaar
+              </span>
+            {% else %}
+              <select name="role"
+                      class="w-36 rounded-md border-slate-300 text-xs shadow-sm focus:border-indigo-500 focus:ring-indigo-500">
+                {% for choice in role_choices %}
+                  <option value="{{ choice }}" {{ "selected" if profile['role'] == choice else "" }}>
+                    {{ choice if choice else "-- none --" }}
+                  </option>
+                {% endfor %}
+              </select>
+            {% endif %}
           </form>
         </td>
         <td class="px-4 py-3 text-sm">{{ status_badge(profile['status']) }}</td>
@@ -86,10 +92,12 @@
                 Enable
               </button>
             {% endif %}
-            <button type="submit" form="row-form-{{ loop.index }}" name="action" value="save_role"
-                    class="rounded-md bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-200">
-              Save Role
-            </button>
+            {% if profile['discord_id'] not in sarkaar_discord_ids %}
+              <button type="submit" form="row-form-{{ loop.index }}" name="action" value="save_role"
+                      class="rounded-md bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-200">
+                Save Role
+              </button>
+            {% endif %}
           </div>
         </td>
       </tr>
