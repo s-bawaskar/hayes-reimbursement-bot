@@ -20,6 +20,12 @@ class Settings(BaseSettings):
     discord_redirect_uri: str = "http://localhost:5000/callback"
     flask_secret_key: str = ""
 
+    # Comma-separated Discord user IDs that are always administrators of the web
+    # app, regardless of the profiles table -- deliberately hardcoded in config
+    # rather than grantable through the UI, since something has to bootstrap the
+    # very first approver (there's no one else to approve them).
+    hayes_root_discord_ids: str = ""
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
@@ -32,4 +38,12 @@ class Settings(BaseSettings):
             channel_id.strip()
             for channel_id in self.hayes_registered_channel_ids.split(",")
             if channel_id.strip()
+        }
+
+    @property
+    def root_discord_ids(self) -> set[str]:
+        return {
+            discord_id.strip()
+            for discord_id in self.hayes_root_discord_ids.split(",")
+            if discord_id.strip()
         }

@@ -80,14 +80,14 @@ def test_fresh_database_applies_all_migrations_in_order(tmp_path) -> None:
         "SELECT version FROM schema_migrations ORDER BY version"
     ).fetchall()
 
-    assert [row["version"] for row in rows] == [1, 2, 3, 4, 5]
+    assert [row["version"] for row in rows] == [1, 2, 3, 4, 5, 6]
     tables = {
         row["name"]
         for row in store._connection.execute(
             "SELECT name FROM sqlite_master WHERE type = 'table'"
         ).fetchall()
     }
-    assert {"tickets", "ticket_channel_map", "admins", "schema_migrations"} <= tables
+    assert {"tickets", "ticket_channel_map", "admins", "profiles", "schema_migrations"} <= tables
     store.close()
 
 
@@ -103,7 +103,7 @@ def test_reopening_the_database_does_not_reapply_or_duplicate_migrations(tmp_pat
     versions = second_open._connection.execute(
         "SELECT version FROM schema_migrations ORDER BY version"
     ).fetchall()
-    assert [row["version"] for row in versions] == [1, 2, 3, 4, 5]
+    assert [row["version"] for row in versions] == [1, 2, 3, 4, 5, 6]
 
     ticket_count = second_open._connection.execute(
         "SELECT COUNT(*) AS count FROM tickets"

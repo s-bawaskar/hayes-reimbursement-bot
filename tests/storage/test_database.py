@@ -630,41 +630,146 @@ def test_reset_clears_manual_adjustments(tmp_path) -> None:
     store.close()
 
 
-def test_add_admin_and_remove_admin_round_trip(tmp_path) -> None:
+def test_create_profile_defaults_to_pending(tmp_path) -> None:
     store = ReceiptStore(tmp_path / "hayes.sqlite3")
 
-    store.add_admin("user-1", "guild-1", granted_by="owner-1")
-    assert store.is_admin("user-1", "guild-1") is True
+    store.create_profile(
+        "user-1", username="Sarkaar", ingame_name="Dmitri Sarkaar", cid="2501", status="pending"
+    )
 
-    store.remove_admin("user-1", "guild-1")
-    assert store.is_admin("user-1", "guild-1") is False
+    profile = store.get_profile("user-1")
+    assert profile is not None
+    assert profile["username"] == "Sarkaar"
+    assert profile["ingame_name"] == "Dmitri Sarkaar"
+    assert profile["cid"] == "2501"
+    assert profile["status"] == "pending"
+    assert profile["role"] == ""
     store.close()
 
 
-def test_is_admin_is_scoped_to_the_specific_guild(tmp_path) -> None:
+def test_create_profile_requires_ingame_name_and_cid(tmp_path) -> None:
     store = ReceiptStore(tmp_path / "hayes.sqlite3")
-    store.add_admin("user-1", "guild-1", granted_by="owner-1")
 
-    assert store.is_admin("user-1", "guild-1") is True
-    assert store.is_admin("user-1", "guild-2") is False
-    assert store.is_admin("user-2", "guild-1") is False
+    try:
+        store.create_profile(
+            "user-1", username="Sarkaar", ingame_name="  ", cid="2501", status="pending"
+        )
+    except ValueError as error:
+        assert "In-game name" in str(error)
+    else:
+        raise AssertionError("Expected a ValueError for a blank in-game name")
+
+    try:
+        store.create_profile(
+            "user-1", username="Sarkaar", ingame_name="Dmitri Sarkaar", cid="  ", status="pending"
+        )
+    except ValueError as error:
+        assert "CID" in str(error)
+    else:
+        raise AssertionError("Expected a ValueError for a blank CID")
     store.close()
 
 
-def test_add_admin_twice_updates_granted_by_without_duplicating(tmp_path) -> None:
+def test_update_profile_username_keeps_it_current(tmp_path) -> None:
     store = ReceiptStore(tmp_path / "hayes.sqlite3")
-    store.add_admin("user-1", "guild-1", granted_by="owner-1")
-    store.add_admin("user-1", "guild-1", granted_by="owner-2")
+    store.create_profile(
+        "user-1", username="OldName", ingame_name="Dmitri Sarkaar", cid="2501", status="approved"
+    )
 
-    row = store._connection.execute(
-        "SELECT granted_by FROM admins WHERE discord_user_id = ? AND guild_id = ?",
-        ("user-1", "guild-1"),
-    ).fetchone()
-    assert row["granted_by"] == "owner-2"
-    count = store._connection.execute(
-        "SELECT COUNT(*) AS count FROM admins"
-    ).fetchone()["count"]
-    assert count == 1
+    store.update_profile_username("user-1", "NewName")
+
+    assert store.get_profile("user-1")["username"] == "NewName"
+    store.close()
+
+
+def test_set_profile_status_records_who_approved_it(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    store.create_profile(
+        "user-1", username="Sarkaar", ingame_name="Dmitri Sarkaar", cid="2501", status="pending"
+    )
+
+    store.set_profile_status("user-1", "approved", actor_id="root-1")
+
+    profile = store.get_profile("user-1")
+    assert profile["status"] == "approved"
+    assert profile["approved_by"] == "root-1"
+    assert profile["approved_at"] is not None
+    store.close()
+
+
+def test_set_profile_status_rejects_an_unknown_status(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    store.create_profile(
+        "user-1", username="Sarkaar", ingame_name="Dmitri Sarkaar", cid="2501", status="pending"
+    )
+
+    try:
+        store.set_profile_status("user-1", "vip", actor_id="root-1")
+    except ValueError as error:
+        assert "status" in str(error).lower()
+    else:
+        raise AssertionError("Expected a ValueError for an unknown status")
+    store.close()
+
+
+def test_set_profile_role_updates_the_role_label(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    store.create_profile(
+        "user-1", username="Sarkaar", ingame_name="Dmitri Sarkaar", cid="2501", status="approved"
+    )
+
+    store.set_profile_role("user-1", "Mechanic")
+
+    assert store.get_profile("user-1")["role"] == "Mechanic"
+    store.close()
+
+
+def test_set_profile_role_rejects_a_role_outside_the_fixed_list(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    store.create_profile(
+        "user-1", username="Sarkaar", ingame_name="Dmitri Sarkaar", cid="2501", status="approved"
+    )
+
+    try:
+        store.set_profile_role("user-1", "Assistant to the Manager")
+    except ValueError as error:
+        assert "role" in str(error).lower()
+    else:
+        raise AssertionError("Expected a ValueError for a role outside PROFILE_ROLES")
+    store.close()
+
+
+def test_set_profile_role_rejects_root_specifically(tmp_path) -> None:
+    """Root is only ever the hardcoded Settings.root_discord_ids allowlist --
+    it must never be assignable through the Staff Management UI/role list."""
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    store.create_profile(
+        "user-1", username="Sarkaar", ingame_name="Dmitri Sarkaar", cid="2501", status="approved"
+    )
+
+    try:
+        store.set_profile_role("user-1", "Root")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Root must not be assignable as a profile role")
+    store.close()
+
+
+def test_list_profiles_filters_by_search_and_status(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    store.create_profile(
+        "user-1", username="Sarkaar", ingame_name="Dmitri Sarkaar", cid="2501", status="approved"
+    )
+    store.create_profile(
+        "user-2", username="Robin", ingame_name="Robin Mutneja", cid="4345", status="pending"
+    )
+
+    assert {p["discord_id"] for p in store.list_profiles()} == {"user-1", "user-2"}
+    assert [p["discord_id"] for p in store.list_profiles(status="pending")] == ["user-2"]
+    assert [p["discord_id"] for p in store.list_profiles(search="Mutneja")] == ["user-2"]
+    assert [p["discord_id"] for p in store.list_profiles(search="4345")] == ["user-2"]
+    assert store.list_profiles(search="nonexistent") == []
     store.close()
 
 
@@ -857,74 +962,6 @@ def test_reject_receipt_rejects_an_already_rejected_receipt(tmp_path) -> None:
         assert "approval-pending or approved" in str(error)
     else:
         raise AssertionError("Rejecting an already-rejected receipt must fail")
-    store.close()
-
-
-def test_get_receipt_guild_id_resolves_web_receipts_via_ticket_id(tmp_path) -> None:
-    store = ReceiptStore(tmp_path / "hayes.sqlite3")
-    ticket_id = store.create_ticket(
-        employee_name="Employee One", cid="100", created_by="user-1", guild_id="guild-1"
-    )
-    period_id = store.create_period("2026-09-14", "2026-09-20")
-    receipt_id, _status, _contribution_cents = store.save_web_receipt(
-        ticket_id=ticket_id,
-        author_id="user-1",
-        submitted_at="2026-09-16T12:00:00+05:30",
-        content="Repairs: Door x1 -100%",
-        period_id=period_id,
-        parsed=parsed_receipt(RepairLine(RepairType.DOOR)),
-    )
-
-    assert store.get_receipt_guild_id(receipt_id) == "guild-1"
-    store.close()
-
-
-def test_get_receipt_guild_id_resolves_discord_receipts_via_channel_id(tmp_path) -> None:
-    store = ReceiptStore(tmp_path / "hayes.sqlite3")
-    store.register_ticket(
-        channel_id="channel-1", guild_id="guild-9", cid="1874", registered_by="admin-1"
-    )
-    period_id = store.create_period("2026-09-14", "2026-09-20")
-    receipt_id = store.save_receipt(
-        message_id="message-1",
-        channel_id="channel-1",
-        author_id="author-1",
-        message_created_at="2026-09-14T12:00:00+05:30",
-        content="Repairs: Door x1 -100%",
-        period_id=period_id,
-        parsed=parsed_receipt(RepairLine(RepairType.DOOR)),
-    )
-
-    assert store.get_receipt_guild_id(receipt_id) == "guild-9"
-    store.close()
-
-
-def test_get_receipt_guild_id_returns_none_when_unresolvable(tmp_path) -> None:
-    store = ReceiptStore(tmp_path / "hayes.sqlite3")
-    period_id = store.create_period("2026-09-14", "2026-09-20")
-    receipt_id = store.save_receipt(
-        message_id="message-1",
-        channel_id="channel-with-no-ticket",
-        author_id="author-1",
-        message_created_at="2026-09-14T12:00:00+05:30",
-        content="Repairs: Door x1 -100%",
-        period_id=period_id,
-        parsed=parsed_receipt(RepairLine(RepairType.DOOR)),
-    )
-
-    assert store.get_receipt_guild_id(receipt_id) is None
-    store.close()
-
-
-def test_list_admin_guild_ids_returns_only_that_users_guilds(tmp_path) -> None:
-    store = ReceiptStore(tmp_path / "hayes.sqlite3")
-    store.add_admin("user-1", "guild-1", granted_by="owner-1")
-    store.add_admin("user-1", "guild-2", granted_by="owner-2")
-    store.add_admin("user-2", "guild-3", granted_by="owner-3")
-
-    assert store.list_admin_guild_ids("user-1") == {"guild-1", "guild-2"}
-    assert store.list_admin_guild_ids("user-2") == {"guild-3"}
-    assert store.list_admin_guild_ids("user-3") == set()
     store.close()
 
 

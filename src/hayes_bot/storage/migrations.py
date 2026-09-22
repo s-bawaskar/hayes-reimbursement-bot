@@ -260,6 +260,40 @@ def _apply_ticket_guild_id(connection: sqlite3.Connection) -> None:
     connection.execute("CREATE INDEX IF NOT EXISTS idx_tickets_guild ON tickets(guild_id)")
 
 
+_PROFILES_SCHEMA = """
+CREATE TABLE IF NOT EXISTS profiles (
+    discord_id TEXT PRIMARY KEY,
+    username TEXT NOT NULL,
+    ingame_name TEXT NOT NULL,
+    cid TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    approved_by TEXT,
+    approved_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_profiles_status ON profiles(status);
+"""
+
+
+def _apply_profiles_table(connection: sqlite3.Connection) -> None:
+    """Add per-Discord-account profiles: one persistent identity (in-game name +
+    CID), captured once at first login and reused for every receipt that account
+    submits, replacing the old per-submission "pick or create a ticket" step for
+    the web flow. `status` ('pending'/'approved'/'disabled') gates real access --
+    a brand new account can't do anything until an admin approves it.
+
+    This supersedes the guild-scoped `admins` table as the web app's whole
+    authorization model: an admin is now just a Discord ID hardcoded in config
+    (`Settings.root_discord_ids`), not a per-guild grant. `admins` and its
+    guild-scoped queries are left in place (unused) rather than dropped, matching
+    how every other superseded piece in this schema has been handled so far.
+    """
+    _execute_script_in_transaction(connection, _PROFILES_SCHEMA)
+
+
 @dataclass(frozen=True)
 class Migration:
     version: int
@@ -273,6 +307,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(3, "add admins table for OAuth-based authorization", _apply_admins_table),
     Migration(4, "add ticket_id to receipts for web submissions", _apply_web_receipt_support),
     Migration(5, "add guild_id to tickets for admin permission scoping", _apply_ticket_guild_id),
+    Migration(6, "add profiles table for per-account identity and approval", _apply_profiles_table),
 )
 
 

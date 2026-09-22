@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from hayes_bot.storage import ReceiptStore
+from hayes_bot.config import Settings
 
 
 @dataclass(frozen=True)
@@ -47,23 +47,15 @@ class SessionUser:
         return cls(discord_id=user.discord_id, username=user.username)
 
 
-def is_admin(store: ReceiptStore, discord_id: str, guild_id: str) -> bool:
-    """Whether `discord_id` is a granted admin for `guild_id`.
+def is_admin(settings: Settings, discord_id: str) -> bool:
+    """Whether `discord_id` is an administrator of the web app.
 
-    The query itself lives on `ReceiptStore.is_admin`, matching every other
-    authorization-relevant lookup (`get_guild_settings`, `get_registered_ticket`);
-    this is a thin wrapper so callers in the web layer depend on `hayes_bot.web`
-    rather than reaching into storage directly.
+    Deliberately not stored anywhere, and not per-guild (the app is
+    single-tenant now, not one bot instance serving many independent Discord
+    servers): admin identity is a hardcoded allowlist in config
+    (`Settings.root_discord_ids`), since something has to bootstrap the very
+    first approver before there's anyone else to grant them access. Everyone
+    else's access is gated by their `profiles` row's `status` instead (see
+    `ReceiptStore.get_profile`), not by this function.
     """
-    return store.is_admin(discord_id, guild_id)
-
-
-def admin_guild_ids(store: ReceiptStore, discord_id: str) -> frozenset[str]:
-    """Every guild_id `discord_id` is a granted admin for.
-
-    Used for "does this person administer anything at all" page-level gating
-    (the admin dashboard has no single guild in its URL); a specific action on a
-    specific receipt still goes through `is_admin` with that receipt's own
-    resolved guild, not this set.
-    """
-    return frozenset(store.list_admin_guild_ids(discord_id))
+    return discord_id in settings.root_discord_ids

@@ -1,22 +1,37 @@
-from hayes_bot.storage import ReceiptStore
+from hayes_bot.config import Settings
 from hayes_bot.web import AuthenticatedUser, SessionUser, is_admin
 
 
-def test_is_admin_is_true_only_for_a_granted_discord_id_and_guild(tmp_path) -> None:
-    store = ReceiptStore(tmp_path / "hayes.sqlite3")
-    store.add_admin("user-1", "guild-1", granted_by="owner-1")
+def settings(**overrides) -> Settings:
+    """Build a Settings instance isolated from the developer's local .env file."""
+    defaults = {
+        "discord_bot_token": "bot-token",
+        "discord_client_id": "client-123",
+        "discord_client_secret": "secret-456",
+        "discord_redirect_uri": "http://localhost:5000/callback",
+        "flask_secret_key": "test-secret",
+    }
+    defaults.update(overrides)
+    return Settings(_env_file=None, **defaults)
 
-    assert is_admin(store, "user-1", "guild-1") is True
-    assert is_admin(store, "user-1", "guild-2") is False
-    assert is_admin(store, "user-2", "guild-1") is False
-    store.close()
+
+def test_is_admin_is_true_only_for_a_hardcoded_root_discord_id() -> None:
+    root_settings = settings(hayes_root_discord_ids="user-1")
+
+    assert is_admin(root_settings, "user-1") is True
+    assert is_admin(root_settings, "user-2") is False
 
 
-def test_is_admin_is_false_with_no_admins_table_rows_at_all(tmp_path) -> None:
-    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+def test_is_admin_supports_multiple_comma_separated_ids() -> None:
+    root_settings = settings(hayes_root_discord_ids="user-1, user-2")
 
-    assert is_admin(store, "user-1", "guild-1") is False
-    store.close()
+    assert is_admin(root_settings, "user-1") is True
+    assert is_admin(root_settings, "user-2") is True
+    assert is_admin(root_settings, "user-3") is False
+
+
+def test_is_admin_is_false_when_no_root_ids_are_configured() -> None:
+    assert is_admin(settings(), "user-1") is False
 
 
 def test_session_user_carries_the_authenticated_users_identity() -> None:

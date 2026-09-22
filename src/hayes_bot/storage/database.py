@@ -15,6 +15,21 @@ from hayes_bot.calculation.engine import calculate_receipt
 from hayes_bot.calculation.models import CalculationResult, ParsedReceipt
 from hayes_bot.storage.migrations import run_migrations
 
+# A profile's descriptive rank, set by an admin via the Staff Management screen.
+# "" means no rank assigned yet. "Root" is deliberately excluded -- that identity
+# is only ever the hardcoded Settings.root_discord_ids allowlist, never something
+# assignable here, so it can never be handed out by mistake through this UI.
+PROFILE_ROLES: tuple[str, ...] = (
+    "",
+    "Intern Mechanic",
+    "Mechanic",
+    "Lead Mechanic",
+    "Expert Mechanic",
+    "Veteran Mechanic",
+    "Manager",
+    "Boss",
+)
+
 
 class ReceiptStore:
     """Persistence boundary; callers provide already parsed and calculated data."""
@@ -176,34 +191,90 @@ class ReceiptStore:
             (guild_id,),
         ).fetchone()
 
-    def add_admin(self, discord_user_id: str, guild_id: str, *, granted_by: str) -> None:
-        """Grant `discord_user_id` admin rights for `guild_id`; re-granting updates it."""
+    def get_profile(self, discord_id: str) -> sqlite3.Row | None:
+        return self._connection.execute(
+            "SELECT * FROM profiles WHERE discord_id = ?", (discord_id,)
+        ).fetchone()
+
+    def create_profile(
+        self, discord_id: str, *, username: str, ingame_name: str, cid: str, status: str
+    ) -> None:
+        """Create a Discord account's one-time profile (in-game name + CID).
+
+        One row per Discord account, created once at first login -- there is no
+        update path for `ingame_name`/`cid` here on purpose; editing an existing
+        profile isn't a feature yet. `status` is 'approved' immediately for a
+        hardcoded root admin (see `Settings.root_discord_ids`), 'pending'
+        otherwise, gated behind an admin approving it via the Staff Management
+        screen.
+        """
+        ingame_name = ingame_name.strip()
+        cid = cid.strip()
+        if not ingame_name:
+            raise ValueError("In-game name is required")
+        if not cid:
+            raise ValueError("CID is required")
         now = datetime.now().astimezone().isoformat()
         with self._transaction() as connection:
             connection.execute(
                 """
-                INSERT INTO admins (discord_user_id, guild_id, granted_by, granted_at)
-                VALUES (?, ?, ?, ?)
-                ON CONFLICT(discord_user_id, guild_id) DO UPDATE SET
-                    granted_by = excluded.granted_by,
-                    granted_at = excluded.granted_at
+                INSERT INTO profiles (
+                    discord_id, username, ingame_name, cid, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
-                (discord_user_id, guild_id, granted_by, now),
+                (discord_id, username, ingame_name, cid, status, now, now),
             )
 
-    def remove_admin(self, discord_user_id: str, guild_id: str) -> None:
+    def update_profile_username(self, discord_id: str, username: str) -> None:
+        """Keep a profile's displayed Discord username current on every login."""
         with self._transaction() as connection:
             connection.execute(
-                "DELETE FROM admins WHERE discord_user_id = ? AND guild_id = ?",
-                (discord_user_id, guild_id),
+                "UPDATE profiles SET username = ?, updated_at = ? WHERE discord_id = ?",
+                (username, datetime.now().astimezone().isoformat(), discord_id),
             )
 
-    def is_admin(self, discord_user_id: str, guild_id: str) -> bool:
-        row = self._connection.execute(
-            "SELECT 1 FROM admins WHERE discord_user_id = ? AND guild_id = ?",
-            (discord_user_id, guild_id),
-        ).fetchone()
-        return row is not None
+    def list_profiles(
+        self, *, search: str | None = None, status: str | None = None
+    ) -> list[sqlite3.Row]:
+        clauses: list[str] = []
+        params: list[str] = []
+        if search:
+            like = f"%{search.strip()}%"
+            clauses.append(
+                "(username LIKE ? OR ingame_name LIKE ? OR cid LIKE ? OR discord_id LIKE ?)"
+            )
+            params.extend([like, like, like, like])
+        if status:
+            clauses.append("status = ?")
+            params.append(status)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        return self._connection.execute(
+            f"SELECT * FROM profiles {where} ORDER BY created_at DESC", params
+        ).fetchall()
+
+    def set_profile_status(self, discord_id: str, status: str, *, actor_id: str) -> None:
+        if status not in ("pending", "approved", "disabled"):
+            raise ValueError(f"Unknown profile status: {status}")
+        now = datetime.now().astimezone().isoformat()
+        with self._transaction() as connection:
+            connection.execute(
+                """
+                UPDATE profiles
+                SET status = ?, updated_at = ?, approved_by = ?, approved_at = ?
+                WHERE discord_id = ?
+                """,
+                (status, now, actor_id, now, discord_id),
+            )
+
+    def set_profile_role(self, discord_id: str, role: str) -> None:
+        role = role.strip()
+        if role not in PROFILE_ROLES:
+            raise ValueError(f"Unknown role: {role!r}")
+        with self._transaction() as connection:
+            connection.execute(
+                "UPDATE profiles SET role = ?, updated_at = ? WHERE discord_id = ?",
+                (role, datetime.now().astimezone().isoformat(), discord_id),
+            )
 
     def create_period(self, starts_on: str, ends_on: str) -> int:
         with self._transaction() as connection:
@@ -458,24 +529,28 @@ class ReceiptStore:
     def save_web_receipt(
         self,
         *,
-        ticket_id: int,
         author_id: str,
         submitted_at: str,
         content: str,
         period_id: int,
         parsed: ParsedReceipt,
         calculation: CalculationResult | None = None,
+        ticket_id: int | None = None,
     ) -> tuple[int, str, int]:
-        """Store a receipt submitted through the website against `tickets`.
+        """Store a receipt submitted through the website, linked to `author_id`.
+
+        `ticket_id` is optional and legacy at this point -- receipts are now tied
+        to the submitter's Discord account (and its `profiles` row) directly, not
+        to a per-submission ticket the user picks or creates; `admin_dashboard`
+        resolves a submitter's display identity via `profiles` first, falling
+        back to `ticket_id`/`channel_id` only for older rows that predate profiles.
 
         There is no Discord message behind this, so `message_id` is a synthetic
         `web:<uuid>` value (still unique, still satisfies the existing NOT NULL
-        UNIQUE constraint) and `channel_id` is a synthetic `web:ticket:<id>`
-        placeholder -- neither is a real Discord identifier, and neither is read
-        by the Discord-era `channel_id`-keyed queries (`ticket_finalizations`,
-        `unresolved_receipts`, etc.), which this method does not touch. The real,
-        queryable link to the submitted-against ticket is the `ticket_id` column
-        added in migration 4.
+        UNIQUE constraint) and `channel_id` is a synthetic placeholder -- neither
+        is a real Discord identifier, and neither is read by the Discord-era
+        `channel_id`-keyed queries (`ticket_finalizations`, `unresolved_receipts`,
+        etc.), which this method does not touch.
 
         Unlike `save_receipt`, a clean 100%-eligible result is approved
         immediately instead of left `approval_pending` for manual admin review --
@@ -490,7 +565,7 @@ class ReceiptStore:
         if calculation.status.value == "eligible":
             stored_status = "approved"
         message_id = f"web:{uuid4().hex}"
-        channel_id = f"web:ticket:{ticket_id}"
+        channel_id = f"web:ticket:{ticket_id}" if ticket_id is not None else f"web:{author_id}"
         now = datetime.now().astimezone().isoformat()
         content_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
         parsed_json = json.dumps(_parsed_to_dict(parsed), sort_keys=True)
@@ -502,11 +577,12 @@ class ReceiptStore:
             ).fetchone()
             if period is None:
                 raise ValueError(f"Unknown reimbursement period: {period_id}")
-            ticket = connection.execute(
-                "SELECT id FROM tickets WHERE id = ?", (ticket_id,)
-            ).fetchone()
-            if ticket is None:
-                raise ValueError(f"Unknown ticket: {ticket_id}")
+            if ticket_id is not None:
+                ticket = connection.execute(
+                    "SELECT id FROM tickets WHERE id = ?", (ticket_id,)
+                ).fetchone()
+                if ticket is None:
+                    raise ValueError(f"Unknown ticket: {ticket_id}")
             cursor = connection.execute(
                 """
                 INSERT INTO receipts (
@@ -698,38 +774,6 @@ class ReceiptStore:
                 details={"message_id": message_id, "reason": reason},
                 created_at=now,
             )
-
-    def get_receipt_guild_id(self, receipt_id: int) -> str | None:
-        """Resolve which guild a receipt's ticket belongs to, for admin permission checks.
-
-        A web-submitted receipt carries `ticket_id` directly into `tickets`, which
-        has its own `guild_id` (migration 5). A Discord-sourced receipt never
-        populates `ticket_id`; its guild instead comes from the legacy
-        `channel_id` -> `reimbursement_tickets.guild_id` link. Returns None if
-        neither resolves (e.g. a ticket created before migration 5, or a channel
-        never registered as a Ticket King ticket) -- that is a genuine "we don't
-        know" case, not one to guess at, so no admin can act on it until resolved.
-        """
-        receipt = self.get_receipt_by_id(receipt_id)
-        if receipt is None:
-            return None
-        if receipt["ticket_id"] is not None:
-            ticket = self.get_ticket(receipt["ticket_id"])
-            if ticket is not None and ticket["guild_id"]:
-                return str(ticket["guild_id"])
-            return None
-        row = self._connection.execute(
-            "SELECT guild_id FROM reimbursement_tickets WHERE channel_id = ?",
-            (receipt["channel_id"],),
-        ).fetchone()
-        return str(row["guild_id"]) if row is not None else None
-
-    def list_admin_guild_ids(self, discord_user_id: str) -> set[str]:
-        rows = self._connection.execute(
-            "SELECT guild_id FROM admins WHERE discord_user_id = ?",
-            (discord_user_id,),
-        ).fetchall()
-        return {str(row["guild_id"]) for row in rows}
 
     def list_all_receipts(self) -> list[sqlite3.Row]:
         return self._connection.execute(
