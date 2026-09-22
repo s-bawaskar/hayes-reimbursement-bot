@@ -24,7 +24,7 @@ class Settings(BaseSettings):
     # app, regardless of the profiles table -- deliberately hardcoded in config
     # rather than grantable through the UI, since something has to bootstrap the
     # very first approver (there's no one else to approve them).
-    hayes_root_discord_ids: str = ""
+    hayes_sarkaar_discord_ids: str = ""
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -41,9 +41,9 @@ class Settings(BaseSettings):
         }
 
     @property
-    def root_discord_ids(self) -> set[str]:
+    def sarkaar_discord_ids(self) -> set[str]:
         return {
             discord_id.strip()
-            for discord_id in self.hayes_root_discord_ids.split(",")
+            for discord_id in self.hayes_sarkaar_discord_ids.split(",")
             if discord_id.strip()
         }

@@ -53,9 +53,9 @@ def is_admin(settings: Settings, discord_id: str) -> bool:
     Deliberately not stored anywhere, and not per-guild (the app is
     single-tenant now, not one bot instance serving many independent Discord
     servers): admin identity is a hardcoded allowlist in config
-    (`Settings.root_discord_ids`), since something has to bootstrap the very
+    (`Settings.sarkaar_discord_ids`), since something has to bootstrap the very
     first approver before there's anyone else to grant them access. Everyone
     else's access is gated by their `profiles` row's `status` instead (see
     `ReceiptStore.get_profile`), not by this function.
     """
-    return discord_id in settings.root_discord_ids
+    return discord_id in settings.sarkaar_discord_ids

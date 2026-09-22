@@ -199,9 +199,9 @@ def test_complete_profile_creates_a_pending_profile_by_default(tmp_path) -> None
     store.close()
 
 
-def test_complete_profile_auto_approves_a_hardcoded_root_admin(tmp_path) -> None:
+def test_complete_profile_auto_approves_a_hardcoded_sarkaar_admin(tmp_path) -> None:
     store = make_store(tmp_path)
-    app = create_app(settings(hayes_root_discord_ids="user-1"), store)
+    app = create_app(settings(hayes_sarkaar_discord_ids="user-1"), store)
     client = app.test_client()
     set_logged_in_session(client, discord_id="user-1")
 
@@ -292,11 +292,11 @@ def test_pending_approval_redirects_home_once_the_profile_is_approved(tmp_path) 
 
 
 def test_require_admin_does_not_require_an_approved_profile(tmp_path) -> None:
-    """A hardcoded root admin must be able to reach /staff to approve people
+    """A hardcoded Sarkaar admin must be able to reach /staff to approve people
     (including themselves) even before their own profile is approved --
     otherwise the very first admin could never bootstrap anyone."""
     store = make_store(tmp_path)
-    app = create_app(settings(hayes_root_discord_ids="admin-1"), store)
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
     client = app.test_client()
     set_logged_in_session(client, discord_id="admin-1")
 
@@ -446,7 +446,7 @@ def test_admin_dashboard_shows_every_submitters_receipts(tmp_path) -> None:
     store = make_store(tmp_path)
     approve_profile(store, "user-1", username="Sarkaar")
     approve_profile(store, "user-2", username="Someone Else")
-    app = create_app(settings(hayes_root_discord_ids="admin-1"), store)
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
     client = app.test_client()
 
     set_logged_in_session(client, discord_id="user-1")
@@ -467,7 +467,7 @@ def test_admin_dashboard_shows_every_submitters_receipts(tmp_path) -> None:
 def test_admin_reject_reverses_an_approved_receipts_contribution(tmp_path) -> None:
     store = make_store(tmp_path)
     approve_profile(store, "user-1")
-    app = create_app(settings(hayes_root_discord_ids="admin-1"), store)
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
     client = app.test_client()
 
     set_logged_in_session(client, discord_id="user-1")
@@ -500,7 +500,7 @@ def test_admin_reject_reverses_an_approved_receipts_contribution(tmp_path) -> No
 def test_admin_reject_requires_a_reason(tmp_path) -> None:
     store = make_store(tmp_path)
     approve_profile(store, "user-1")
-    app = create_app(settings(hayes_root_discord_ids="admin-1"), store)
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
     client = app.test_client()
 
     set_logged_in_session(client, discord_id="user-1")
@@ -519,7 +519,7 @@ def test_admin_reject_requires_a_reason(tmp_path) -> None:
 def test_admin_reject_rejects_an_already_rejected_receipt(tmp_path) -> None:
     store = make_store(tmp_path)
     approve_profile(store, "user-1")
-    app = create_app(settings(hayes_root_discord_ids="admin-1"), store)
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
     client = app.test_client()
 
     set_logged_in_session(client, discord_id="user-1")
@@ -557,7 +557,7 @@ def test_admin_reject_requires_admin_access(tmp_path) -> None:
 def test_admin_dashboard_hides_the_reject_button_for_a_rejected_receipt(tmp_path) -> None:
     store = make_store(tmp_path)
     approve_profile(store, "user-1")
-    app = create_app(settings(hayes_root_discord_ids="admin-1"), store)
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
     client = app.test_client()
 
     set_logged_in_session(client, discord_id="user-1")
@@ -592,7 +592,7 @@ def test_staff_management_lists_profiles_with_counts(tmp_path) -> None:
     store.create_profile(
         "user-2", username="Robin", ingame_name="Robin Mutneja", cid="4345", status="pending"
     )
-    app = create_app(settings(hayes_root_discord_ids="admin-1"), store)
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
     client = app.test_client()
     set_logged_in_session(client, discord_id="admin-1")
 
@@ -609,7 +609,7 @@ def test_staff_management_search_filters_by_character_name(tmp_path) -> None:
     store = make_store(tmp_path)
     approve_profile(store, "user-1", ingame_name="Dmitri Sarkaar")
     approve_profile(store, "user-2", ingame_name="Robin Mutneja")
-    app = create_app(settings(hayes_root_discord_ids="admin-1"), store)
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
     client = app.test_client()
     set_logged_in_session(client, discord_id="admin-1")
 
@@ -626,7 +626,7 @@ def test_staff_update_approves_a_pending_profile(tmp_path) -> None:
     store.create_profile(
         "user-1", username="Sarkaar", ingame_name="Dmitri Sarkaar", cid="2501", status="pending"
     )
-    app = create_app(settings(hayes_root_discord_ids="admin-1"), store)
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
     client = app.test_client()
     set_logged_in_session(client, discord_id="admin-1")
 
@@ -645,7 +645,7 @@ def test_staff_update_approves_a_pending_profile(tmp_path) -> None:
 def test_staff_update_disables_an_approved_profile(tmp_path) -> None:
     store = make_store(tmp_path)
     approve_profile(store, "user-1")
-    app = create_app(settings(hayes_root_discord_ids="admin-1"), store)
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
     client = app.test_client()
     set_logged_in_session(client, discord_id="admin-1")
 
@@ -668,7 +668,7 @@ def test_staff_update_requires_admin(tmp_path) -> None:
     set_logged_in_session(client, discord_id="user-1")
 
     response = client.post(
-        "/staff/user-1/update", data={"role": "Root", "action": "approve"}
+        "/staff/user-1/update", data={"role": "Sarkaar", "action": "approve"}
     )
 
     assert response.status_code == 403

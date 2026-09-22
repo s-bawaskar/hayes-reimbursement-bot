@@ -287,7 +287,7 @@ def _apply_profiles_table(connection: sqlite3.Connection) -> None:
 
     This supersedes the guild-scoped `admins` table as the web app's whole
     authorization model: an admin is now just a Discord ID hardcoded in config
-    (`Settings.root_discord_ids`), not a per-guild grant. `admins` and its
+    (`Settings.sarkaar_discord_ids`), not a per-guild grant. `admins` and its
     guild-scoped queries are left in place (unused) rather than dropped, matching
     how every other superseded piece in this schema has been handled so far.
     """

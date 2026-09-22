@@ -739,20 +739,20 @@ def test_set_profile_role_rejects_a_role_outside_the_fixed_list(tmp_path) -> Non
     store.close()
 
 
-def test_set_profile_role_rejects_root_specifically(tmp_path) -> None:
-    """Root is only ever the hardcoded Settings.root_discord_ids allowlist --
-    it must never be assignable through the Staff Management UI/role list."""
+def test_set_profile_role_rejects_sarkaar_specifically(tmp_path) -> None:
+    """Sarkaar is only ever the hardcoded Settings.sarkaar_discord_ids allowlist
+    -- it must never be assignable through the Staff Management UI/role list."""
     store = ReceiptStore(tmp_path / "hayes.sqlite3")
     store.create_profile(
         "user-1", username="Sarkaar", ingame_name="Dmitri Sarkaar", cid="2501", status="approved"
     )
 
     try:
-        store.set_profile_role("user-1", "Root")
+        store.set_profile_role("user-1", "Sarkaar")
     except ValueError:
         pass
     else:
-        raise AssertionError("Root must not be assignable as a profile role")
+        raise AssertionError("Sarkaar must not be assignable as a profile role")
     store.close()
 
 

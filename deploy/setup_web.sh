@@ -104,13 +104,13 @@ FLASK_SECRET_KEY=replace-with-a-long-random-value
 # Comma-separated Discord user IDs that are always admins, regardless of the
 # profiles table -- bootstraps the first approver. Without at least one real ID
 # here, no one can ever reach /staff to approve anyone.
-HAYES_ROOT_DISCORD_IDS=replace-with-your-discord-id
+HAYES_SARKAAR_DISCORD_IDS=replace-with-your-discord-id
 ENVEOF
     echo "Created /etc/hayes-bot.env with placeholder values."
     ENV_NEEDS_ATTENTION=1
 elif grep -q '^DISCORD_CLIENT_ID=replace-with-oauth-client-id$' /etc/hayes-bot.env 2>/dev/null \
     || grep -q '^FLASK_SECRET_KEY=replace-with-a-long-random-value$' /etc/hayes-bot.env 2>/dev/null \
-    || grep -q '^HAYES_ROOT_DISCORD_IDS=replace-with-your-discord-id$' /etc/hayes-bot.env 2>/dev/null; then
+    || grep -q '^HAYES_SARKAAR_DISCORD_IDS=replace-with-your-discord-id$' /etc/hayes-bot.env 2>/dev/null; then
     echo "/etc/hayes-bot.env exists but still has placeholder OAuth/admin values."
     ENV_NEEDS_ATTENTION=1
 else
@@ -121,7 +121,7 @@ if [ "$ENV_NEEDS_ATTENTION" -eq 1 ]; then
     echo "work until you run: sudoedit /etc/hayes-bot.env and fill in the real"
     echo "DISCORD_CLIENT_ID, DISCORD_CLIENT_SECRET, a generated FLASK_SECRET_KEY"
     echo "(python3 -c \"import secrets; print(secrets.token_hex())\"), and your own"
-    echo "Discord user ID in HAYES_ROOT_DISCORD_IDS, then:"
+    echo "Discord user ID in HAYES_SARKAAR_DISCORD_IDS, then:"
     echo "  sudo systemctl restart hayes-web"
 fi
 

@@ -16,9 +16,10 @@ from hayes_bot.calculation.models import CalculationResult, ParsedReceipt
 from hayes_bot.storage.migrations import run_migrations
 
 # A profile's descriptive rank, set by an admin via the Staff Management screen.
-# "" means no rank assigned yet. "Root" is deliberately excluded -- that identity
-# is only ever the hardcoded Settings.root_discord_ids allowlist, never something
-# assignable here, so it can never be handed out by mistake through this UI.
+# "" means no rank assigned yet. "Sarkaar" is deliberately excluded -- that
+# identity is only ever the hardcoded Settings.sarkaar_discord_ids allowlist,
+# never something assignable here, so it can never be handed out by mistake
+# through this UI.
 PROFILE_ROLES: tuple[str, ...] = (
     "",
     "Intern Mechanic",
@@ -204,7 +205,7 @@ class ReceiptStore:
         One row per Discord account, created once at first login -- there is no
         update path for `ingame_name`/`cid` here on purpose; editing an existing
         profile isn't a feature yet. `status` is 'approved' immediately for a
-        hardcoded root admin (see `Settings.root_discord_ids`), 'pending'
+        hardcoded Sarkaar admin (see `Settings.sarkaar_discord_ids`), 'pending'
         otherwise, gated behind an admin approving it via the Staff Management
         screen.
         """

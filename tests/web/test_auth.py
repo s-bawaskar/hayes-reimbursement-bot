@@ -15,22 +15,22 @@ def settings(**overrides) -> Settings:
     return Settings(_env_file=None, **defaults)
 
 
-def test_is_admin_is_true_only_for_a_hardcoded_root_discord_id() -> None:
-    root_settings = settings(hayes_root_discord_ids="user-1")
+def test_is_admin_is_true_only_for_a_hardcoded_sarkaar_discord_id() -> None:
+    sarkaar_settings = settings(hayes_sarkaar_discord_ids="user-1")
 
-    assert is_admin(root_settings, "user-1") is True
-    assert is_admin(root_settings, "user-2") is False
+    assert is_admin(sarkaar_settings, "user-1") is True
+    assert is_admin(sarkaar_settings, "user-2") is False
 
 
 def test_is_admin_supports_multiple_comma_separated_ids() -> None:
-    root_settings = settings(hayes_root_discord_ids="user-1, user-2")
+    sarkaar_settings = settings(hayes_sarkaar_discord_ids="user-1, user-2")
 
-    assert is_admin(root_settings, "user-1") is True
-    assert is_admin(root_settings, "user-2") is True
-    assert is_admin(root_settings, "user-3") is False
+    assert is_admin(sarkaar_settings, "user-1") is True
+    assert is_admin(sarkaar_settings, "user-2") is True
+    assert is_admin(sarkaar_settings, "user-3") is False
 
 
-def test_is_admin_is_false_when_no_root_ids_are_configured() -> None:
+def test_is_admin_is_false_when_no_sarkaar_ids_are_configured() -> None:
     assert is_admin(settings(), "user-1") is False
 
 

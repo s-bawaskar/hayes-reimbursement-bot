@@ -8,7 +8,7 @@ here. `create_app` is a factory, not a module-level app, so tests can build
 isolated instances with their own settings.
 
 Authorization model: an admin is a Discord ID hardcoded in
-`Settings.root_discord_ids` (see `web.auth.is_admin`) -- not stored anywhere,
+`Settings.sarkaar_discord_ids` (see `web.auth.is_admin`) -- not stored anywhere,
 not per-guild. Everyone else gets a `profiles` row (in-game name + CID)
 created once after their first login, gated behind `status` ('pending' until
 an admin approves it via /staff, then 'approved', or 'disabled' if revoked).
