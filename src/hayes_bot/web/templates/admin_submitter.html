@@ -68,8 +68,8 @@
           {% if row['can_reject'] %}
           <form method="post" action="{{ url_for('admin_reject', receipt_id=row['id']) }}"
                 class="reject-form flex items-center justify-end gap-2">
-            <input type="text" name="reason" placeholder="Reason" required
-                   class="w-28 rounded-md border border-slate-300 text-xs shadow-sm transition-colors focus:border-red-500 focus:outline-none focus:ring-2 focus:ring-red-500/40 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder-slate-500 dark:focus:border-red-500 sm:w-40">
+            <input type="text" name="reason" placeholder="Reason" required autocomplete="off"
+                   class="w-28 rounded-md border border-slate-300 px-2 py-1.5 text-xs shadow-sm transition-colors focus:border-red-500 focus:outline-none focus:ring-1 focus:ring-red-500/40 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder-slate-500 dark:focus:border-red-500 sm:w-40">
             <button type="submit"
                     class="rounded-md bg-red-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-red-500">
               Reject
