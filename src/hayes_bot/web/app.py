@@ -330,7 +330,13 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
         user = _session_user()
         assert user is not None
         receipts = store.list_receipts_by_submitter(user.discord_id)
-        return render_template("my_submissions.html", receipts=receipts)
+        payouts = store.list_payouts(user.discord_id)
+        return render_template(
+            "my_submissions.html",
+            receipts=receipts,
+            paid_total_cents=store.paid_total_cents(user.discord_id),
+            payouts=payouts,
+        )
 
     def _submitter_label(receipt: sqlite3.Row) -> str:
         """Display identity for a receipt's submitter, preferring their profile.

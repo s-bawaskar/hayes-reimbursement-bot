@@ -10,6 +10,11 @@
   </a>
 </div>
 
+<div class="mt-6 rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
+  <div class="text-sm font-medium text-slate-500">Total Reimbursed</div>
+  <div class="mt-1 text-3xl font-bold text-emerald-600">${{ '%.2f' % (paid_total_cents / 100) }}</div>
+</div>
+
 {% if receipts %}
 <div class="mt-6 overflow-x-auto rounded-lg border border-slate-200 shadow-sm">
   <table class="min-w-full divide-y divide-slate-200">
@@ -24,7 +29,12 @@
       {% for receipt in receipts %}
       <tr>
         <td class="whitespace-nowrap px-4 py-3 text-sm text-slate-600">{{ receipt['message_created_at'] | ist }}</td>
-        <td class="px-4 py-3 text-sm">{{ status_badge(receipt['status']) }}</td>
+        <td class="px-4 py-3 text-sm">
+          {{ status_badge(receipt['status']) }}
+          {% if receipt['payout_id'] %}
+            <span class="ml-1 inline-flex items-center rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600">Paid</span>
+          {% endif %}
+        </td>
         <td class="px-4 py-3 text-right text-sm font-medium text-slate-900">
           ${{ '%.2f' % (receipt['contribution_cents'] / 100) }}
         </td>
@@ -36,6 +46,34 @@
 {% else %}
 <div class="mt-6 rounded-lg border border-dashed border-slate-300 p-8 text-center text-slate-500">
   You haven't submitted any receipts yet.
+</div>
+{% endif %}
+
+{% if payouts %}
+<div class="mt-8">
+  <h2 class="text-sm font-semibold uppercase tracking-wide text-slate-500">Payout History</h2>
+  <div class="mt-2 overflow-x-auto rounded-lg border border-slate-200 shadow-sm">
+    <table class="min-w-full divide-y divide-slate-200">
+      <thead class="bg-slate-50">
+        <tr>
+          <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">Date</th>
+          <th class="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wide text-slate-500">Amount</th>
+          <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">Note</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-slate-200 bg-white">
+        {% for payout in payouts %}
+        <tr>
+          <td class="whitespace-nowrap px-4 py-3 text-sm text-slate-600">{{ payout['paid_at'] | ist }}</td>
+          <td class="px-4 py-3 text-right text-sm font-medium text-slate-900">
+            ${{ '%.2f' % (payout['total_cents'] / 100) }}
+          </td>
+          <td class="px-4 py-3 text-sm text-slate-500">{{ payout['note'] or '—' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
 </div>
 {% endif %}
 {% endblock %}

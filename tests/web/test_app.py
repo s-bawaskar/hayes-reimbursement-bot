@@ -438,6 +438,50 @@ def test_my_submissions_only_shows_the_logged_in_users_receipts(tmp_path) -> Non
     store.close()
 
 
+def test_my_submissions_shows_paid_badge_and_reimbursed_total_after_a_payout(
+    tmp_path,
+) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "user-1")
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
+    client = app.test_client()
+
+    set_logged_in_session(client, discord_id="user-1")
+    client.post("/submit", data={"content": "Repairs: Door x1\nDiscount: -100%"})
+    receipt = store.list_receipts_by_submitter("user-1")[0]
+
+    set_logged_in_session(client, discord_id="admin-1")
+    client.post("/admin/submitter/user-1/payout", data={"note": "Cash handoff"})
+
+    set_logged_in_session(client, discord_id="user-1")
+    response = client.get("/my-submissions")
+
+    assert response.status_code == 200
+    expected_total = f"${receipt['contribution_cents'] / 100:.2f}".encode()
+    # Total Reimbursed card + the receipt's own Amount column + the payout history row
+    assert response.data.count(expected_total) == 3
+    assert b"Paid" in response.data
+    assert b"Payout History" in response.data
+    assert b"Cash handoff" in response.data
+    store.close()
+
+
+def test_my_submissions_shows_zero_reimbursed_before_any_payout(tmp_path) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "user-1")
+    app = create_app(settings(), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="user-1")
+    client.post("/submit", data={"content": "Repairs: Door x1\nDiscount: -100%"})
+
+    response = client.get("/my-submissions")
+
+    assert response.status_code == 200
+    assert b"$0.00" in response.data
+    assert b"Payout History" not in response.data
+    store.close()
+
+
 def test_submission_result_hides_another_users_receipt(tmp_path) -> None:
     store = make_store(tmp_path)
     approve_profile(store, "user-1")

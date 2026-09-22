@@ -671,6 +671,15 @@ class ReceiptStore:
         assert row is not None
         return int(row["total"])
 
+    def paid_total_cents(self, author_id: str) -> int:
+        """Lifetime total this submitter has actually been paid (all payouts summed)."""
+        row = self._connection.execute(
+            "SELECT COALESCE(SUM(total_cents), 0) AS total FROM payouts WHERE author_id = ?",
+            (author_id,),
+        ).fetchone()
+        assert row is not None
+        return int(row["total"])
+
     def record_payout(self, author_id: str, actor_id: str, *, note: str = "") -> int:
         """Mark every currently-unpaid approved receipt for `author_id` as paid.
 
