@@ -26,6 +26,7 @@ isn't locked out of /staff by their own profile not being approved yet.
 
 from __future__ import annotations
 
+import json
 import secrets
 import sqlite3
 from collections.abc import Callable
@@ -192,6 +193,24 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
             is_root, rank = _actor_rank(settings, store, user.discord_id)
             if not is_root and rank < _MANAGER_RANK:
                 return ("Staff management access required.", 403)
+            return view(*args, **kwargs)
+
+        return wrapped
+
+    def require_root(view: Callable) -> Callable:
+        """Reject with 403 unless the logged-in user is the hardcoded Sarkaar
+        admin specifically -- stricter than `require_staff_access`, since
+        audit logs cover every actor including Managers/Bosses themselves and
+        so aren't something to hand those ranks visibility into. Must run
+        after `require_login`.
+        """
+
+        @wraps(view)
+        def wrapped(*args: object, **kwargs: object):
+            user = _session_user()
+            assert user is not None, "require_root must run after require_login"
+            if not is_admin(settings, user.discord_id):
+                return ("Only the Sarkaar admin can view this page.", 403)
             return view(*args, **kwargs)
 
         return wrapped
@@ -638,5 +657,30 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
 
         flash(f"Deleted {profile['username']}'s profile.")
         return redirect(url_for("staff_management"))
+
+    @app.get("/audit-logs")
+    @require_login
+    @require_root
+    def audit_logs():
+        per_page = 50
+        total = store.count_audit_events()
+        total_pages = max(1, -(-total // per_page))  # ceiling division
+        page = min(max(1, request.args.get("page", 1, type=int) or 1), total_pages)
+        rows = [
+            {
+                "created_at": event["created_at"],
+                "event_type": event["event_type"],
+                "actor": _display_name_for(event["actor_id"]) if event["actor_id"] else "System",
+                "details": json.loads(event["details_json"]) if event["details_json"] else {},
+            }
+            for event in store.list_audit_events(limit=per_page, offset=(page - 1) * per_page)
+        ]
+        return render_template(
+            "audit_logs.html",
+            rows=rows,
+            page=page,
+            total_pages=total_pages,
+            total=total,
+        )
 
     return app

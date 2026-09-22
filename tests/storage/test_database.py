@@ -889,6 +889,50 @@ def test_delete_profile_rejects_an_unknown_discord_id(tmp_path) -> None:
     store.close()
 
 
+def test_list_audit_events_returns_newest_first(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    store.create_profile(
+        "user-1", username="Sarkaar", ingame_name="Dmitri Sarkaar", cid="2501", status="pending"
+    )
+    store.set_profile_status("user-1", "approved", actor_id="root-1")
+    store.set_profile_role("user-1", "Manager", actor_id="root-1")
+
+    events = store.list_audit_events(limit=10)
+
+    event_types = [event["event_type"] for event in events]
+    assert event_types[0] == "profile_role_changed"  # most recent first
+    assert "profile_status_changed" in event_types
+    store.close()
+
+
+def test_list_audit_events_respects_limit_and_offset(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    store.create_profile(
+        "user-1", username="Sarkaar", ingame_name="Dmitri Sarkaar", cid="2501", status="pending"
+    )
+    for role in ("Intern Mechanic", "Mechanic", "Lead Mechanic"):
+        store.set_profile_role("user-1", role, actor_id="root-1")
+
+    first_page = store.list_audit_events(limit=1, offset=0)
+    second_page = store.list_audit_events(limit=1, offset=1)
+
+    assert len(first_page) == 1
+    assert len(second_page) == 1
+    assert first_page[0]["id"] != second_page[0]["id"]
+    store.close()
+
+
+def test_count_audit_events_matches_the_number_recorded(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    store.create_profile(
+        "user-1", username="Sarkaar", ingame_name="Dmitri Sarkaar", cid="2501", status="pending"
+    )
+    store.set_profile_status("user-1", "approved", actor_id="root-1")
+
+    assert store.count_audit_events() == 1
+    store.close()
+
+
 def test_set_profile_role_accepts_sarkaar_as_a_storable_value(tmp_path) -> None:
     """Sarkaar sits at the top of PROFILE_ROLES' hierarchy so a real profile row
     can display/store it, and the persistence layer only validates "is this a

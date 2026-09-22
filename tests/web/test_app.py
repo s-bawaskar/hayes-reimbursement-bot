@@ -1515,3 +1515,77 @@ def test_staff_management_hides_delete_for_the_sarkaar_admins_own_row(tmp_path) 
     assert response.status_code == 200
     assert b'class="delete-profile-open' not in response.data
     store.close()
+
+
+# --- audit logs -------------------------------------------------------------
+
+
+def test_audit_logs_requires_login(tmp_path) -> None:
+    app = create_app(settings(), make_store(tmp_path))
+    client = app.test_client()
+
+    response = client.get("/audit-logs")
+
+    assert response.status_code == 302
+    assert response.location == "/login"
+
+
+def test_audit_logs_rejects_a_manager(tmp_path) -> None:
+    """Even a Manager/Boss, who can reach /staff and /admin, must not see
+    audit logs -- those ranks appear as actors in the log themselves."""
+    store = make_store(tmp_path)
+    approve_profile(store, "manager-1", ingame_name="A Manager")
+    store.set_profile_role("manager-1", "Manager", actor_id="test-setup")
+    app = create_app(settings(), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="manager-1")
+
+    response = client.get("/audit-logs")
+
+    assert response.status_code == 403
+    store.close()
+
+
+def test_audit_logs_allows_the_sarkaar_admin(tmp_path) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "user-1")
+    store.set_profile_status("user-1", "disabled", actor_id="admin-1")
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="admin-1")
+
+    response = client.get("/audit-logs")
+
+    assert response.status_code == 200
+    assert b"profile status changed" in response.data
+    store.close()
+
+
+def test_audit_logs_resolves_the_actors_display_name(tmp_path) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "user-1")
+    approve_profile(store, "admin-1", ingame_name="The Reviewer")
+    store.set_profile_status("user-1", "disabled", actor_id="admin-1")
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="admin-1")
+
+    response = client.get("/audit-logs")
+
+    assert response.status_code == 200
+    assert b"The Reviewer" in response.data
+    store.close()
+
+
+def test_audit_logs_clamps_an_out_of_range_page_number(tmp_path) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "user-1")
+    store.set_profile_status("user-1", "disabled", actor_id="admin-1")
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="admin-1")
+
+    response = client.get("/audit-logs?page=999")
+
+    assert response.status_code == 200
+    store.close()

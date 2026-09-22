@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block title %}Audit Logs — HAYES VIP{% endblock %}
+{% block content %}
+<h1 class="text-2xl font-bold text-slate-900 dark:text-white">Audit Logs</h1>
+<p class="mt-1 text-sm text-slate-500 dark:text-slate-400">
+  Every recorded action, newest first. {{ total }} total.
+</p>
+
+{% if rows %}
+<div class="mt-6 overflow-x-auto rounded-lg border border-slate-200 shadow-sm dark:border-slate-800">
+  <table class="min-w-full divide-y divide-slate-200 dark:divide-slate-800">
+    <thead class="bg-slate-50 dark:bg-slate-800/50">
+      <tr>
+        <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">When</th>
+        <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Event</th>
+        <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Actor</th>
+        <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Details</th>
+      </tr>
+    </thead>
+    <tbody class="divide-y divide-slate-200 bg-white dark:divide-slate-800 dark:bg-slate-900">
+      {% for row in rows %}
+      <tr class="transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/50">
+        <td class="whitespace-nowrap px-4 py-3 align-middle text-sm text-slate-600 dark:text-slate-400">{{ row['created_at'] | ist }}</td>
+        <td class="px-4 py-3 align-middle text-sm">
+          <span class="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+            {{ row['event_type'].replace('_', ' ') }}
+          </span>
+        </td>
+        <td class="px-4 py-3 align-middle text-sm text-slate-700 dark:text-slate-300">{{ row['actor'] }}</td>
+        <td class="px-4 py-3 align-middle text-xs text-slate-500 dark:text-slate-400">
+          {% for key, value in row['details'].items() %}
+            <span class="mr-3 inline-block whitespace-nowrap">
+              <span class="text-slate-400 dark:text-slate-500">{{ key.replace('_', ' ') }}:</span>
+              {% if key.endswith('_cents') and value is number %}
+                ${{ '%.2f' % (value / 100) }}
+              {% else %}
+                {{ value }}
+              {% endif %}
+            </span>
+          {% endfor %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+{% if total_pages > 1 %}
+<div class="mt-4 flex items-center justify-between text-sm text-slate-500 dark:text-slate-400">
+  <div>Page {{ page }} of {{ total_pages }}</div>
+  <div class="flex gap-2">
+    {% if page > 1 %}
+      <a href="{{ url_for('audit_logs', page=page - 1) }}"
+         class="rounded-md border border-slate-300 px-3 py-1.5 font-medium transition-colors hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800">
+        Previous
+      </a>
+    {% endif %}
+    {% if page < total_pages %}
+      <a href="{{ url_for('audit_logs', page=page + 1) }}"
+         class="rounded-md border border-slate-300 px-3 py-1.5 font-medium transition-colors hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800">
+        Next
+      </a>
+    {% endif %}
+  </div>
+</div>
+{% endif %}
+{% else %}
+<div class="mt-6 rounded-lg border border-dashed border-slate-300 p-8 text-center text-slate-500 dark:border-slate-700 dark:text-slate-400">
+  Nothing recorded yet.
+</div>
+{% endif %}
+{% endblock %}

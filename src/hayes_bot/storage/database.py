@@ -1229,6 +1229,17 @@ class ReceiptStore:
         assert row is not None
         return int(row["total"])
 
+    def list_audit_events(self, *, limit: int, offset: int = 0) -> list[sqlite3.Row]:
+        return self._connection.execute(
+            "SELECT * FROM audit_events ORDER BY id DESC LIMIT ? OFFSET ?",
+            (limit, offset),
+        ).fetchall()
+
+    def count_audit_events(self) -> int:
+        row = self._connection.execute("SELECT COUNT(*) AS total FROM audit_events").fetchone()
+        assert row is not None
+        return int(row["total"])
+
     @contextmanager
     def _transaction(self) -> Iterator[sqlite3.Connection]:
         try:
