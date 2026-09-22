@@ -432,7 +432,7 @@ def test_my_submissions_only_shows_the_logged_in_users_receipts(tmp_path) -> Non
     response = client.get("/my-submissions")
 
     assert response.status_code == 200
-    assert response.data.count(b"<tr>") == 2  # header row + exactly this user's one receipt
+    assert response.data.count(b"<tr") == 2  # header row + exactly this user's one receipt
     assert len(store.list_receipts_by_submitter("user-1")) == 1
     assert len(store.list_receipts_by_submitter("user-2")) == 1
     store.close()

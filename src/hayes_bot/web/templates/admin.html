@@ -1,31 +1,31 @@
 {% extends "base.html" %}
 {% block title %}Admin Dashboard — HAYES VIP{% endblock %}
 {% block content %}
-<h1 class="text-2xl font-bold text-slate-900">Admin Dashboard</h1>
-<p class="mt-1 text-sm text-slate-500">Pick a submitter to review their receipts.</p>
+<h1 class="text-2xl font-bold text-slate-900 dark:text-white">Admin Dashboard</h1>
+<p class="mt-1 text-sm text-slate-500 dark:text-slate-400">Pick a submitter to review their receipts.</p>
 
 {% if not submitters %}
-<div class="mt-6 rounded-lg border border-dashed border-slate-300 p-8 text-center text-slate-500">
+<div class="mt-6 rounded-lg border border-dashed border-slate-300 p-8 text-center text-slate-500 dark:border-slate-700 dark:text-slate-400">
   No receipts have been submitted yet.
 </div>
 {% else %}
 <div class="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
   {% for submitter in submitters %}
   <a href="{{ url_for('admin_submitter', discord_id=submitter['discord_id']) }}"
-     class="block rounded-lg border border-slate-200 bg-white p-5 shadow-sm hover:border-indigo-300 hover:shadow-md">
+     class="block rounded-lg border border-slate-200 bg-white p-5 shadow-sm transition-all hover:-translate-y-0.5 hover:border-indigo-300 hover:shadow-md dark:border-slate-800 dark:bg-slate-900 dark:hover:border-indigo-600">
     <div class="flex items-start justify-between gap-2">
-      <div class="font-medium text-slate-900">{{ submitter['label'] }}</div>
+      <div class="font-medium text-slate-900 dark:text-white">{{ submitter['label'] }}</div>
       {% if submitter['pending_count'] > 0 %}
-        <span class="inline-flex shrink-0 items-center rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-800">
+        <span class="inline-flex shrink-0 items-center rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-800 dark:bg-amber-950 dark:text-amber-300">
           {{ submitter['pending_count'] }} pending
         </span>
       {% endif %}
     </div>
-    <div class="mt-1 text-xs text-slate-400">
+    <div class="mt-1 text-xs text-slate-400 dark:text-slate-500">
       {{ submitter['receipt_count'] }} receipt{{ "s" if submitter['receipt_count'] != 1 else "" }}
     </div>
     {% if submitter['unpaid_cents'] > 0 %}
-      <div class="mt-2 text-sm font-semibold text-slate-900">
+      <div class="mt-2 text-sm font-semibold text-slate-900 dark:text-white">
         ${{ '%.2f' % (submitter['unpaid_cents'] / 100) }} outstanding
       </div>
     {% endif %}
