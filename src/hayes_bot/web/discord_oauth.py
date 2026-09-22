@@ -14,7 +14,8 @@ Endpoint shapes confirmed against Discord's OAuth2 docs as of this writing:
 authorization lives at discord.com/oauth2/authorize; the token exchange at
 discord.com/api/oauth2/token expects client credentials as HTTP Basic Auth
 (not as body fields) alongside a form-encoded body; and /users/@me returns
-`id`/`username` among other fields once authorized with the `identify` scope.
+`id`/`username`/`avatar` among other fields once authorized with the
+`identify` scope.
 """
 
 from __future__ import annotations
@@ -100,7 +101,10 @@ def fetch_discord_user(access_token: str) -> AuthenticatedUser:
     username = payload.get("username")
     if not discord_id or not username:
         raise DiscordOAuthError("Discord user response was missing id or username")
-    return AuthenticatedUser(discord_id=str(discord_id), username=str(username))
+    avatar = payload.get("avatar")
+    return AuthenticatedUser(
+        discord_id=str(discord_id), username=str(username), avatar=str(avatar) if avatar else None
+    )
 
 
 def _call(request: urllib.request.Request, *, what: str) -> dict[str, object]:

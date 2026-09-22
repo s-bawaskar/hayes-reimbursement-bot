@@ -1,5 +1,5 @@
 from hayes_bot.config import Settings
-from hayes_bot.web import AuthenticatedUser, SessionUser, is_admin
+from hayes_bot.web import AuthenticatedUser, SessionUser, discord_avatar_url, is_admin
 
 
 def settings(**overrides) -> Settings:
@@ -35,9 +35,28 @@ def test_is_admin_is_false_when_no_sarkaar_ids_are_configured() -> None:
 
 
 def test_session_user_carries_the_authenticated_users_identity() -> None:
-    authenticated = AuthenticatedUser(discord_id="user-1", username="Sarkaar")
+    authenticated = AuthenticatedUser(discord_id="user-1", username="Sarkaar", avatar="hash123")
 
     session = SessionUser.from_authenticated_user(authenticated)
 
     assert session.discord_id == "user-1"
     assert session.username == "Sarkaar"
+    assert session.avatar == "hash123"
+
+
+def test_discord_avatar_url_uses_the_avatars_cdn_path_when_a_hash_is_set() -> None:
+    url = discord_avatar_url("999111", "abc123hash")
+
+    assert url == "https://cdn.discordapp.com/avatars/999111/abc123hash.png"
+
+
+def test_discord_avatar_url_uses_gif_for_an_animated_avatar_hash() -> None:
+    url = discord_avatar_url("999111", "a_abc123hash")
+
+    assert url == "https://cdn.discordapp.com/avatars/999111/a_abc123hash.gif"
+
+
+def test_discord_avatar_url_falls_back_to_a_default_avatar_when_unset() -> None:
+    url = discord_avatar_url("999111", None)
+
+    assert url == f"https://cdn.discordapp.com/embed/avatars/{(999111 >> 22) % 6}.png"

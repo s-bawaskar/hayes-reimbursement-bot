@@ -38,7 +38,7 @@ from hayes_bot.calculation import calculate_receipt
 from hayes_bot.config import Settings
 from hayes_bot.parsing import parse_receipt
 from hayes_bot.storage import PROFILE_ROLES, ReceiptStore, profile_role_rank
-from hayes_bot.web.auth import SessionUser, is_admin
+from hayes_bot.web.auth import SessionUser, discord_avatar_url, is_admin
 from hayes_bot.web.discord_oauth import (
     build_authorization_url,
     exchange_code_for_token,
@@ -64,7 +64,11 @@ def _session_user() -> SessionUser | None:
     data = session.get("user")
     if data is None:
         return None
-    return SessionUser(discord_id=data["discord_id"], username=data["username"])
+    return SessionUser(
+        discord_id=data["discord_id"],
+        username=data["username"],
+        avatar=data.get("avatar"),
+    )
 
 
 def _actor_rank(settings: Settings, store: ReceiptStore, discord_id: str) -> tuple[bool, int]:
@@ -117,6 +121,11 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
         `display_name` prefers the profile's in-game name over the raw Discord
         username -- the Discord username isn't meaningful in a GTA-RP context,
         but a profile doesn't exist yet for someone still on /complete-profile.
+        `avatar_url` is always set once logged in, even pre-profile -- it's
+        derived from Discord's own avatar hash / default-avatar fallback, not
+        anything in `profiles`. `profile_role_label` is None rather than ""
+        for someone with a profile but no rank set yet, so templates can use
+        a plain truthiness check.
         """
         user = _session_user()
         is_admin_user = is_admin(settings, user.discord_id) if user is not None else False
@@ -127,11 +136,17 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
         can_manage_staff = is_admin_user or (
             profile is not None and profile["role"] in ("Manager", "Boss")
         )
+        avatar_url = (
+            discord_avatar_url(user.discord_id, user.avatar) if user is not None else None
+        )
+        profile_role_label = profile["role"] if profile is not None and profile["role"] else None
         return {
             "current_user": user,
             "is_admin_user": is_admin_user,
             "display_name": display_name,
             "can_manage_staff": can_manage_staff,
+            "avatar_url": avatar_url,
+            "profile_role_label": profile_role_label,
         }
 
     def require_profile(view: Callable) -> Callable:
@@ -189,7 +204,11 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
             return ("Invalid or expired login attempt.", 400)
         access_token = exchange_code_for_token(code, settings)
         user = fetch_discord_user(access_token)
-        session["user"] = {"discord_id": user.discord_id, "username": user.username}
+        session["user"] = {
+            "discord_id": user.discord_id,
+            "username": user.username,
+            "avatar": user.avatar,
+        }
         profile = store.get_profile(user.discord_id)
         if profile is not None:
             store.update_profile_username(user.discord_id, user.username)

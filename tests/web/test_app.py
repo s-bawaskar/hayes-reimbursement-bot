@@ -99,7 +99,11 @@ def test_callback_with_matching_state_logs_the_user_in(tmp_path) -> None:
     assert callback_response.status_code == 302
     assert callback_response.location == "/"
     with client.session_transaction() as flask_session:
-        assert flask_session["user"] == {"discord_id": "user-1", "username": "Sarkaar"}
+        assert flask_session["user"] == {
+            "discord_id": "user-1",
+            "username": "Sarkaar",
+            "avatar": None,
+        }
 
 
 def test_callback_rejects_a_missing_state(tmp_path) -> None:
@@ -153,6 +157,41 @@ def test_submit_form_requires_login(tmp_path) -> None:
 
     assert response.status_code == 302
     assert response.location == "/login"
+
+
+def test_nav_shows_the_users_discord_avatar_and_profile_role(tmp_path) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "user-1", ingame_name="Dmitri Sarkaar")
+    store.set_profile_role("user-1", "Manager")
+    app = create_app(settings(), store)
+    client = app.test_client()
+    with client.session_transaction() as flask_session:
+        flask_session["user"] = {
+            "discord_id": "user-1",
+            "username": "the.sid",
+            "avatar": "abc123hash",
+        }
+
+    response = client.get("/")
+
+    assert response.status_code == 200
+    assert b"https://cdn.discordapp.com/avatars/user-1/abc123hash.png" in response.data
+    assert b"Manager" in response.data
+    store.close()
+
+
+def test_nav_falls_back_to_a_default_avatar_when_none_is_set(tmp_path) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "999111", ingame_name="Dmitri Sarkaar")
+    app = create_app(settings(), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="999111")
+
+    response = client.get("/")
+
+    assert response.status_code == 200
+    assert b"https://cdn.discordapp.com/embed/avatars/" in response.data
+    store.close()
 
 
 # --- profile completion / approval gate -------------------------------------

@@ -122,10 +122,22 @@ def test_fetch_discord_user_parses_id_and_username() -> None:
 
     assert user.discord_id == "999111"
     assert user.username == "sarkaar"
+    assert user.avatar is None
     sent_request = urlopen.call_args[0][0]
     assert sent_request.full_url == CURRENT_USER_URL
     assert sent_request.get_header("Authorization") == "Bearer token-abc"
     assert sent_request.get_header("User-agent") == USER_AGENT
+
+
+def test_fetch_discord_user_parses_the_avatar_hash() -> None:
+    mock_response = mock_json_response(
+        {"id": "999111", "username": "sarkaar", "avatar": "abc123hash"}
+    )
+
+    with patch("hayes_bot.web.discord_oauth.urllib.request.urlopen", return_value=mock_response):
+        user = fetch_discord_user("token-abc")
+
+    assert user.avatar == "abc123hash"
 
 
 def test_fetch_discord_user_raises_when_username_is_missing() -> None:

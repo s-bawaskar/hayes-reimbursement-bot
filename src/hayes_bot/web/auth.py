@@ -21,11 +21,13 @@ class AuthenticatedUser:
 
     `discord_id` is the same bare Discord snowflake already stored throughout
     the schema (`author_id`, `actor_id`, ...) -- there is no separate internal
-    user id.
+    user id. `avatar` is the raw hash Discord's API returns (None if they
+    never set one), not a URL -- see `discord_avatar_url`.
     """
 
     discord_id: str
     username: str
+    avatar: str | None = None
 
 
 @dataclass(frozen=True)
@@ -41,10 +43,31 @@ class SessionUser:
 
     discord_id: str
     username: str
+    avatar: str | None = None
 
     @classmethod
     def from_authenticated_user(cls, user: AuthenticatedUser) -> SessionUser:
-        return cls(discord_id=user.discord_id, username=user.username)
+        return cls(discord_id=user.discord_id, username=user.username, avatar=user.avatar)
+
+
+def discord_avatar_url(discord_id: str, avatar_hash: str | None) -> str:
+    """The CDN URL for a user's Discord avatar, or Discord's default if they
+    never set one. Animated avatars (a hash starting with "a_") get the .gif
+    extension so they still animate; everything else is .png.
+
+    The default-avatar index formula is for the current (no-discriminator)
+    username system, which is what every new Discord account uses now.
+    """
+    if avatar_hash:
+        extension = "gif" if avatar_hash.startswith("a_") else "png"
+        return f"https://cdn.discordapp.com/avatars/{discord_id}/{avatar_hash}.{extension}"
+    try:
+        default_index = (int(discord_id) >> 22) % 6
+    except ValueError:
+        # Real Discord IDs are always numeric snowflakes; this only guards
+        # against non-numeric IDs in tests/fixtures.
+        default_index = 0
+    return f"https://cdn.discordapp.com/embed/avatars/{default_index}.png"
 
 
 def is_admin(settings: Settings, discord_id: str) -> bool:
