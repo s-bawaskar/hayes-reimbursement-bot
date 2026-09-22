@@ -807,6 +807,88 @@ def test_set_profile_role_does_not_audit_a_no_op_change(tmp_path) -> None:
     store.close()
 
 
+def test_has_receipt_history_is_false_for_a_profile_with_no_receipts(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    store.create_profile(
+        "user-1", username="Sarkaar", ingame_name="Dmitri Sarkaar", cid="2501", status="approved"
+    )
+
+    assert store.has_receipt_history("user-1") is False
+    store.close()
+
+
+def test_has_receipt_history_is_true_once_they_have_submitted_something(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    store.create_profile(
+        "user-1", username="Sarkaar", ingame_name="Dmitri Sarkaar", cid="2501", status="approved"
+    )
+    period_id = store.create_period("2026-09-14", "2026-09-20")
+    store.save_web_receipt(
+        author_id="user-1",
+        submitted_at="2026-09-16T12:00:00+05:30",
+        content="Repairs: Door x1 -100%",
+        period_id=period_id,
+        parsed=parsed_receipt(RepairLine(RepairType.DOOR)),
+    )
+
+    assert store.has_receipt_history("user-1") is True
+    store.close()
+
+
+def test_delete_profile_removes_a_profile_with_no_history(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    store.create_profile(
+        "user-1", username="Sarkaar", ingame_name="Dmitri Sarkaar", cid="2501", status="approved"
+    )
+
+    store.delete_profile("user-1", actor_id="boss-1")
+
+    assert store.get_profile("user-1") is None
+    audit = store._connection.execute(
+        "SELECT event_type, actor_id, details_json FROM audit_events ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    assert audit["event_type"] == "profile_deleted"
+    assert audit["actor_id"] == "boss-1"
+    assert '"ingame_name": "Dmitri Sarkaar"' in audit["details_json"]
+    store.close()
+
+
+def test_delete_profile_rejects_a_profile_with_receipt_history(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    store.create_profile(
+        "user-1", username="Sarkaar", ingame_name="Dmitri Sarkaar", cid="2501", status="approved"
+    )
+    period_id = store.create_period("2026-09-14", "2026-09-20")
+    store.save_web_receipt(
+        author_id="user-1",
+        submitted_at="2026-09-16T12:00:00+05:30",
+        content="Repairs: Door x1 -100%",
+        period_id=period_id,
+        parsed=parsed_receipt(RepairLine(RepairType.DOOR)),
+    )
+
+    try:
+        store.delete_profile("user-1", actor_id="boss-1")
+    except ValueError as error:
+        assert "disable it instead" in str(error).lower()
+    else:
+        raise AssertionError("Expected a ValueError for a profile with receipt history")
+    assert store.get_profile("user-1") is not None
+    store.close()
+
+
+def test_delete_profile_rejects_an_unknown_discord_id(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+
+    try:
+        store.delete_profile("nobody", actor_id="boss-1")
+    except ValueError as error:
+        assert "not found" in str(error).lower()
+    else:
+        raise AssertionError("Expected a ValueError for an unknown discord_id")
+    store.close()
+
+
 def test_set_profile_role_accepts_sarkaar_as_a_storable_value(tmp_path) -> None:
     """Sarkaar sits at the top of PROFILE_ROLES' hierarchy so a real profile row
     can display/store it, and the persistence layer only validates "is this a

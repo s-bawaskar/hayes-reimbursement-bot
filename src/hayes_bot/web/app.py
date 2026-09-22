@@ -548,13 +548,17 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
         search = request.args.get("q", "").strip() or None
         status_filter = request.args.get("status", "").strip() or None
         profiles = store.list_profiles(search=search, status=status_filter)
-        rows = [
-            {
-                "profile": profile,
-                "can_edit": is_root or actor_rank > profile_role_rank(profile["role"]),
-            }
-            for profile in profiles
-        ]
+        rows = []
+        for profile in profiles:
+            can_edit = is_root or actor_rank > profile_role_rank(profile["role"])
+            rows.append(
+                {
+                    "profile": profile,
+                    "can_edit": can_edit,
+                    "can_delete": can_edit
+                    and not store.has_receipt_history(profile["discord_id"]),
+                }
+            )
         all_profiles = store.list_profiles()
         counts = {
             "total": len(all_profiles),
@@ -601,6 +605,29 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
             flash(f"Disabled {profile['username']}.")
         else:
             flash(f"Updated {profile['username']}'s role.")
+        return redirect(url_for("staff_management"))
+
+    @app.post("/staff/<discord_id>/delete")
+    @require_login
+    @require_staff_access
+    def staff_delete(discord_id: str):
+        user = _session_user()
+        assert user is not None
+        profile = store.get_profile(discord_id)
+        if profile is None:
+            return ("Profile not found.", 404)
+
+        is_root, actor_rank = _actor_rank(settings, store, user.discord_id)
+        target_rank = profile_role_rank(profile["role"])
+        if not (is_root or actor_rank > target_rank):
+            return ("You do not have permission to manage this account.", 403)
+
+        try:
+            store.delete_profile(discord_id, actor_id=user.discord_id)
+        except ValueError as error:
+            return (str(error), 400)
+
+        flash(f"Deleted {profile['username']}'s profile.")
         return redirect(url_for("staff_management"))
 
     return app

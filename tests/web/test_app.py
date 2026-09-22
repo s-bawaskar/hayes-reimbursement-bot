@@ -1348,3 +1348,100 @@ def test_staff_update_the_sarkaar_admin_can_edit_their_own_row(tmp_path) -> None
     assert response.status_code == 302
     assert store.get_profile("sarkaar-1")["role"] == "Sarkaar"
     store.close()
+
+
+def test_staff_delete_removes_a_profile_with_no_history(tmp_path) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "user-1", ingame_name="Resigned Person")
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="admin-1")
+
+    response = client.post("/staff/user-1/delete")
+
+    assert response.status_code == 302
+    assert store.get_profile("user-1") is None
+    store.close()
+
+
+def test_staff_delete_rejects_a_profile_with_receipt_history(tmp_path) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "user-1")
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
+    client = app.test_client()
+
+    set_logged_in_session(client, discord_id="user-1")
+    client.post("/submit", data={"content": "Repairs: Door x1\nDiscount: -100%"})
+
+    set_logged_in_session(client, discord_id="admin-1")
+    response = client.post("/staff/user-1/delete")
+
+    assert response.status_code == 400
+    assert store.get_profile("user-1") is not None
+    store.close()
+
+
+def test_staff_delete_requires_manager_rank_or_higher(tmp_path) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "user-1")
+    approve_profile(store, "user-2")
+    app = create_app(settings(), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="user-1")
+
+    response = client.post("/staff/user-2/delete")
+
+    assert response.status_code == 403
+    assert store.get_profile("user-2") is not None
+    store.close()
+
+
+def test_staff_delete_manager_cannot_delete_a_boss_ranked_target(tmp_path) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "manager-1", ingame_name="A Manager")
+    store.set_profile_role("manager-1", "Manager", actor_id="test-setup")
+    approve_profile(store, "boss-1", ingame_name="A Boss")
+    store.set_profile_role("boss-1", "Boss", actor_id="test-setup")
+    app = create_app(settings(), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="manager-1")
+
+    response = client.post("/staff/boss-1/delete")
+
+    assert response.status_code == 403
+    assert store.get_profile("boss-1") is not None
+    store.close()
+
+
+def test_staff_management_hides_delete_for_a_profile_with_history(tmp_path) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "user-1", ingame_name="Has History")
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
+    client = app.test_client()
+
+    set_logged_in_session(client, discord_id="user-1")
+    client.post("/submit", data={"content": "Repairs: Door x1\nDiscount: -100%"})
+
+    set_logged_in_session(client, discord_id="admin-1")
+    response = client.get("/staff")
+
+    assert response.status_code == 200
+    # The JS itself always contains the literal class name (".delete-profile-open"
+    # in a querySelectorAll call) -- check for the rendered <button> element
+    # instead of a bare substring, or this would always pass regardless of bug.
+    assert b'class="delete-profile-open' not in response.data
+    store.close()
+
+
+def test_staff_management_shows_delete_for_a_profile_with_no_history(tmp_path) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "user-1", ingame_name="No History")
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="admin-1")
+
+    response = client.get("/staff")
+
+    assert response.status_code == 200
+    assert b'class="delete-profile-open' in response.data
+    store.close()

@@ -98,6 +98,16 @@
                     class="rounded-md bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-sm transition-colors hover:bg-slate-200 dark:bg-slate-700 dark:text-slate-200 dark:hover:bg-slate-600">
               Save Role
             </button>
+            {% if row['can_delete'] %}
+            <button type="button" class="delete-profile-open rounded-md p-1.5 text-slate-400 transition-colors hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950 dark:hover:text-red-400"
+                    data-delete-url="{{ url_for('staff_delete', discord_id=profile['discord_id']) }}"
+                    data-name="{{ profile['ingame_name'] }}"
+                    title="Delete profile">
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="h-4 w-4">
+                <path fill-rule="evenodd" d="M8.75 1A2.75 2.75 0 006 3.75v.443c-.795.077-1.584.176-2.365.298a.75.75 0 10.23 1.482l.149-.022.841 10.518A2.75 2.75 0 007.596 19h4.808a2.75 2.75 0 002.742-2.53l.841-10.52.149.023a.75.75 0 00.23-1.482A41.03 41.03 0 0014 4.193V3.75A2.75 2.75 0 0011.25 1h-2.5zM10 4c.84 0 1.673.025 2.5.075V3.75c0-.69-.56-1.25-1.25-1.25h-2.5c-.69 0-1.25.56-1.25 1.25v.325C8.327 4.025 9.16 4 10 4zM8.58 7.72a.75.75 0 00-1.5.06l.3 7.5a.75.75 0 101.5-.06l-.3-7.5zm4.34.06a.75.75 0 10-1.5-.06l-.3 7.5a.75.75 0 101.5.06l.3-7.5z" clip-rule="evenodd" />
+              </svg>
+            </button>
+            {% endif %}
           </div>
           {% endif %}
         </td>
@@ -111,4 +121,56 @@
   No staff match this search/filter.
 </div>
 {% endif %}
+
+<div id="delete-profile-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 px-4">
+  <div class="w-full max-w-sm animate-modal-in rounded-lg bg-white p-6 shadow-xl dark:bg-slate-800">
+    <h2 class="text-base font-semibold text-slate-900 dark:text-white">Delete <span id="delete-profile-name"></span>'s profile?</h2>
+    <p class="mt-1 text-sm text-slate-500 dark:text-slate-400">
+      This permanently removes them from Staff Management. Only allowed since they have no
+      receipt or payout history. It can't be undone from here.
+    </p>
+    <form id="delete-profile-form" method="post" action="" class="mt-5 flex justify-end gap-2">
+      <button type="button" id="delete-profile-modal-cancel"
+              class="rounded-md bg-white px-3 py-2 text-sm font-semibold text-slate-900 shadow-sm ring-1 ring-inset ring-slate-300 transition-colors hover:bg-slate-50 dark:bg-slate-700 dark:text-white dark:ring-slate-600 dark:hover:bg-slate-600">
+        Cancel
+      </button>
+      <button type="submit"
+              class="rounded-md bg-red-600 px-3 py-2 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-red-500">
+        Delete Profile
+      </button>
+    </form>
+  </div>
+</div>
+<script>
+  (function () {
+    var modal = document.getElementById("delete-profile-modal");
+    var form = document.getElementById("delete-profile-form");
+    var nameSpan = document.getElementById("delete-profile-name");
+    var cancelButton = document.getElementById("delete-profile-modal-cancel");
+    if (!modal || !form) {
+      return;
+    }
+    function openModal(url, name) {
+      form.setAttribute("action", url);
+      nameSpan.textContent = name;
+      modal.classList.remove("hidden");
+      modal.classList.add("flex");
+    }
+    function closeModal() {
+      modal.classList.add("hidden");
+      modal.classList.remove("flex");
+    }
+    document.querySelectorAll(".delete-profile-open").forEach(function (button) {
+      button.addEventListener("click", function () {
+        openModal(button.dataset.deleteUrl, button.dataset.name);
+      });
+    });
+    cancelButton.addEventListener("click", closeModal);
+    modal.addEventListener("click", function (event) {
+      if (event.target === modal) {
+        closeModal();
+      }
+    });
+  })();
+</script>
 {% endblock %}

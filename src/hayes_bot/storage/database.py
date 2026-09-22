@@ -333,6 +333,56 @@ class ReceiptStore:
                     created_at=now,
                 )
 
+    def has_receipt_history(self, discord_id: str) -> bool:
+        row = self._connection.execute(
+            "SELECT EXISTS(SELECT 1 FROM receipts WHERE author_id = ?) AS has_history",
+            (discord_id,),
+        ).fetchone()
+        return bool(row["has_history"])
+
+    def delete_profile(self, discord_id: str, *, actor_id: str) -> None:
+        """Permanently remove a profile that has no receipt (and so no payout)
+        history.
+
+        Deliberately narrow -- this is for cleaning up a resignation or an
+        accidental/never-used sign-up, not a way to erase someone's financial
+        record. Any receipt blocks it (a payout can only exist by sweeping
+        receipts, so checking receipts alone covers both); `set_profile_status`
+        (disable) is the right tool once someone has history, since it keeps
+        their past receipts/payouts resolving to a real name instead of just
+        a bare Discord ID.
+        """
+        now = datetime.now().astimezone().isoformat()
+        with self._transaction() as connection:
+            profile = connection.execute(
+                "SELECT * FROM profiles WHERE discord_id = ?", (discord_id,)
+            ).fetchone()
+            if profile is None:
+                raise ValueError("Profile not found")
+            has_history = connection.execute(
+                "SELECT EXISTS(SELECT 1 FROM receipts WHERE author_id = ?) AS has_history",
+                (discord_id,),
+            ).fetchone()["has_history"]
+            if has_history:
+                raise ValueError(
+                    "This profile has receipt or payout history and can't be "
+                    "deleted -- disable it instead."
+                )
+            connection.execute("DELETE FROM profiles WHERE discord_id = ?", (discord_id,))
+            self._audit(
+                connection,
+                event_type="profile_deleted",
+                actor_id=actor_id,
+                receipt_id=None,
+                period_id=None,
+                details={
+                    "discord_id": discord_id,
+                    "ingame_name": profile["ingame_name"],
+                    "cid": profile["cid"],
+                },
+                created_at=now,
+            )
+
     def create_period(self, starts_on: str, ends_on: str) -> int:
         with self._transaction() as connection:
             connection.execute(
