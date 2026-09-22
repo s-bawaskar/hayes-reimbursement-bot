@@ -388,12 +388,15 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
             rejection = (
                 store.get_rejection(receipt["id"]) if receipt["status"] == "rejected" else None
             )
+            paid = receipt["payout_id"] is not None
             rows.append(
                 {
                     "id": receipt["id"],
                     "status": receipt["status"],
                     "contribution_cents": receipt["contribution_cents"],
-                    "can_reject": receipt["status"] in ("approval_pending", "approved"),
+                    "can_reject": receipt["status"] in ("approval_pending", "approved")
+                    and not paid,
+                    "paid": paid,
                     "content": receipt["current_content"],
                     "submitted_at": receipt["message_created_at"],
                     "rejected_by": (
@@ -402,11 +405,22 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
                     "reject_reason": rejection["reason"] if rejection else None,
                 }
             )
+        payouts = [
+            {
+                "total_cents": payout["total_cents"],
+                "paid_by": _display_name_for(payout["paid_by"]),
+                "paid_at": payout["paid_at"],
+                "note": payout["note"],
+            }
+            for payout in store.list_payouts(discord_id)
+        ]
         return render_template(
             "admin_submitter.html",
             discord_id=discord_id,
             label=_submitter_label(receipts[0]),
             rows=rows,
+            unpaid_cents=store.unpaid_total_cents(discord_id),
+            payouts=payouts,
         )
 
     @app.post("/admin/reject/<int:receipt_id>")
@@ -427,6 +441,21 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
 
         flash(f"Rejected receipt #{receipt_id}: {reason}")
         return redirect(url_for("admin_submitter", discord_id=receipt["author_id"]))
+
+    @app.post("/admin/submitter/<discord_id>/payout")
+    @require_login
+    @require_staff_access
+    def admin_submitter_payout(discord_id: str):
+        user = _session_user()
+        assert user is not None
+        note = request.form.get("note", "").strip()
+        try:
+            store.record_payout(discord_id, actor_id=user.discord_id, note=note)
+        except ValueError as error:
+            return (str(error), 400)
+
+        flash(f"Recorded payout for {_display_name_for(discord_id)}.")
+        return redirect(url_for("admin_submitter", discord_id=discord_id))
 
     @app.get("/staff")
     @require_login

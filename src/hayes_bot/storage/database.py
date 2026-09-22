@@ -659,6 +659,72 @@ class ReceiptStore:
             (author_id,),
         ).fetchall()
 
+    def unpaid_total_cents(self, author_id: str) -> int:
+        """Sum of this submitter's approved receipts not yet swept into a payout."""
+        row = self._connection.execute(
+            """
+            SELECT COALESCE(SUM(contribution_cents), 0) AS total FROM receipts
+            WHERE author_id = ? AND status = 'approved' AND payout_id IS NULL
+            """,
+            (author_id,),
+        ).fetchone()
+        assert row is not None
+        return int(row["total"])
+
+    def record_payout(self, author_id: str, actor_id: str, *, note: str = "") -> int:
+        """Mark every currently-unpaid approved receipt for `author_id` as paid.
+
+        Returns the new payout's id. Raises if there's nothing to pay out --
+        callers should check `unpaid_total_cents` first if they want to avoid
+        the round trip, but this re-checks inside the transaction regardless,
+        since the unpaid total could change between a GET rendering the page
+        and this POST being submitted.
+        """
+        note = note.strip()
+        now = datetime.now().astimezone().isoformat()
+        with self._transaction() as connection:
+            row = connection.execute(
+                """
+                SELECT COALESCE(SUM(contribution_cents), 0) AS total FROM receipts
+                WHERE author_id = ? AND status = 'approved' AND payout_id IS NULL
+                """,
+                (author_id,),
+            ).fetchone()
+            total_cents = int(row["total"])
+            if total_cents <= 0:
+                raise ValueError("Nothing to pay out")
+            cursor = connection.execute(
+                """
+                INSERT INTO payouts (author_id, total_cents, note, paid_by, paid_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (author_id, total_cents, note or None, actor_id, now),
+            )
+            payout_id = int(cursor.lastrowid)
+            connection.execute(
+                """
+                UPDATE receipts SET payout_id = ?
+                WHERE author_id = ? AND status = 'approved' AND payout_id IS NULL
+                """,
+                (payout_id, author_id),
+            )
+            self._audit(
+                connection,
+                event_type="payout_recorded",
+                actor_id=actor_id,
+                receipt_id=None,
+                period_id=None,
+                details={"author_id": author_id, "total_cents": total_cents, "note": note},
+                created_at=now,
+            )
+            return payout_id
+
+    def list_payouts(self, author_id: str) -> list[sqlite3.Row]:
+        return self._connection.execute(
+            "SELECT * FROM payouts WHERE author_id = ? ORDER BY id DESC",
+            (author_id,),
+        ).fetchall()
+
     def mark_deleted(self, message_id: str, actor_id: str | None = None) -> bool:
         now = datetime.now().astimezone().isoformat()
         with self._transaction() as connection:
@@ -736,13 +802,15 @@ class ReceiptStore:
         auto-approved -- the web dashboard's "undo" case) are valid starting
         states; any other status (already rejected, deleted, review-required,
         ineligible-percentage, post-finalization-review) is not, since none of
-        those are currently contributing money to reverse. Also blocked, exactly
-        like `approve_receipt`, if the receipt's ticket has already been
-        finalized -- finalization is supposed to lock the books, so a rejection
-        must not reverse a contribution after payout any more than an approval
-        should add one. The receipt's own `channel_id`/`ticket_id` columns are
-        used to find that ticket's finalization row either way (Discord-sourced
-        receipts via `channel_id`, web-sourced ones via `ticket_id`).
+        those are currently contributing money to reverse. Also blocked if the
+        receipt's own `payout_id` is set (the profile-based `payouts` flow --
+        see `record_payout`) or, for the older Discord-era path, if its
+        ticket has already been finalized (`ticket_finalizations`) -- either
+        way, money that's already been handed out must not be silently
+        un-counted from under a payout total that already included it. The
+        receipt's own `channel_id`/`ticket_id` columns are used to find that
+        ticket's finalization row (Discord-sourced receipts via `channel_id`,
+        web-sourced ones via `ticket_id`).
         """
         now = datetime.now().astimezone().isoformat()
         reason = reason.strip()
@@ -750,7 +818,7 @@ class ReceiptStore:
             raise ValueError("A rejection reason is required")
         with self._transaction() as connection:
             row = connection.execute(
-                "SELECT id, period_id, status, channel_id, ticket_id FROM receipts "
+                "SELECT id, period_id, status, channel_id, ticket_id, payout_id FROM receipts "
                 "WHERE message_id = ?",
                 (message_id,),
             ).fetchone()
@@ -760,6 +828,8 @@ class ReceiptStore:
                 raise ValueError(
                     "Only an approval-pending or approved receipt can be rejected"
                 )
+            if row["payout_id"] is not None:
+                raise ValueError("This receipt has already been paid out and can't be rejected")
             finalization = connection.execute(
                 """
                 SELECT status FROM ticket_finalizations

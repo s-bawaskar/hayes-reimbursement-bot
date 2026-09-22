@@ -737,6 +737,98 @@ def test_admin_submitter_page_shows_who_rejected_a_receipt_and_why(tmp_path) -> 
     store.close()
 
 
+def test_admin_submitter_page_shows_the_unpaid_total(tmp_path) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "user-1")
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
+    client = app.test_client()
+
+    set_logged_in_session(client, discord_id="user-1")
+    client.post("/submit", data={"content": "Repairs: Door x1\nDiscount: -100%"})
+    receipt = store.list_receipts_by_submitter("user-1")[0]
+
+    set_logged_in_session(client, discord_id="admin-1")
+    response = client.get("/admin/submitter/user-1")
+
+    assert response.status_code == 200
+    expected = f"${receipt['contribution_cents'] / 100:.2f}".encode()
+    assert expected in response.data
+    store.close()
+
+
+def test_admin_submitter_payout_marks_approved_receipts_paid(tmp_path) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "user-1")
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
+    client = app.test_client()
+
+    set_logged_in_session(client, discord_id="user-1")
+    client.post("/submit", data={"content": "Repairs: Door x1\nDiscount: -100%"})
+    receipt = store.list_receipts_by_submitter("user-1")[0]
+
+    set_logged_in_session(client, discord_id="admin-1")
+    response = client.post(
+        "/admin/submitter/user-1/payout", data={"note": "Cash handoff"}
+    )
+
+    assert response.status_code == 302
+    assert response.location == "/admin/submitter/user-1"
+    assert store.get_receipt_by_id(receipt["id"])["payout_id"] is not None
+    assert store.unpaid_total_cents("user-1") == 0
+    payouts = store.list_payouts("user-1")
+    assert len(payouts) == 1
+    assert payouts[0]["note"] == "Cash handoff"
+    assert payouts[0]["paid_by"] == "admin-1"
+    store.close()
+
+
+def test_admin_submitter_payout_rejects_when_nothing_to_pay_out(tmp_path) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "user-1")
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="admin-1")
+
+    response = client.post("/admin/submitter/user-1/payout", data={})
+
+    assert response.status_code == 400
+    store.close()
+
+
+def test_admin_submitter_payout_requires_manager_rank_or_higher(tmp_path) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "user-1")
+    app = create_app(settings(), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="user-1")
+
+    response = client.post("/admin/submitter/user-1/payout", data={"note": "sneaky"})
+
+    assert response.status_code == 403
+    store.close()
+
+
+def test_admin_reject_blocks_a_receipt_that_has_already_been_paid_out(tmp_path) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "user-1")
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
+    client = app.test_client()
+
+    set_logged_in_session(client, discord_id="user-1")
+    client.post("/submit", data={"content": "Repairs: Door x1\nDiscount: -100%"})
+    receipt = store.list_receipts_by_submitter("user-1")[0]
+
+    set_logged_in_session(client, discord_id="admin-1")
+    client.post("/admin/submitter/user-1/payout", data={})
+    response = client.post(
+        f"/admin/reject/{receipt['id']}", data={"reason": "Too late now"}
+    )
+
+    assert response.status_code == 400
+    assert store.get_receipt_by_id(receipt["id"])["status"] == "approved"
+    store.close()
+
+
 # --- staff management -----------------------------------------------------
 
 

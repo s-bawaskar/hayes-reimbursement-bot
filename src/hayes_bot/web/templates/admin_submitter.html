@@ -7,6 +7,19 @@
 </a>
 <h1 class="mt-2 text-2xl font-bold text-slate-900">{{ label }}</h1>
 
+<div class="mt-6 flex flex-wrap items-center justify-between gap-4 rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
+  <div>
+    <div class="text-sm font-medium text-slate-500">Unpaid Total</div>
+    <div class="mt-1 text-3xl font-bold text-slate-900">${{ '%.2f' % (unpaid_cents / 100) }}</div>
+  </div>
+  {% if unpaid_cents > 0 %}
+  <button type="button" id="payout-open"
+          class="rounded-md bg-emerald-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-emerald-500">
+    Mark as Paid
+  </button>
+  {% endif %}
+</div>
+
 <div class="mt-6 overflow-x-auto rounded-lg border border-slate-200 shadow-sm">
   <table class="min-w-full divide-y divide-slate-200">
     <thead class="bg-slate-50">
@@ -22,7 +35,12 @@
       {% for row in rows %}
       <tr>
         <td class="px-4 py-3 text-sm text-slate-700">{{ label }}</td>
-        <td class="px-4 py-3 text-sm">{{ status_badge(row['status']) }}</td>
+        <td class="px-4 py-3 text-sm">
+          {{ status_badge(row['status']) }}
+          {% if row['paid'] %}
+            <span class="ml-1 inline-flex items-center rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600">Paid</span>
+          {% endif %}
+        </td>
         <td class="px-4 py-3 text-right text-sm font-medium text-slate-900">
           ${{ '%.2f' % (row['contribution_cents'] / 100) }}
         </td>
@@ -74,6 +92,85 @@
     </tbody>
   </table>
 </div>
+
+{% if payouts %}
+<div class="mt-8">
+  <h2 class="text-sm font-semibold uppercase tracking-wide text-slate-500">Payout History</h2>
+  <div class="mt-2 overflow-x-auto rounded-lg border border-slate-200 shadow-sm">
+    <table class="min-w-full divide-y divide-slate-200">
+      <thead class="bg-slate-50">
+        <tr>
+          <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">Paid</th>
+          <th class="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wide text-slate-500">Amount</th>
+          <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">Paid By</th>
+          <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">Note</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-slate-200 bg-white">
+        {% for payout in payouts %}
+        <tr>
+          <td class="px-4 py-3 text-sm text-slate-600">{{ payout['paid_at'] | ist }}</td>
+          <td class="px-4 py-3 text-right text-sm font-medium text-slate-900">
+            ${{ '%.2f' % (payout['total_cents'] / 100) }}
+          </td>
+          <td class="px-4 py-3 text-sm text-slate-700">{{ payout['paid_by'] }}</td>
+          <td class="px-4 py-3 text-sm text-slate-500">{{ payout['note'] or '—' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+
+<div id="payout-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 px-4">
+  <div class="w-full max-w-sm rounded-lg bg-white p-6 shadow-xl">
+    <h2 class="text-base font-semibold text-slate-900">Mark ${{ '%.2f' % (unpaid_cents / 100) }} as paid?</h2>
+    <p class="mt-1 text-sm text-slate-500">
+      This covers every approved receipt not yet marked paid for {{ label }}.
+    </p>
+    <form method="post" action="{{ url_for('admin_submitter_payout', discord_id=discord_id) }}" class="mt-4">
+      <label for="payout-note" class="block text-sm font-medium text-slate-700">Note (optional)</label>
+      <input type="text" name="note" id="payout-note" placeholder="e.g. cash, bank transfer"
+             class="mt-1 block w-full rounded-md border-slate-300 text-sm shadow-sm focus:border-emerald-500 focus:ring-emerald-500">
+      <div class="mt-5 flex justify-end gap-2">
+        <button type="button" id="payout-modal-cancel"
+                class="rounded-md bg-white px-3 py-2 text-sm font-semibold text-slate-900 shadow-sm ring-1 ring-inset ring-slate-300 hover:bg-slate-50">
+          Cancel
+        </button>
+        <button type="submit"
+                class="rounded-md bg-emerald-600 px-3 py-2 text-sm font-semibold text-white shadow-sm hover:bg-emerald-500">
+          Confirm Payout
+        </button>
+      </div>
+    </form>
+  </div>
+</div>
+<script>
+  (function () {
+    var openButton = document.getElementById("payout-open");
+    var modal = document.getElementById("payout-modal");
+    var cancelButton = document.getElementById("payout-modal-cancel");
+    if (!openButton || !modal) {
+      return;
+    }
+    function openModal() {
+      modal.classList.remove("hidden");
+      modal.classList.add("flex");
+    }
+    function closeModal() {
+      modal.classList.add("hidden");
+      modal.classList.remove("flex");
+    }
+    openButton.addEventListener("click", openModal);
+    cancelButton.addEventListener("click", closeModal);
+    modal.addEventListener("click", function (event) {
+      if (event.target === modal) {
+        closeModal();
+      }
+    });
+  })();
+</script>
 
 <div id="reject-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 px-4">
   <div class="w-full max-w-sm rounded-lg bg-white p-6 shadow-xl">

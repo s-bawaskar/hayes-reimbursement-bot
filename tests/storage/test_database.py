@@ -984,6 +984,98 @@ def test_get_rejection_returns_none_for_a_receipt_that_was_never_rejected(tmp_pa
     store.close()
 
 
+def test_unpaid_total_cents_only_counts_approved_receipts_not_yet_paid_out(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    period_id = store.create_period("2026-09-14", "2026-09-20")
+    store.save_web_receipt(
+        author_id="user-1",
+        submitted_at="2026-09-16T12:00:00+05:30",
+        content="Repairs: Door x1 -100%",
+        period_id=period_id,
+        parsed=parsed_receipt(RepairLine(RepairType.DOOR)),
+    )
+    store.save_web_receipt(
+        author_id="user-1",
+        submitted_at="2026-09-16T12:00:00+05:30",
+        content="no percentage or repairs line here",
+        period_id=period_id,
+        parsed=parsed_receipt(),
+    )
+
+    assert store.unpaid_total_cents("user-1") == 6500
+    store.close()
+
+
+def test_record_payout_sweeps_unpaid_receipts_and_returns_a_payout_id(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    period_id = store.create_period("2026-09-14", "2026-09-20")
+    receipt_id, _status, contribution_cents = store.save_web_receipt(
+        author_id="user-1",
+        submitted_at="2026-09-16T12:00:00+05:30",
+        content="Repairs: Door x1 -100%",
+        period_id=period_id,
+        parsed=parsed_receipt(RepairLine(RepairType.DOOR)),
+    )
+
+    payout_id = store.record_payout("user-1", actor_id="admin-1", note="Cash handoff")
+
+    assert store.unpaid_total_cents("user-1") == 0
+    receipt = store.get_receipt_by_id(receipt_id)
+    assert receipt["payout_id"] == payout_id
+    payouts = store.list_payouts("user-1")
+    assert len(payouts) == 1
+    assert payouts[0]["id"] == payout_id
+    assert payouts[0]["total_cents"] == contribution_cents
+    assert payouts[0]["paid_by"] == "admin-1"
+    assert payouts[0]["note"] == "Cash handoff"
+    audit = store._connection.execute(
+        "SELECT event_type, actor_id, details_json FROM audit_events ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    assert audit["event_type"] == "payout_recorded"
+    assert audit["actor_id"] == "admin-1"
+    store.close()
+
+
+def test_record_payout_raises_when_there_is_nothing_to_pay_out(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+
+    try:
+        store.record_payout("user-1", actor_id="admin-1")
+    except ValueError as error:
+        assert "Nothing to pay out" in str(error)
+    else:
+        raise AssertionError("Expected a ValueError when there is nothing to pay out")
+    store.close()
+
+
+def test_record_payout_does_not_double_count_a_receipt_already_paid(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    period_id = store.create_period("2026-09-14", "2026-09-20")
+    store.save_web_receipt(
+        author_id="user-1",
+        submitted_at="2026-09-16T12:00:00+05:30",
+        content="Repairs: Door x1 -100%",
+        period_id=period_id,
+        parsed=parsed_receipt(RepairLine(RepairType.DOOR)),
+    )
+    store.record_payout("user-1", actor_id="admin-1")
+
+    store.save_web_receipt(
+        author_id="user-1",
+        submitted_at="2026-09-17T12:00:00+05:30",
+        content="Repairs: Window x1 -100%",
+        period_id=period_id,
+        parsed=parsed_receipt(RepairLine(RepairType.WINDOW)),
+    )
+
+    second_payout_id = store.record_payout("user-1", actor_id="admin-1")
+
+    payouts = store.list_payouts("user-1")
+    assert len(payouts) == 2
+    assert payouts[0]["id"] == second_payout_id  # newest first
+    store.close()
+
+
 def test_reject_receipt_rejects_an_already_rejected_receipt(tmp_path) -> None:
     store = ReceiptStore(tmp_path / "hayes.sqlite3")
     period_id = store.create_period("2026-09-14", "2026-09-20")

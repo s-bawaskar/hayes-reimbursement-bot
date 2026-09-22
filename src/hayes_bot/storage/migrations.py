@@ -294,6 +294,41 @@ def _apply_profiles_table(connection: sqlite3.Connection) -> None:
     _execute_script_in_transaction(connection, _PROFILES_SCHEMA)
 
 
+_PAYOUTS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS payouts (
+    id INTEGER PRIMARY KEY,
+    author_id TEXT NOT NULL,
+    total_cents INTEGER NOT NULL,
+    note TEXT,
+    paid_by TEXT NOT NULL,
+    paid_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_payouts_author ON payouts(author_id);
+"""
+
+
+def _apply_payouts_table(connection: sqlite3.Connection) -> None:
+    """Record actual money paid out, separate from `status = 'approved'`.
+
+    `ticket_finalizations` (the Discord-bot-era mechanism) doesn't fit the
+    profile-based web model: it locks a channel_id's entire lifetime total
+    once and never again, but a web submitter's channel_id is a permanent
+    per-account placeholder (`web:<author_id>`), not a one-off job that gets
+    closed out -- the same person needs to be paid repeatedly over time.
+
+    `receipts.payout_id` (added below) is nullable and set once a receipt is
+    swept into a payout; `ReceiptStore.unpaid_total_cents` sums every
+    approved receipt for an author with `payout_id IS NULL`, so each new
+    payout only covers what's been approved since the last one.
+    """
+    _execute_script_in_transaction(connection, _PAYOUTS_SCHEMA)
+    connection.execute(
+        "ALTER TABLE receipts ADD COLUMN payout_id INTEGER REFERENCES payouts(id)"
+    )
+    connection.execute("CREATE INDEX IF NOT EXISTS idx_receipts_payout ON receipts(payout_id)")
+
+
 @dataclass(frozen=True)
 class Migration:
     version: int
@@ -308,6 +343,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(4, "add ticket_id to receipts for web submissions", _apply_web_receipt_support),
     Migration(5, "add guild_id to tickets for admin permission scoping", _apply_ticket_guild_id),
     Migration(6, "add profiles table for per-account identity and approval", _apply_profiles_table),
+    Migration(7, "add payouts table for recording actual money paid out", _apply_payouts_table),
 )
 
 
