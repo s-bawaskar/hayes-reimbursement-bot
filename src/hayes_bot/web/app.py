@@ -213,7 +213,7 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
         if profile is not None:
             store.update_profile_username(user.discord_id, user.username)
             if is_admin(settings, user.discord_id) and profile["role"] != "Sarkaar":
-                store.set_profile_role(user.discord_id, "Sarkaar")
+                store.set_profile_role(user.discord_id, "Sarkaar", actor_id=user.discord_id)
         return redirect(url_for("index"))
 
     @app.get("/logout")
@@ -254,7 +254,7 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
         except ValueError as error:
             return render_template("complete_profile.html", error=str(error)), 400
         if is_root:
-            store.set_profile_role(user.discord_id, "Sarkaar")
+            store.set_profile_role(user.discord_id, "Sarkaar", actor_id=user.discord_id)
         return redirect(url_for("index" if status == "approved" else "pending_approval"))
 
     @app.get("/pending-approval")
@@ -528,7 +528,7 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
         if role and not is_root and profile_role_rank(role) > actor_rank:
             return ("You cannot grant a role above your own rank.", 403)
         try:
-            store.set_profile_role(discord_id, role)
+            store.set_profile_role(discord_id, role, actor_id=user.discord_id)
         except ValueError as error:
             return (str(error), 400)
         if action == "approve":

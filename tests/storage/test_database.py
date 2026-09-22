@@ -697,6 +697,39 @@ def test_set_profile_status_records_who_approved_it(tmp_path) -> None:
     store.close()
 
 
+def test_set_profile_status_audits_the_change(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    store.create_profile(
+        "user-1", username="Sarkaar", ingame_name="Dmitri Sarkaar", cid="2501", status="pending"
+    )
+
+    store.set_profile_status("user-1", "approved", actor_id="root-1")
+
+    audit = store._connection.execute(
+        "SELECT event_type, actor_id, details_json FROM audit_events ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    assert audit["event_type"] == "profile_status_changed"
+    assert audit["actor_id"] == "root-1"
+    assert '"from_status": "pending"' in audit["details_json"]
+    assert '"to_status": "approved"' in audit["details_json"]
+    store.close()
+
+
+def test_set_profile_status_does_not_audit_a_no_op_change(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    store.create_profile(
+        "user-1", username="Sarkaar", ingame_name="Dmitri Sarkaar", cid="2501", status="approved"
+    )
+
+    store.set_profile_status("user-1", "approved", actor_id="root-1")
+
+    count = store._connection.execute(
+        "SELECT COUNT(*) AS count FROM audit_events WHERE event_type = 'profile_status_changed'"
+    ).fetchone()
+    assert count["count"] == 0
+    store.close()
+
+
 def test_set_profile_status_rejects_an_unknown_status(tmp_path) -> None:
     store = ReceiptStore(tmp_path / "hayes.sqlite3")
     store.create_profile(
@@ -718,7 +751,7 @@ def test_set_profile_role_updates_the_role_label(tmp_path) -> None:
         "user-1", username="Sarkaar", ingame_name="Dmitri Sarkaar", cid="2501", status="approved"
     )
 
-    store.set_profile_role("user-1", "Mechanic")
+    store.set_profile_role("user-1", "Mechanic", actor_id="test-setup")
 
     assert store.get_profile("user-1")["role"] == "Mechanic"
     store.close()
@@ -731,11 +764,45 @@ def test_set_profile_role_rejects_a_role_outside_the_fixed_list(tmp_path) -> Non
     )
 
     try:
-        store.set_profile_role("user-1", "Assistant to the Manager")
+        store.set_profile_role("user-1", "Assistant to the Manager", actor_id="test-setup")
     except ValueError as error:
         assert "role" in str(error).lower()
     else:
         raise AssertionError("Expected a ValueError for a role outside PROFILE_ROLES")
+    store.close()
+
+
+def test_set_profile_role_audits_the_change(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    store.create_profile(
+        "user-1", username="Sarkaar", ingame_name="Dmitri Sarkaar", cid="2501", status="approved"
+    )
+
+    store.set_profile_role("user-1", "Manager", actor_id="boss-1")
+
+    audit = store._connection.execute(
+        "SELECT event_type, actor_id, details_json FROM audit_events ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    assert audit["event_type"] == "profile_role_changed"
+    assert audit["actor_id"] == "boss-1"
+    assert '"from_role": ""' in audit["details_json"]
+    assert '"to_role": "Manager"' in audit["details_json"]
+    store.close()
+
+
+def test_set_profile_role_does_not_audit_a_no_op_change(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    store.create_profile(
+        "user-1", username="Sarkaar", ingame_name="Dmitri Sarkaar", cid="2501", status="approved"
+    )
+    store.set_profile_role("user-1", "Manager", actor_id="boss-1")
+
+    store.set_profile_role("user-1", "Manager", actor_id="boss-1")
+
+    count = store._connection.execute(
+        "SELECT COUNT(*) AS count FROM audit_events WHERE event_type = 'profile_role_changed'"
+    ).fetchone()
+    assert count["count"] == 1  # only the first, real change
     store.close()
 
 
@@ -751,7 +818,7 @@ def test_set_profile_role_accepts_sarkaar_as_a_storable_value(tmp_path) -> None:
         "user-1", username="Sarkaar", ingame_name="Dmitri Sarkaar", cid="2501", status="approved"
     )
 
-    store.set_profile_role("user-1", "Sarkaar")
+    store.set_profile_role("user-1", "Sarkaar", actor_id="test-setup")
 
     assert store.get_profile("user-1")["role"] == "Sarkaar"
     store.close()

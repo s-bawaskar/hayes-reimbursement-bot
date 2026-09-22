@@ -162,7 +162,7 @@ def test_submit_form_requires_login(tmp_path) -> None:
 def test_nav_shows_the_users_discord_avatar_and_profile_role(tmp_path) -> None:
     store = make_store(tmp_path)
     approve_profile(store, "user-1", ingame_name="Dmitri Sarkaar")
-    store.set_profile_role("user-1", "Manager")
+    store.set_profile_role("user-1", "Manager", actor_id="test-setup")
     app = create_app(settings(), store)
     client = app.test_client()
     with client.session_transaction() as flask_session:
@@ -531,7 +531,7 @@ def test_admin_dashboard_rejects_a_logged_in_non_admin(tmp_path) -> None:
 def test_admin_dashboard_allows_a_manager_ranked_profile(tmp_path) -> None:
     store = make_store(tmp_path)
     approve_profile(store, "manager-1", ingame_name="A Manager")
-    store.set_profile_role("manager-1", "Manager")
+    store.set_profile_role("manager-1", "Manager", actor_id="test-setup")
     app = create_app(settings(), store)
     client = app.test_client()
     set_logged_in_session(client, discord_id="manager-1")
@@ -545,7 +545,7 @@ def test_admin_dashboard_allows_a_manager_ranked_profile(tmp_path) -> None:
 def test_admin_dashboard_allows_a_boss_ranked_profile(tmp_path) -> None:
     store = make_store(tmp_path)
     approve_profile(store, "boss-1", ingame_name="A Boss")
-    store.set_profile_role("boss-1", "Boss")
+    store.set_profile_role("boss-1", "Boss", actor_id="test-setup")
     app = create_app(settings(), store)
     client = app.test_client()
     set_logged_in_session(client, discord_id="boss-1")
@@ -764,7 +764,7 @@ def test_admin_reject_allows_a_manager_ranked_profile(tmp_path) -> None:
     store = make_store(tmp_path)
     approve_profile(store, "user-1")
     approve_profile(store, "manager-1", ingame_name="A Manager")
-    store.set_profile_role("manager-1", "Manager")
+    store.set_profile_role("manager-1", "Manager", actor_id="test-setup")
     app = create_app(settings(), store)
     client = app.test_client()
 
@@ -956,7 +956,7 @@ def test_staff_management_requires_manager_rank_or_higher(tmp_path) -> None:
 def test_staff_management_allows_a_manager_ranked_profile(tmp_path) -> None:
     store = make_store(tmp_path)
     approve_profile(store, "manager-1", ingame_name="A Manager")
-    store.set_profile_role("manager-1", "Manager")
+    store.set_profile_role("manager-1", "Manager", actor_id="test-setup")
     app = create_app(settings(), store)
     client = app.test_client()
     set_logged_in_session(client, discord_id="manager-1")
@@ -1007,7 +1007,7 @@ def test_staff_management_role_dropdown_is_capped_at_the_actors_own_rank(tmp_pat
     options to grant -- the dropdown itself is capped, not just the submit."""
     store = make_store(tmp_path)
     approve_profile(store, "manager-1", username="manager-disc", ingame_name="A Manager")
-    store.set_profile_role("manager-1", "Manager")
+    store.set_profile_role("manager-1", "Manager", actor_id="test-setup")
     approve_profile(store, "user-2", username="lower-disc", ingame_name="Lower Rank")
     app = create_app(settings(), store)
     client = app.test_client()
@@ -1080,7 +1080,7 @@ def test_staff_update_requires_manager_rank_or_higher(tmp_path) -> None:
 def test_staff_update_manager_cannot_grant_the_boss_role(tmp_path) -> None:
     store = make_store(tmp_path)
     approve_profile(store, "manager-1", username="manager-disc", ingame_name="A Manager")
-    store.set_profile_role("manager-1", "Manager")
+    store.set_profile_role("manager-1", "Manager", actor_id="test-setup")
     approve_profile(store, "user-2", username="lower-disc", ingame_name="Lower Rank")
     app = create_app(settings(), store)
     client = app.test_client()
@@ -1096,7 +1096,7 @@ def test_staff_update_manager_cannot_grant_the_boss_role(tmp_path) -> None:
 def test_staff_update_manager_can_grant_a_role_up_to_their_own_rank(tmp_path) -> None:
     store = make_store(tmp_path)
     approve_profile(store, "manager-1", username="manager-disc", ingame_name="A Manager")
-    store.set_profile_role("manager-1", "Manager")
+    store.set_profile_role("manager-1", "Manager", actor_id="test-setup")
     approve_profile(store, "user-2", username="lower-disc", ingame_name="Lower Rank")
     app = create_app(settings(), store)
     client = app.test_client()
@@ -1114,7 +1114,7 @@ def test_staff_update_manager_can_grant_a_role_up_to_their_own_rank(tmp_path) ->
 def test_staff_update_boss_cannot_grant_the_sarkaar_role(tmp_path) -> None:
     store = make_store(tmp_path)
     approve_profile(store, "boss-1", username="boss-disc", ingame_name="A Boss")
-    store.set_profile_role("boss-1", "Boss")
+    store.set_profile_role("boss-1", "Boss", actor_id="test-setup")
     approve_profile(store, "user-2", username="lower-disc", ingame_name="Lower Rank")
     app = create_app(settings(), store)
     client = app.test_client()
@@ -1132,9 +1132,9 @@ def test_staff_update_boss_cannot_grant_the_sarkaar_role(tmp_path) -> None:
 def test_staff_update_manager_cannot_edit_a_boss_ranked_target(tmp_path) -> None:
     store = make_store(tmp_path)
     approve_profile(store, "manager-1", username="manager-disc", ingame_name="A Manager")
-    store.set_profile_role("manager-1", "Manager")
+    store.set_profile_role("manager-1", "Manager", actor_id="test-setup")
     approve_profile(store, "boss-1", username="boss-disc", ingame_name="A Boss")
-    store.set_profile_role("boss-1", "Boss")
+    store.set_profile_role("boss-1", "Boss", actor_id="test-setup")
     app = create_app(settings(), store)
     client = app.test_client()
     set_logged_in_session(client, discord_id="manager-1")
@@ -1151,9 +1151,9 @@ def test_staff_update_manager_cannot_edit_a_boss_ranked_target(tmp_path) -> None
 def test_staff_update_boss_cannot_edit_the_sarkaar_admins_row(tmp_path) -> None:
     store = make_store(tmp_path)
     approve_profile(store, "sarkaar-1", username="the.sid", ingame_name="Dmitri Sarkaar")
-    store.set_profile_role("sarkaar-1", "Sarkaar")
+    store.set_profile_role("sarkaar-1", "Sarkaar", actor_id="test-setup")
     approve_profile(store, "boss-1", username="boss-disc", ingame_name="A Boss")
-    store.set_profile_role("boss-1", "Boss")
+    store.set_profile_role("boss-1", "Boss", actor_id="test-setup")
     app = create_app(settings(hayes_sarkaar_discord_ids="sarkaar-1"), store)
     client = app.test_client()
     set_logged_in_session(client, discord_id="boss-1")
@@ -1176,7 +1176,7 @@ def test_staff_update_the_sarkaar_admin_can_edit_their_own_row(tmp_path) -> None
     actor-rank-greater-than-target-rank rule."""
     store = make_store(tmp_path)
     approve_profile(store, "sarkaar-1", username="the.sid", ingame_name="Dmitri Sarkaar")
-    store.set_profile_role("sarkaar-1", "Sarkaar")
+    store.set_profile_role("sarkaar-1", "Sarkaar", actor_id="test-setup")
     app = create_app(settings(hayes_sarkaar_discord_ids="sarkaar-1"), store)
     client = app.test_client()
     set_logged_in_session(client, discord_id="sarkaar-1")

@@ -269,6 +269,9 @@ class ReceiptStore:
             raise ValueError(f"Unknown profile status: {status}")
         now = datetime.now().astimezone().isoformat()
         with self._transaction() as connection:
+            previous = connection.execute(
+                "SELECT status FROM profiles WHERE discord_id = ?", (discord_id,)
+            ).fetchone()
             connection.execute(
                 """
                 UPDATE profiles
@@ -277,16 +280,58 @@ class ReceiptStore:
                 """,
                 (status, now, actor_id, now, discord_id),
             )
+            if previous is not None and previous["status"] != status:
+                self._audit(
+                    connection,
+                    event_type="profile_status_changed",
+                    actor_id=actor_id,
+                    receipt_id=None,
+                    period_id=None,
+                    details={
+                        "discord_id": discord_id,
+                        "from_status": previous["status"],
+                        "to_status": status,
+                    },
+                    created_at=now,
+                )
 
-    def set_profile_role(self, discord_id: str, role: str) -> None:
+    def set_profile_role(self, discord_id: str, role: str, *, actor_id: str) -> None:
+        """Set a profile's rank, recording who changed it and from what.
+
+        Every other action that changes something an admin might dispute later
+        (rejecting a receipt, recording a payout) already writes to
+        audit_events; role/approval changes previously didn't, which meant
+        "who promoted this person" or "who re-enabled them" was unrecoverable
+        once the profiles row was overwritten. Skips the audit write when the
+        value doesn't actually change (e.g. re-saving the same role), so this
+        stays a real change history, not a click log.
+        """
         role = role.strip()
         if role not in PROFILE_ROLES:
             raise ValueError(f"Unknown role: {role!r}")
+        now = datetime.now().astimezone().isoformat()
         with self._transaction() as connection:
+            previous = connection.execute(
+                "SELECT role FROM profiles WHERE discord_id = ?", (discord_id,)
+            ).fetchone()
             connection.execute(
                 "UPDATE profiles SET role = ?, updated_at = ? WHERE discord_id = ?",
-                (role, datetime.now().astimezone().isoformat(), discord_id),
+                (role, now, discord_id),
             )
+            if previous is not None and previous["role"] != role:
+                self._audit(
+                    connection,
+                    event_type="profile_role_changed",
+                    actor_id=actor_id,
+                    receipt_id=None,
+                    period_id=None,
+                    details={
+                        "discord_id": discord_id,
+                        "from_role": previous["role"],
+                        "to_role": role,
+                    },
+                    created_at=now,
+                )
 
     def create_period(self, starts_on: str, ends_on: str) -> int:
         with self._transaction() as connection:
