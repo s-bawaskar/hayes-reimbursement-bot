@@ -26,7 +26,7 @@
                  class="rounded-md px-2.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100">
                 My Submissions
               </a>
-              {% if is_admin_user %}
+              {% if can_manage_staff %}
                 <a href="{{ url_for('admin_dashboard') }}"
                    class="rounded-md px-2.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100">
                   Admin

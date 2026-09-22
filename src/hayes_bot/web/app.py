@@ -14,14 +14,14 @@ created once after their first login, gated behind `status` ('pending' until
 an admin approves it via /staff, then 'approved', or 'disabled' if revoked).
 `require_profile` enforces that gate on ordinary content routes.
 
-/staff is wider than plain admin-only: Manager- and Boss-ranked profiles can
-also reach it (`require_staff_access`), each capped by the rank hierarchy in
-`_actor_rank`/`profile_role_rank` -- an actor can only edit a strictly
-lower-ranked target and can never grant a role above their own rank. The
-hardcoded Sarkaar admin bypasses all of that (`is_root`). /admin (the receipt
-dashboard) stays hardcoded-admin-only via `require_admin`. Neither uses
-`require_profile`, so an admin isn't locked out of /staff by their own
-profile not being approved yet.
+/staff and /admin both use `require_staff_access`: the hardcoded Sarkaar
+admin, plus anyone whose profile role is Manager or Boss. /staff additionally
+caps each action by the rank hierarchy in `_actor_rank`/`profile_role_rank`
+-- an actor can only edit a strictly lower-ranked target and can never grant
+a role above their own rank; the hardcoded Sarkaar admin bypasses that
+(`is_root`). /admin (reviewing and rejecting receipts) has no such per-row
+cap once past the floor. Neither route uses `require_profile`, so an admin
+isn't locked out of /staff by their own profile not being approved yet.
 """
 
 from __future__ import annotations
@@ -86,8 +86,8 @@ def require_login(view: Callable) -> Callable:
     """Redirect to /login unless a SessionUser is already in the session cookie.
 
     Only checks "is anyone logged in" -- profile-completion/approval status
-    (`require_profile`) and admin status (`require_admin`) are separate,
-    composed on top of this where a route needs them.
+    (`require_profile`) and staff status (`require_staff_access`) are
+    separate, composed on top of this where a route needs them.
     """
 
     @wraps(view)
@@ -155,33 +155,12 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
 
         return wrapped
 
-    def require_admin(view: Callable) -> Callable:
-        """Reject with 403 unless the logged-in user is a hardcoded admin.
-
-        Deliberately not stacked with `require_profile` -- admin access must
-        not depend on the admin's own profile being approved, or the very
-        first admin could never reach /staff to approve anyone (including
-        themselves). Must run after `require_login`.
-        """
-
-        @wraps(view)
-        def wrapped(*args: object, **kwargs: object):
-            user = _session_user()
-            assert user is not None, "require_admin must run after require_login"
-            if not is_admin(settings, user.discord_id):
-                return ("Admin access required.", 403)
-            return view(*args, **kwargs)
-
-        return wrapped
-
     def require_staff_access(view: Callable) -> Callable:
-        """Reject with 403 unless the logged-in user can reach Staff Management.
+        """Reject with 403 unless the logged-in user is Manager/Boss/Sarkaar.
 
-        Wider than `require_admin`: the hardcoded Sarkaar admin, plus anyone
-        whose profile role is Manager or Boss, since they're the ranks allowed
-        to grant roles at all (see `_actor_rank`). Row-level editing rights
-        beyond "can see this page" are still enforced per-request in
-        `staff_update`, not here. Must run after `require_login`.
+        Gates both /staff (grant roles, capped by hierarchy -- see
+        `_actor_rank`) and /admin (review and reject receipts, no further
+        per-row restriction beyond this floor). Must run after `require_login`.
         """
 
         @wraps(view)
@@ -354,7 +333,7 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
 
     @app.get("/admin")
     @require_login
-    @require_admin
+    @require_staff_access
     def admin_dashboard():
         receipts_by_author: dict[str, list[sqlite3.Row]] = {}
         for receipt in store.list_all_receipts():
@@ -374,7 +353,7 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
 
     @app.get("/admin/submitter/<discord_id>")
     @require_login
-    @require_admin
+    @require_staff_access
     def admin_submitter(discord_id: str):
         receipts = store.list_receipts_by_submitter(discord_id)
         if not receipts:
@@ -399,7 +378,7 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
 
     @app.post("/admin/reject/<int:receipt_id>")
     @require_login
-    @require_admin
+    @require_staff_access
     def admin_reject(receipt_id: int):
         user = _session_user()
         assert user is not None

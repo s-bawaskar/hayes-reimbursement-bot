@@ -291,7 +291,7 @@ def test_pending_approval_redirects_home_once_the_profile_is_approved(tmp_path) 
     store.close()
 
 
-def test_require_admin_does_not_require_an_approved_profile(tmp_path) -> None:
+def test_require_staff_access_does_not_require_an_approved_profile(tmp_path) -> None:
     """A hardcoded Sarkaar admin must be able to reach /staff to approve people
     (including themselves) even before their own profile is approved --
     otherwise the very first admin could never bootstrap anyone."""
@@ -440,6 +440,34 @@ def test_admin_dashboard_rejects_a_logged_in_non_admin(tmp_path) -> None:
     response = client.get("/admin")
 
     assert response.status_code == 403
+
+
+def test_admin_dashboard_allows_a_manager_ranked_profile(tmp_path) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "manager-1", ingame_name="A Manager")
+    store.set_profile_role("manager-1", "Manager")
+    app = create_app(settings(), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="manager-1")
+
+    response = client.get("/admin")
+
+    assert response.status_code == 200
+    store.close()
+
+
+def test_admin_dashboard_allows_a_boss_ranked_profile(tmp_path) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "boss-1", ingame_name="A Boss")
+    store.set_profile_role("boss-1", "Boss")
+    app = create_app(settings(), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="boss-1")
+
+    response = client.get("/admin")
+
+    assert response.status_code == 200
+    store.close()
 
 
 def test_admin_dashboard_lists_every_submitter_with_a_receipt_count(tmp_path) -> None:
@@ -605,6 +633,28 @@ def test_admin_reject_requires_admin_access(tmp_path) -> None:
     )
 
     assert response.status_code == 403
+
+
+def test_admin_reject_allows_a_manager_ranked_profile(tmp_path) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "user-1")
+    approve_profile(store, "manager-1", ingame_name="A Manager")
+    store.set_profile_role("manager-1", "Manager")
+    app = create_app(settings(), store)
+    client = app.test_client()
+
+    set_logged_in_session(client, discord_id="user-1")
+    client.post("/submit", data={"content": "Repairs: Door x1\nDiscount: -100%"})
+    receipt = store.list_receipts_by_submitter("user-1")[0]
+
+    set_logged_in_session(client, discord_id="manager-1")
+    response = client.post(
+        f"/admin/reject/{receipt['id']}", data={"reason": "Manager review"}
+    )
+
+    assert response.status_code == 302
+    assert store.get_receipt_by_id(receipt["id"])["status"] == "rejected"
+    store.close()
     store.close()
 
 
