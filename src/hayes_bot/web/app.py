@@ -6,6 +6,15 @@ Analogous to `discord/client.py` being the thin framework adapter over
 passes around (`SessionUser`) come from `web/auth.py` and are not redefined
 here. `create_app` is a factory, not a module-level app, so tests can build
 isolated instances with their own settings.
+
+Authorization model: an admin is a Discord ID hardcoded in
+`Settings.root_discord_ids` (see `web.auth.is_admin`) -- not stored anywhere,
+not per-guild. Everyone else gets a `profiles` row (in-game name + CID)
+created once after their first login, gated behind `status` ('pending' until
+an admin approves it via /staff, then 'approved', or 'disabled' if revoked).
+`require_profile` enforces that gate on ordinary content routes; admin routes
+use `require_admin` instead, deliberately not `require_profile`, so an admin
+isn't locked out of /staff by their own profile not being approved yet.
 """
 
 from __future__ import annotations
@@ -21,8 +30,8 @@ from flask import Flask, flash, redirect, render_template, request, session, url
 from hayes_bot.calculation import calculate_receipt
 from hayes_bot.config import Settings
 from hayes_bot.parsing import parse_receipt
-from hayes_bot.storage import ReceiptStore
-from hayes_bot.web.auth import SessionUser, admin_guild_ids, is_admin
+from hayes_bot.storage import PROFILE_ROLES, ReceiptStore
+from hayes_bot.web.auth import SessionUser, is_admin
 from hayes_bot.web.discord_oauth import (
     build_authorization_url,
     exchange_code_for_token,
@@ -41,8 +50,9 @@ def _session_user() -> SessionUser | None:
 def require_login(view: Callable) -> Callable:
     """Redirect to /login unless a SessionUser is already in the session cookie.
 
-    Only checks "is anyone logged in" -- per-guild admin authorization
-    (`web.auth.is_admin`) is a Phase 4 concern for whichever routes need it.
+    Only checks "is anyone logged in" -- profile-completion/approval status
+    (`require_profile`) and admin status (`require_admin`) are separate,
+    composed on top of this where a route needs them.
     """
 
     @wraps(view)
@@ -69,8 +79,48 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
         template's shared nav bar, without every route having to pass them.
         """
         user = _session_user()
-        is_admin_user = bool(admin_guild_ids(store, user.discord_id)) if user is not None else False
+        is_admin_user = is_admin(settings, user.discord_id) if user is not None else False
         return {"current_user": user, "is_admin_user": is_admin_user}
+
+    def require_profile(view: Callable) -> Callable:
+        """Gate ordinary content routes behind a completed, approved profile.
+
+        No profile yet -> /complete-profile. Profile exists but not approved
+        (still 'pending', or 'disabled') -> /pending-approval. Must run after
+        `require_login`.
+        """
+
+        @wraps(view)
+        def wrapped(*args: object, **kwargs: object):
+            user = _session_user()
+            assert user is not None, "require_profile must run after require_login"
+            profile = store.get_profile(user.discord_id)
+            if profile is None:
+                return redirect(url_for("complete_profile_form"))
+            if profile["status"] != "approved":
+                return redirect(url_for("pending_approval"))
+            return view(*args, **kwargs)
+
+        return wrapped
+
+    def require_admin(view: Callable) -> Callable:
+        """Reject with 403 unless the logged-in user is a hardcoded admin.
+
+        Deliberately not stacked with `require_profile` -- admin access must
+        not depend on the admin's own profile being approved, or the very
+        first admin could never reach /staff to approve anyone (including
+        themselves). Must run after `require_login`.
+        """
+
+        @wraps(view)
+        def wrapped(*args: object, **kwargs: object):
+            user = _session_user()
+            assert user is not None, "require_admin must run after require_login"
+            if not is_admin(settings, user.discord_id):
+                return ("Admin access required.", 403)
+            return view(*args, **kwargs)
+
+        return wrapped
 
     @app.get("/login")
     def login():
@@ -88,6 +138,8 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
         access_token = exchange_code_for_token(code, settings)
         user = fetch_discord_user(access_token)
         session["user"] = {"discord_id": user.discord_id, "username": user.username}
+        if store.get_profile(user.discord_id) is not None:
+            store.update_profile_username(user.discord_id, user.username)
         return redirect(url_for("index"))
 
     @app.get("/logout")
@@ -95,78 +147,97 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
         session.clear()
         return redirect(url_for("index"))
 
+    @app.get("/complete-profile")
+    @require_login
+    def complete_profile_form():
+        user = _session_user()
+        assert user is not None
+        existing = store.get_profile(user.discord_id)
+        if existing is not None:
+            destination = "index" if existing["status"] == "approved" else "pending_approval"
+            return redirect(url_for(destination))
+        return render_template("complete_profile.html", error=None)
+
+    @app.post("/complete-profile")
+    @require_login
+    def complete_profile_submit():
+        user = _session_user()
+        assert user is not None
+        if store.get_profile(user.discord_id) is not None:
+            return redirect(url_for("index"))
+        ingame_name = request.form.get("ingame_name", "").strip()
+        cid = request.form.get("cid", "").strip()
+        status = "approved" if is_admin(settings, user.discord_id) else "pending"
+        try:
+            store.create_profile(
+                user.discord_id,
+                username=user.username,
+                ingame_name=ingame_name,
+                cid=cid,
+                status=status,
+            )
+        except ValueError as error:
+            return render_template("complete_profile.html", error=str(error)), 400
+        return redirect(url_for("index" if status == "approved" else "pending_approval"))
+
+    @app.get("/pending-approval")
+    @require_login
+    def pending_approval():
+        user = _session_user()
+        assert user is not None
+        profile = store.get_profile(user.discord_id)
+        if profile is None:
+            return redirect(url_for("complete_profile_form"))
+        if profile["status"] == "approved":
+            return redirect(url_for("index"))
+        return render_template("pending_approval.html", profile=profile)
+
     @app.get("/")
     @require_login
+    @require_profile
     def index():
         return render_template("index.html")
 
     def _render_submit_form(*, error: str | None = None, content: str | None = None):
         return (
-            render_template(
-                "submit.html", tickets=store.list_tickets(), error=error, content=content
-            ),
+            render_template("submit.html", error=error, content=content),
             400 if error else 200,
         )
 
     @app.get("/submit")
     @require_login
+    @require_profile
     def submit_form():
         return _render_submit_form()
 
     @app.post("/submit")
     @require_login
+    @require_profile
     def submit_receipt():
         user = _session_user()
         assert user is not None
         content = request.form.get("content", "").strip()
-        ticket_id_raw = request.form.get("ticket_id", "").strip()
-        new_employee_name = request.form.get("new_employee_name", "").strip()
-        new_cid = request.form.get("new_cid", "").strip()
-        new_guild_id = request.form.get("new_guild_id", "").strip()
-
         if not content:
             return _render_submit_form(error="Receipt text is required.")
-
-        try:
-            if new_employee_name or new_cid or new_guild_id:
-                ticket_id = store.create_ticket(
-                    employee_name=new_employee_name,
-                    cid=new_cid,
-                    created_by=user.discord_id,
-                    guild_id=new_guild_id,
-                )
-            elif ticket_id_raw:
-                ticket_id = int(ticket_id_raw)
-            else:
-                return _render_submit_form(
-                    error="Select an existing ticket or fill in both new-ticket fields.",
-                    content=content,
-                )
-        except ValueError as error:
-            return _render_submit_form(error=str(error), content=content)
 
         parsed = parse_receipt(content)
         calculation = calculate_receipt(parsed)
         submitted_at = datetime.now().astimezone()
         period = period_for_timestamp(submitted_at)
         period_id = store.create_period(period.starts_on.isoformat(), period.ends_on.isoformat())
-        try:
-            receipt_id, _status, _contribution_cents = store.save_web_receipt(
-                ticket_id=ticket_id,
-                author_id=user.discord_id,
-                submitted_at=submitted_at.isoformat(),
-                content=content,
-                period_id=period_id,
-                parsed=parsed,
-                calculation=calculation,
-            )
-        except ValueError as error:
-            return _render_submit_form(error=str(error), content=content)
-
+        receipt_id, _status, _contribution_cents = store.save_web_receipt(
+            author_id=user.discord_id,
+            submitted_at=submitted_at.isoformat(),
+            content=content,
+            period_id=period_id,
+            parsed=parsed,
+            calculation=calculation,
+        )
         return redirect(url_for("submission_result", receipt_id=receipt_id))
 
     @app.get("/submit/<int:receipt_id>")
     @require_login
+    @require_profile
     def submission_result(receipt_id: int):
         user = _session_user()
         assert user is not None
@@ -177,64 +248,44 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
 
     @app.get("/my-submissions")
     @require_login
+    @require_profile
     def my_submissions():
         user = _session_user()
         assert user is not None
         receipts = store.list_receipts_by_submitter(user.discord_id)
         return render_template("my_submissions.html", receipts=receipts)
 
-    def require_admin(view: Callable) -> Callable:
-        """Reject with 403 unless the logged-in user administers at least one guild.
+    def _submitter_label(receipt: sqlite3.Row) -> str:
+        """Display identity for a receipt's submitter, preferring their profile.
 
-        This only gates page/route access ("is this person an admin of anything").
-        Whether they may act on one specific receipt is a separate, per-receipt
-        check (`is_admin` against that receipt's own resolved guild) done inside
-        the route itself, since the two are not the same question -- an admin of
-        guild A must not be able to act on guild B's data just by reaching this
-        route.
+        A profile (in-game name + CID) is the current, correct source once it
+        exists. Falls back to the old ticket_id/channel_id-based ticket lookup
+        only for receipts that predate profiles entirely.
         """
-
-        @wraps(view)
-        def wrapped(*args: object, **kwargs: object):
-            user = _session_user()
-            assert user is not None, "require_admin must run after require_login"
-            if not admin_guild_ids(store, user.discord_id):
-                return ("Admin access required.", 403)
-            return view(*args, **kwargs)
-
-        return wrapped
-
-    def _ticket_label(receipt: sqlite3.Row) -> str:
+        profile = store.get_profile(receipt["author_id"])
+        if profile is not None:
+            return f"{profile['ingame_name']} (CID {profile['cid']})"
         if receipt["ticket_id"] is not None:
             ticket = store.get_ticket(receipt["ticket_id"])
         else:
             ticket = store.get_registered_ticket(receipt["channel_id"])
         if ticket is None:
-            return "Unknown ticket"
+            return "Unknown"
         return f"{ticket['employee_name']} (CID {ticket['cid']})"
 
     @app.get("/admin")
     @require_login
     @require_admin
     def admin_dashboard():
-        user = _session_user()
-        assert user is not None
-        my_admin_guilds = admin_guild_ids(store, user.discord_id)
         grouped: dict[str, list[dict[str, object]]] = {}
         for receipt in store.list_all_receipts():
-            guild_id = store.get_receipt_guild_id(receipt["id"])
-            can_reject = (
-                receipt["status"] in ("approval_pending", "approved")
-                and guild_id is not None
-                and guild_id in my_admin_guilds
-            )
             grouped.setdefault(receipt["author_id"], []).append(
                 {
                     "id": receipt["id"],
-                    "ticket_label": _ticket_label(receipt),
+                    "submitter_label": _submitter_label(receipt),
                     "status": receipt["status"],
                     "contribution_cents": receipt["contribution_cents"],
-                    "can_reject": can_reject,
+                    "can_reject": receipt["status"] in ("approval_pending", "approved"),
                 }
             )
         return render_template("admin.html", grouped=grouped)
@@ -250,10 +301,6 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
         if receipt is None:
             return ("Receipt not found.", 404)
 
-        guild_id = store.get_receipt_guild_id(receipt_id)
-        if guild_id is None or not is_admin(store, user.discord_id, guild_id):
-            return ("You do not have admin permission over this receipt's guild.", 403)
-
         try:
             store.reject_receipt(receipt["message_id"], user.discord_id, reason)
         except ValueError as error:
@@ -261,5 +308,53 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
 
         flash(f"Rejected receipt #{receipt_id}: {reason}")
         return redirect(url_for("admin_dashboard"))
+
+    @app.get("/staff")
+    @require_login
+    @require_admin
+    def staff_management():
+        search = request.args.get("q", "").strip() or None
+        status_filter = request.args.get("status", "").strip() or None
+        profiles = store.list_profiles(search=search, status=status_filter)
+        all_profiles = store.list_profiles()
+        counts = {
+            "total": len(all_profiles),
+            "approved": sum(1 for p in all_profiles if p["status"] == "approved"),
+            "pending": sum(1 for p in all_profiles if p["status"] == "pending"),
+        }
+        return render_template(
+            "staff.html",
+            profiles=profiles,
+            counts=counts,
+            search=search or "",
+            status_filter=status_filter or "",
+            role_choices=PROFILE_ROLES,
+        )
+
+    @app.post("/staff/<discord_id>/update")
+    @require_login
+    @require_admin
+    def staff_update(discord_id: str):
+        user = _session_user()
+        assert user is not None
+        profile = store.get_profile(discord_id)
+        if profile is None:
+            return ("Profile not found.", 404)
+
+        role = request.form.get("role", "").strip()
+        action = request.form.get("action", "").strip()
+        try:
+            store.set_profile_role(discord_id, role)
+        except ValueError as error:
+            return (str(error), 400)
+        if action == "approve":
+            store.set_profile_status(discord_id, "approved", actor_id=user.discord_id)
+            flash(f"Approved {profile['username']}.")
+        elif action == "disable":
+            store.set_profile_status(discord_id, "disabled", actor_id=user.discord_id)
+            flash(f"Disabled {profile['username']}.")
+        else:
+            flash(f"Updated {profile['username']}'s role.")
+        return redirect(url_for("staff_management"))
 
     return app

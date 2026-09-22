@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Complete Your Profile — HAYES VIP{% endblock %}
+{% block content %}
+<div class="mx-auto max-w-md">
+  <h1 class="text-2xl font-bold text-slate-900">Complete Your Profile</h1>
+  <p class="mt-1 text-sm text-slate-500">
+    One-time setup. This is used for every receipt you submit from now on, so
+    make sure it's right.
+  </p>
+
+  {% if error %}
+    <div class="mt-6 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+      {{ error }}
+    </div>
+  {% endif %}
+
+  <form method="post" action="{{ url_for('complete_profile_submit') }}"
+        class="mt-6 space-y-4 rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
+    <div>
+      <label for="ingame_name" class="block text-sm font-medium text-slate-700">In-game name</label>
+      <input type="text" id="ingame_name" name="ingame_name" required
+             class="mt-1 block w-full rounded-md border-slate-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm">
+    </div>
+    <div>
+      <label for="cid" class="block text-sm font-medium text-slate-700">CID</label>
+      <input type="text" id="cid" name="cid" required
+             class="mt-1 block w-full rounded-md border-slate-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm">
+    </div>
+    <button type="submit"
+            class="w-full rounded-md bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-indigo-500">
+      Continue
+    </button>
+  </form>
+</div>
+{% endblock %}

@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}
+  {{ "Access Disabled" if profile['status'] == 'disabled' else "Awaiting Approval" }} — HAYES VIP
+{% endblock %}
+{% block content %}
+<div class="mx-auto max-w-md py-8 text-center">
+  {% if profile['status'] == 'disabled' %}
+    <div class="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-red-100">
+      <svg class="h-8 w-8 text-red-600" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636" />
+      </svg>
+    </div>
+    <h1 class="mt-4 text-2xl font-bold text-slate-900">Access Disabled</h1>
+    <p class="mt-2 text-slate-600">
+      Your access has been disabled by an admin. Contact staff if you think this is a mistake.
+    </p>
+  {% else %}
+    <div class="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-amber-100">
+      <svg class="h-8 w-8 text-amber-600" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6l4 2" />
+        <path stroke-linecap="round" stroke-linejoin="round" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+      </svg>
+    </div>
+    <h1 class="mt-4 text-2xl font-bold text-slate-900">Awaiting Approval</h1>
+    <p class="mt-2 text-slate-600">
+      Your profile (<span class="font-medium text-slate-800">{{ profile['ingame_name'] }}</span>,
+      CID {{ profile['cid'] }}) has been submitted. An admin needs to approve
+      your access before you can submit receipts.
+    </p>
+  {% endif %}
+  <a href="{{ url_for('logout') }}"
+     class="mt-8 inline-block rounded-md bg-white px-5 py-2.5 text-sm font-semibold text-slate-900 shadow-sm ring-1 ring-inset ring-slate-300 hover:bg-slate-50">
+    Log Out
+  </a>
+</div>
+{% endblock %}

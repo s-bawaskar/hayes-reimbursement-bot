@@ -23,6 +23,21 @@ def make_store(tmp_path) -> ReceiptStore:
     return ReceiptStore(tmp_path / "hayes.sqlite3")
 
 
+def approve_profile(
+    store: ReceiptStore,
+    discord_id: str = "user-1",
+    *,
+    username: str = "Sarkaar",
+    ingame_name: str = "Test Character",
+    cid: str = "1001",
+) -> None:
+    """Create an already-approved profile directly, for tests that aren't
+    specifically exercising the sign-up/approval flow itself."""
+    store.create_profile(
+        discord_id, username=username, ingame_name=ingame_name, cid=cid, status="approved"
+    )
+
+
 def logged_in_client(client, discord_id: str = "user-1", username: str = "Sarkaar"):
     login_response = client.get("/login")
     with client.session_transaction() as flask_session:
@@ -83,9 +98,8 @@ def test_callback_with_matching_state_logs_the_user_in(tmp_path) -> None:
 
     assert callback_response.status_code == 302
     assert callback_response.location == "/"
-    index_response = client.get("/")
-    assert index_response.status_code == 200
-    assert b"Sarkaar" in index_response.data
+    with client.session_transaction() as flask_session:
+        assert flask_session["user"] == {"discord_id": "user-1", "username": "Sarkaar"}
 
 
 def test_callback_rejects_a_missing_state(tmp_path) -> None:
@@ -141,10 +155,84 @@ def test_submit_form_requires_login(tmp_path) -> None:
     assert response.location == "/login"
 
 
-def test_get_submit_form_lists_existing_tickets(tmp_path) -> None:
+# --- profile completion / approval gate -------------------------------------
+
+
+def test_complete_profile_form_requires_login(tmp_path) -> None:
+    app = create_app(settings(), make_store(tmp_path))
+    client = app.test_client()
+
+    response = client.get("/complete-profile")
+
+    assert response.status_code == 302
+    assert response.location == "/login"
+
+
+def test_logged_in_user_with_no_profile_is_redirected_to_complete_it(tmp_path) -> None:
+    app = create_app(settings(), make_store(tmp_path))
+    client = app.test_client()
+    set_logged_in_session(client)
+
+    response = client.get("/")
+
+    assert response.status_code == 302
+    assert response.location == "/complete-profile"
+
+
+def test_complete_profile_creates_a_pending_profile_by_default(tmp_path) -> None:
     store = make_store(tmp_path)
-    store.create_ticket(
-        employee_name="Employee One", cid="100", created_by="admin-1", guild_id="guild-1"
+    app = create_app(settings(), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="user-1", username="Sarkaar")
+
+    response = client.post(
+        "/complete-profile", data={"ingame_name": "Dmitri Sarkaar", "cid": "2501"}
+    )
+
+    assert response.status_code == 302
+    assert response.location == "/pending-approval"
+    profile = store.get_profile("user-1")
+    assert profile is not None
+    assert profile["ingame_name"] == "Dmitri Sarkaar"
+    assert profile["cid"] == "2501"
+    assert profile["status"] == "pending"
+    store.close()
+
+
+def test_complete_profile_auto_approves_a_hardcoded_root_admin(tmp_path) -> None:
+    store = make_store(tmp_path)
+    app = create_app(settings(hayes_root_discord_ids="user-1"), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="user-1")
+
+    response = client.post(
+        "/complete-profile", data={"ingame_name": "Dmitri Sarkaar", "cid": "2501"}
+    )
+
+    assert response.status_code == 302
+    assert response.location == "/"
+    assert store.get_profile("user-1")["status"] == "approved"
+    store.close()
+
+
+def test_complete_profile_redirects_away_once_a_profile_already_exists(tmp_path) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "user-1")
+    app = create_app(settings(), store)
+    client = app.test_client()
+    set_logged_in_session(client)
+
+    response = client.get("/complete-profile")
+
+    assert response.status_code == 302
+    assert response.location == "/"
+    store.close()
+
+
+def test_pending_profile_is_redirected_to_pending_approval(tmp_path) -> None:
+    store = make_store(tmp_path)
+    store.create_profile(
+        "user-1", username="Sarkaar", ingame_name="Dmitri Sarkaar", cid="2501", status="pending"
     )
     app = create_app(settings(), store)
     client = app.test_client()
@@ -152,24 +240,96 @@ def test_get_submit_form_lists_existing_tickets(tmp_path) -> None:
 
     response = client.get("/submit")
 
+    assert response.status_code == 302
+    assert response.location == "/pending-approval"
+    store.close()
+
+
+def test_disabled_profile_is_also_redirected_to_pending_approval(tmp_path) -> None:
+    store = make_store(tmp_path)
+    store.create_profile(
+        "user-1", username="Sarkaar", ingame_name="Dmitri Sarkaar", cid="2501", status="disabled"
+    )
+    app = create_app(settings(), store)
+    client = app.test_client()
+    set_logged_in_session(client)
+
+    response = client.get("/my-submissions")
+
+    assert response.status_code == 302
+    assert response.location == "/pending-approval"
+    store.close()
+
+
+def test_pending_approval_page_shows_disabled_messaging_for_a_disabled_profile(tmp_path) -> None:
+    store = make_store(tmp_path)
+    store.create_profile(
+        "user-1", username="Sarkaar", ingame_name="Dmitri Sarkaar", cid="2501", status="disabled"
+    )
+    app = create_app(settings(), store)
+    client = app.test_client()
+    set_logged_in_session(client)
+
+    response = client.get("/pending-approval")
+
     assert response.status_code == 200
-    assert b"Employee One" in response.data
+    assert b"Access Disabled" in response.data
+    store.close()
+
+
+def test_pending_approval_redirects_home_once_the_profile_is_approved(tmp_path) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "user-1")
+    app = create_app(settings(), store)
+    client = app.test_client()
+    set_logged_in_session(client)
+
+    response = client.get("/pending-approval")
+
+    assert response.status_code == 302
+    assert response.location == "/"
+    store.close()
+
+
+def test_require_admin_does_not_require_an_approved_profile(tmp_path) -> None:
+    """A hardcoded root admin must be able to reach /staff to approve people
+    (including themselves) even before their own profile is approved --
+    otherwise the very first admin could never bootstrap anyone."""
+    store = make_store(tmp_path)
+    app = create_app(settings(hayes_root_discord_ids="admin-1"), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="admin-1")
+
+    response = client.get("/staff")
+
+    assert response.status_code == 200
+    store.close()
+
+
+# --- receipt submission -------------------------------------------------
+
+
+def test_get_submit_form_renders_for_an_approved_user(tmp_path) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "user-1")
+    app = create_app(settings(), store)
+    client = app.test_client()
+    set_logged_in_session(client)
+
+    response = client.get("/submit")
+
+    assert response.status_code == 200
     store.close()
 
 
 def test_post_submit_auto_approves_a_clean_eligible_receipt(tmp_path) -> None:
     store = make_store(tmp_path)
-    ticket_id = store.create_ticket(
-        employee_name="Employee One", cid="100", created_by="admin-1", guild_id="guild-1"
-    )
+    approve_profile(store, "user-1")
     app = create_app(settings(), store)
     client = app.test_client()
     set_logged_in_session(client, discord_id="user-1", username="Sarkaar")
 
-    response = client.post(
-        "/submit",
-        data={"ticket_id": str(ticket_id), "content": "Repairs: Door x1\nDiscount: -100%"},
-    )
+    response = client.post("/submit", data={"content": "Repairs: Door x1\nDiscount: -100%"})
 
     assert response.status_code == 302
     result = client.get(response.location)
@@ -180,23 +340,17 @@ def test_post_submit_auto_approves_a_clean_eligible_receipt(tmp_path) -> None:
     assert len(receipts) == 1
     assert receipts[0]["status"] == "approved"
     assert receipts[0]["contribution_cents"] > 0
-    assert receipts[0]["ticket_id"] == ticket_id
     store.close()
 
 
 def test_post_submit_queues_a_review_required_receipt_at_zero(tmp_path) -> None:
     store = make_store(tmp_path)
-    ticket_id = store.create_ticket(
-        employee_name="Employee One", cid="100", created_by="admin-1", guild_id="guild-1"
-    )
+    approve_profile(store, "user-1")
     app = create_app(settings(), store)
     client = app.test_client()
     set_logged_in_session(client)
 
-    response = client.post(
-        "/submit",
-        data={"ticket_id": str(ticket_id), "content": "no percentage or repairs line here"},
-    )
+    response = client.post("/submit", data={"content": "no percentage or repairs line here"})
 
     assert response.status_code == 302
     result = client.get(response.location)
@@ -209,53 +363,14 @@ def test_post_submit_queues_a_review_required_receipt_at_zero(tmp_path) -> None:
     store.close()
 
 
-def test_post_submit_can_create_a_new_ticket_inline(tmp_path) -> None:
-    store = make_store(tmp_path)
-    app = create_app(settings(), store)
-    client = app.test_client()
-    set_logged_in_session(client)
-
-    response = client.post(
-        "/submit",
-        data={
-            "new_employee_name": "Brand New Employee",
-            "new_cid": "9999",
-            "new_guild_id": "guild-1",
-            "content": "Repairs: Door x1\nDiscount: -100%",
-        },
-    )
-
-    assert response.status_code == 302
-    receipts = store.list_receipts_by_submitter("user-1")
-    assert len(receipts) == 1
-    tickets = store.list_tickets()
-    assert any(ticket["employee_name"] == "Brand New Employee" for ticket in tickets)
-    store.close()
-
-
 def test_post_submit_requires_receipt_text(tmp_path) -> None:
     store = make_store(tmp_path)
-    ticket_id = store.create_ticket(
-        employee_name="Employee One", cid="100", created_by="admin-1", guild_id="guild-1"
-    )
+    approve_profile(store, "user-1")
     app = create_app(settings(), store)
     client = app.test_client()
     set_logged_in_session(client)
 
-    response = client.post("/submit", data={"ticket_id": str(ticket_id), "content": "  "})
-
-    assert response.status_code == 400
-    assert store.list_receipts_by_submitter("user-1") == []
-    store.close()
-
-
-def test_post_submit_requires_a_ticket_selection_or_new_ticket(tmp_path) -> None:
-    store = make_store(tmp_path)
-    app = create_app(settings(), store)
-    client = app.test_client()
-    set_logged_in_session(client)
-
-    response = client.post("/submit", data={"content": "Repairs: Door x1\nDiscount: -100%"})
+    response = client.post("/submit", data={"content": "  "})
 
     assert response.status_code == 400
     assert store.list_receipts_by_submitter("user-1") == []
@@ -264,23 +379,16 @@ def test_post_submit_requires_a_ticket_selection_or_new_ticket(tmp_path) -> None
 
 def test_my_submissions_only_shows_the_logged_in_users_receipts(tmp_path) -> None:
     store = make_store(tmp_path)
-    ticket_id = store.create_ticket(
-        employee_name="Employee One", cid="100", created_by="admin-1", guild_id="guild-1"
-    )
+    approve_profile(store, "user-1", username="Sarkaar")
+    approve_profile(store, "user-2", username="Someone Else")
     app = create_app(settings(), store)
     client = app.test_client()
 
     set_logged_in_session(client, discord_id="user-1", username="Sarkaar")
-    client.post(
-        "/submit",
-        data={"ticket_id": str(ticket_id), "content": "Repairs: Door x1\nDiscount: -100%"},
-    )
+    client.post("/submit", data={"content": "Repairs: Door x1\nDiscount: -100%"})
 
     set_logged_in_session(client, discord_id="user-2", username="Someone Else")
-    client.post(
-        "/submit",
-        data={"ticket_id": str(ticket_id), "content": "Repairs: Window x1\nDiscount: -100%"},
-    )
+    client.post("/submit", data={"content": "Repairs: Window x1\nDiscount: -100%"})
 
     response = client.get("/my-submissions")
 
@@ -293,16 +401,14 @@ def test_my_submissions_only_shows_the_logged_in_users_receipts(tmp_path) -> Non
 
 def test_submission_result_hides_another_users_receipt(tmp_path) -> None:
     store = make_store(tmp_path)
-    ticket_id = store.create_ticket(
-        employee_name="Employee One", cid="100", created_by="admin-1", guild_id="guild-1"
-    )
+    approve_profile(store, "user-1")
+    approve_profile(store, "user-2", username="Someone Else")
     app = create_app(settings(), store)
     client = app.test_client()
 
     set_logged_in_session(client, discord_id="user-1", username="Sarkaar")
     submit_response = client.post(
-        "/submit",
-        data={"ticket_id": str(ticket_id), "content": "Repairs: Door x1\nDiscount: -100%"},
+        "/submit", data={"content": "Repairs: Door x1\nDiscount: -100%"}
     )
     confirmation_url = submit_response.location
 
@@ -311,6 +417,9 @@ def test_submission_result_hides_another_users_receipt(tmp_path) -> None:
 
     assert response.status_code == 404
     store.close()
+
+
+# --- admin: receipt review ------------------------------------------------
 
 
 def test_admin_dashboard_requires_login(tmp_path) -> None:
@@ -335,23 +444,15 @@ def test_admin_dashboard_rejects_a_logged_in_non_admin(tmp_path) -> None:
 
 def test_admin_dashboard_shows_every_submitters_receipts(tmp_path) -> None:
     store = make_store(tmp_path)
-    ticket_id = store.create_ticket(
-        employee_name="Employee One", cid="100", created_by="admin-1", guild_id="guild-1"
-    )
-    store.add_admin("admin-1", "guild-1", granted_by="owner-1")
-    app = create_app(settings(), store)
+    approve_profile(store, "user-1", username="Sarkaar")
+    approve_profile(store, "user-2", username="Someone Else")
+    app = create_app(settings(hayes_root_discord_ids="admin-1"), store)
     client = app.test_client()
 
     set_logged_in_session(client, discord_id="user-1")
-    client.post(
-        "/submit",
-        data={"ticket_id": str(ticket_id), "content": "Repairs: Door x1\nDiscount: -100%"},
-    )
+    client.post("/submit", data={"content": "Repairs: Door x1\nDiscount: -100%"})
     set_logged_in_session(client, discord_id="user-2")
-    client.post(
-        "/submit",
-        data={"ticket_id": str(ticket_id), "content": "Repairs: Window x1\nDiscount: -100%"},
-    )
+    client.post("/submit", data={"content": "Repairs: Window x1\nDiscount: -100%"})
 
     set_logged_in_session(client, discord_id="admin-1")
     response = client.get("/admin")
@@ -359,23 +460,18 @@ def test_admin_dashboard_shows_every_submitters_receipts(tmp_path) -> None:
     assert response.status_code == 200
     assert b"user-1" in response.data
     assert b"user-2" in response.data
+    assert b"Test Character" in response.data  # profile-based submitter label
     store.close()
 
 
 def test_admin_reject_reverses_an_approved_receipts_contribution(tmp_path) -> None:
     store = make_store(tmp_path)
-    ticket_id = store.create_ticket(
-        employee_name="Employee One", cid="100", created_by="admin-1", guild_id="guild-1"
-    )
-    store.add_admin("admin-1", "guild-1", granted_by="owner-1")
-    app = create_app(settings(), store)
+    approve_profile(store, "user-1")
+    app = create_app(settings(hayes_root_discord_ids="admin-1"), store)
     client = app.test_client()
 
     set_logged_in_session(client, discord_id="user-1")
-    client.post(
-        "/submit",
-        data={"ticket_id": str(ticket_id), "content": "Repairs: Door x1\nDiscount: -100%"},
-    )
+    client.post("/submit", data={"content": "Repairs: Door x1\nDiscount: -100%"})
     receipt = store.list_receipts_by_submitter("user-1")[0]
     assert receipt["status"] == "approved"
     assert receipt["contribution_cents"] > 0
@@ -403,18 +499,12 @@ def test_admin_reject_reverses_an_approved_receipts_contribution(tmp_path) -> No
 
 def test_admin_reject_requires_a_reason(tmp_path) -> None:
     store = make_store(tmp_path)
-    ticket_id = store.create_ticket(
-        employee_name="Employee One", cid="100", created_by="admin-1", guild_id="guild-1"
-    )
-    store.add_admin("admin-1", "guild-1", granted_by="owner-1")
-    app = create_app(settings(), store)
+    approve_profile(store, "user-1")
+    app = create_app(settings(hayes_root_discord_ids="admin-1"), store)
     client = app.test_client()
 
     set_logged_in_session(client, discord_id="user-1")
-    client.post(
-        "/submit",
-        data={"ticket_id": str(ticket_id), "content": "Repairs: Door x1\nDiscount: -100%"},
-    )
+    client.post("/submit", data={"content": "Repairs: Door x1\nDiscount: -100%"})
     receipt = store.list_receipts_by_submitter("user-1")[0]
 
     set_logged_in_session(client, discord_id="admin-1")
@@ -428,18 +518,12 @@ def test_admin_reject_requires_a_reason(tmp_path) -> None:
 
 def test_admin_reject_rejects_an_already_rejected_receipt(tmp_path) -> None:
     store = make_store(tmp_path)
-    ticket_id = store.create_ticket(
-        employee_name="Employee One", cid="100", created_by="admin-1", guild_id="guild-1"
-    )
-    store.add_admin("admin-1", "guild-1", granted_by="owner-1")
-    app = create_app(settings(), store)
+    approve_profile(store, "user-1")
+    app = create_app(settings(hayes_root_discord_ids="admin-1"), store)
     client = app.test_client()
 
     set_logged_in_session(client, discord_id="user-1")
-    client.post(
-        "/submit",
-        data={"ticket_id": str(ticket_id), "content": "no percentage or repairs line here"},
-    )
+    client.post("/submit", data={"content": "no percentage or repairs line here"})
     receipt = store.list_receipts_by_submitter("user-1")[0]
     assert receipt["status"] == "review_required"
 
@@ -454,20 +538,14 @@ def test_admin_reject_rejects_an_already_rejected_receipt(tmp_path) -> None:
 
 def test_admin_reject_requires_admin_access(tmp_path) -> None:
     store = make_store(tmp_path)
-    ticket_id = store.create_ticket(
-        employee_name="Employee One", cid="100", created_by="admin-1", guild_id="guild-1"
-    )
+    approve_profile(store, "user-1")
     app = create_app(settings(), store)
     client = app.test_client()
 
     set_logged_in_session(client, discord_id="user-1")
-    client.post(
-        "/submit",
-        data={"ticket_id": str(ticket_id), "content": "Repairs: Door x1\nDiscount: -100%"},
-    )
+    client.post("/submit", data={"content": "Repairs: Door x1\nDiscount: -100%"})
     receipt = store.list_receipts_by_submitter("user-1")[0]
 
-    set_logged_in_session(client, discord_id="user-1")
     response = client.post(
         f"/admin/reject/{receipt['id']}", data={"reason": "I reject my own receipt"}
     )
@@ -476,53 +554,123 @@ def test_admin_reject_requires_admin_access(tmp_path) -> None:
     store.close()
 
 
-def test_admin_reject_is_scoped_to_the_receipts_own_guild(tmp_path) -> None:
+def test_admin_dashboard_hides_the_reject_button_for_a_rejected_receipt(tmp_path) -> None:
     store = make_store(tmp_path)
-    ticket_id = store.create_ticket(
-        employee_name="Employee One", cid="100", created_by="admin-1", guild_id="guild-1"
-    )
-    store.add_admin("admin-2", "guild-2", granted_by="owner-2")
-    app = create_app(settings(), store)
+    approve_profile(store, "user-1")
+    app = create_app(settings(hayes_root_discord_ids="admin-1"), store)
     client = app.test_client()
 
     set_logged_in_session(client, discord_id="user-1")
-    client.post(
-        "/submit",
-        data={"ticket_id": str(ticket_id), "content": "Repairs: Door x1\nDiscount: -100%"},
-    )
-    receipt = store.list_receipts_by_submitter("user-1")[0]
-    assert receipt["status"] == "approved"
-
-    set_logged_in_session(client, discord_id="admin-2")
-    response = client.post(
-        f"/admin/reject/{receipt['id']}", data={"reason": "Guild A admin trying to act"}
-    )
-
-    assert response.status_code == 403
-    unchanged = store.get_receipt_by_id(receipt["id"])
-    assert unchanged["status"] == "approved"
-    store.close()
-
-
-def test_admin_reject_hides_the_button_for_an_out_of_scope_receipt(tmp_path) -> None:
-    store = make_store(tmp_path)
-    ticket_id = store.create_ticket(
-        employee_name="Employee One", cid="100", created_by="admin-1", guild_id="guild-1"
-    )
-    store.add_admin("admin-2", "guild-2", granted_by="owner-2")
-    app = create_app(settings(), store)
-    client = app.test_client()
-
-    set_logged_in_session(client, discord_id="user-1")
-    client.post(
-        "/submit",
-        data={"ticket_id": str(ticket_id), "content": "Repairs: Door x1\nDiscount: -100%"},
-    )
+    client.post("/submit", data={"content": "Repairs: Door x1\nDiscount: -100%"})
     receipt = store.list_receipts_by_submitter("user-1")[0]
 
-    set_logged_in_session(client, discord_id="admin-2")
+    set_logged_in_session(client, discord_id="admin-1")
+    client.post(f"/admin/reject/{receipt['id']}", data={"reason": "Already handled"})
     response = client.get("/admin")
 
     assert response.status_code == 200
     assert f'/admin/reject/{receipt["id"]}'.encode() not in response.data
+    store.close()
+
+
+# --- staff management -----------------------------------------------------
+
+
+def test_staff_management_requires_admin(tmp_path) -> None:
+    app = create_app(settings(), make_store(tmp_path))
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="user-1")
+
+    response = client.get("/staff")
+
+    assert response.status_code == 403
+
+
+def test_staff_management_lists_profiles_with_counts(tmp_path) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "user-1", ingame_name="Dmitri Sarkaar", cid="2501")
+    store.create_profile(
+        "user-2", username="Robin", ingame_name="Robin Mutneja", cid="4345", status="pending"
+    )
+    app = create_app(settings(hayes_root_discord_ids="admin-1"), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="admin-1")
+
+    response = client.get("/staff")
+
+    assert response.status_code == 200
+    assert b"Dmitri Sarkaar" in response.data
+    assert b"Robin Mutneja" in response.data
+    assert b"2501" in response.data
+    store.close()
+
+
+def test_staff_management_search_filters_by_character_name(tmp_path) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "user-1", ingame_name="Dmitri Sarkaar")
+    approve_profile(store, "user-2", ingame_name="Robin Mutneja")
+    app = create_app(settings(hayes_root_discord_ids="admin-1"), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="admin-1")
+
+    response = client.get("/staff?q=Mutneja")
+
+    assert response.status_code == 200
+    assert b"Robin Mutneja" in response.data
+    assert b"Dmitri Sarkaar" not in response.data
+    store.close()
+
+
+def test_staff_update_approves_a_pending_profile(tmp_path) -> None:
+    store = make_store(tmp_path)
+    store.create_profile(
+        "user-1", username="Sarkaar", ingame_name="Dmitri Sarkaar", cid="2501", status="pending"
+    )
+    app = create_app(settings(hayes_root_discord_ids="admin-1"), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="admin-1")
+
+    response = client.post(
+        "/staff/user-1/update", data={"role": "Mechanic", "action": "approve"}
+    )
+
+    assert response.status_code == 302
+    profile = store.get_profile("user-1")
+    assert profile["status"] == "approved"
+    assert profile["role"] == "Mechanic"
+    assert profile["approved_by"] == "admin-1"
+    store.close()
+
+
+def test_staff_update_disables_an_approved_profile(tmp_path) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "user-1")
+    app = create_app(settings(hayes_root_discord_ids="admin-1"), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="admin-1")
+
+    response = client.post(
+        "/staff/user-1/update", data={"role": "Mechanic", "action": "disable"}
+    )
+
+    assert response.status_code == 302
+    assert store.get_profile("user-1")["status"] == "disabled"
+    store.close()
+
+
+def test_staff_update_requires_admin(tmp_path) -> None:
+    store = make_store(tmp_path)
+    store.create_profile(
+        "user-1", username="Sarkaar", ingame_name="Dmitri Sarkaar", cid="2501", status="pending"
+    )
+    app = create_app(settings(), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="user-1")
+
+    response = client.post(
+        "/staff/user-1/update", data={"role": "Root", "action": "approve"}
+    )
+
+    assert response.status_code == 403
+    assert store.get_profile("user-1")["status"] == "pending"
     store.close()

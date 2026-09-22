@@ -17,7 +17,7 @@
     <table class="min-w-full divide-y divide-slate-200">
       <thead class="bg-slate-50">
         <tr>
-          <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">Ticket</th>
+          <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">Submitter</th>
           <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">Status</th>
           <th class="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wide text-slate-500">Amount</th>
           <th class="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wide text-slate-500">Action</th>
@@ -26,7 +26,7 @@
       <tbody class="divide-y divide-slate-200 bg-white">
         {% for row in rows %}
         <tr>
-          <td class="px-4 py-3 text-sm text-slate-700">{{ row['ticket_label'] }}</td>
+          <td class="px-4 py-3 text-sm text-slate-700">{{ row['submitter_label'] }}</td>
           <td class="px-4 py-3 text-sm">{{ status_badge(row['status']) }}</td>
           <td class="px-4 py-3 text-right text-sm font-medium text-slate-900">
             ${{ '%.2f' % (row['contribution_cents'] / 100) }}

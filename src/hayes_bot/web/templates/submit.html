@@ -5,7 +5,8 @@
   <h1 class="text-2xl font-bold text-slate-900">Submit a Receipt</h1>
   <p class="mt-1 text-sm text-slate-500">
     Paste the repair receipt text below. The reimbursement percentage and repair
-    lines are calculated automatically from it.
+    lines are calculated automatically from it, and it's linked to your profile
+    ({{ current_user.username }}) automatically.
   </p>
 
   {% if error %}
@@ -15,44 +16,6 @@
   {% endif %}
 
   <form method="post" action="{{ url_for('submit_receipt') }}" class="mt-6 space-y-6" id="submit-form">
-    <div class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
-      <label for="ticket_id" class="block text-sm font-medium text-slate-700">Existing ticket</label>
-      <select id="ticket_id" name="ticket_id"
-              class="mt-1 block w-full rounded-md border-slate-300 py-2 pl-3 pr-10 text-base shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500 sm:text-sm">
-        <option value="">-- select an existing ticket --</option>
-        {% for ticket in tickets %}
-          <option value="{{ ticket['id'] }}">{{ ticket['employee_name'] }} (CID {{ ticket['cid'] }})</option>
-        {% endfor %}
-      </select>
-
-      <div class="relative mt-6">
-        <div class="absolute inset-0 flex items-center" aria-hidden="true">
-          <div class="w-full border-t border-slate-200"></div>
-        </div>
-        <div class="relative flex justify-center">
-          <span class="bg-white px-3 text-sm text-slate-500">or create a new ticket</span>
-        </div>
-      </div>
-
-      <div class="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <div>
-          <label for="new_employee_name" class="block text-sm font-medium text-slate-700">Employee name</label>
-          <input type="text" id="new_employee_name" name="new_employee_name"
-                 class="mt-1 block w-full rounded-md border-slate-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm">
-        </div>
-        <div>
-          <label for="new_cid" class="block text-sm font-medium text-slate-700">CID</label>
-          <input type="text" id="new_cid" name="new_cid"
-                 class="mt-1 block w-full rounded-md border-slate-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm">
-        </div>
-        <div>
-          <label for="new_guild_id" class="block text-sm font-medium text-slate-700">Guild ID</label>
-          <input type="text" id="new_guild_id" name="new_guild_id"
-                 class="mt-1 block w-full rounded-md border-slate-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm">
-        </div>
-      </div>
-    </div>
-
     <div class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
       <label for="content" class="block text-sm font-medium text-slate-700">Receipt text</label>
       <textarea id="content" name="content" rows="8" placeholder="Repairs: Door x1&#10;Discount: -100%"
