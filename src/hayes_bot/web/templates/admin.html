@@ -24,6 +24,11 @@
     <div class="mt-1 text-xs text-slate-400">
       {{ submitter['receipt_count'] }} receipt{{ "s" if submitter['receipt_count'] != 1 else "" }}
     </div>
+    {% if submitter['unpaid_cents'] > 0 %}
+      <div class="mt-2 text-sm font-semibold text-slate-900">
+        ${{ '%.2f' % (submitter['unpaid_cents'] / 100) }} outstanding
+      </div>
+    {% endif %}
   </a>
   {% endfor %}
 </div>

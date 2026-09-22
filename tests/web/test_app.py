@@ -473,11 +473,14 @@ def test_my_submissions_shows_zero_reimbursed_before_any_payout(tmp_path) -> Non
     client = app.test_client()
     set_logged_in_session(client, discord_id="user-1")
     client.post("/submit", data={"content": "Repairs: Door x1\nDiscount: -100%"})
+    receipt = store.list_receipts_by_submitter("user-1")[0]
 
     response = client.get("/my-submissions")
 
     assert response.status_code == 200
-    assert b"$0.00" in response.data
+    assert b"$0.00" in response.data  # Total Reimbursed, before any payout
+    expected_outstanding = f"${receipt['contribution_cents'] / 100:.2f}".encode()
+    assert expected_outstanding in response.data  # Outstanding card
     assert b"Payout History" not in response.data
     store.close()
 
@@ -575,6 +578,45 @@ def test_admin_dashboard_lists_every_submitter_with_a_receipt_count(tmp_path) ->
     assert b"Second Person" in response.data
     assert b'/admin/submitter/user-1"' in response.data
     assert b'/admin/submitter/user-2"' in response.data
+    store.close()
+
+
+def test_admin_dashboard_shows_each_submitters_outstanding_amount(tmp_path) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "user-1", ingame_name="First Person")
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
+    client = app.test_client()
+
+    set_logged_in_session(client, discord_id="user-1")
+    client.post("/submit", data={"content": "Repairs: Door x1\nDiscount: -100%"})
+    receipt = store.list_receipts_by_submitter("user-1")[0]
+
+    set_logged_in_session(client, discord_id="admin-1")
+    response = client.get("/admin")
+
+    assert response.status_code == 200
+    expected = f"${receipt['contribution_cents'] / 100:.2f} outstanding".encode()
+    assert expected in response.data
+    store.close()
+
+
+def test_admin_dashboard_hides_outstanding_for_a_submitter_already_paid_in_full(
+    tmp_path,
+) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "user-1", ingame_name="First Person")
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
+    client = app.test_client()
+
+    set_logged_in_session(client, discord_id="user-1")
+    client.post("/submit", data={"content": "Repairs: Door x1\nDiscount: -100%"})
+
+    set_logged_in_session(client, discord_id="admin-1")
+    client.post("/admin/submitter/user-1/payout", data={})
+    response = client.get("/admin")
+
+    assert response.status_code == 200
+    assert b"outstanding" not in response.data
     store.close()
 
 
@@ -797,6 +839,28 @@ def test_admin_submitter_page_shows_the_unpaid_total(tmp_path) -> None:
     assert response.status_code == 200
     expected = f"${receipt['contribution_cents'] / 100:.2f}".encode()
     assert expected in response.data
+    store.close()
+
+
+def test_admin_submitter_page_shows_total_reimbursed_after_a_payout(tmp_path) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "user-1")
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
+    client = app.test_client()
+
+    set_logged_in_session(client, discord_id="user-1")
+    client.post("/submit", data={"content": "Repairs: Door x1\nDiscount: -100%"})
+    receipt = store.list_receipts_by_submitter("user-1")[0]
+
+    set_logged_in_session(client, discord_id="admin-1")
+    client.post("/admin/submitter/user-1/payout", data={})
+    response = client.get("/admin/submitter/user-1")
+
+    assert response.status_code == 200
+    assert b"Total Reimbursed" in response.data
+    expected = f"${receipt['contribution_cents'] / 100:.2f}".encode()
+    # Total Reimbursed card + the receipt's own Amount column + the payout history row
+    assert response.data.count(expected) == 3
     store.close()
 
 

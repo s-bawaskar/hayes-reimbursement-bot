@@ -7,17 +7,23 @@
 </a>
 <h1 class="mt-2 text-2xl font-bold text-slate-900">{{ label }}</h1>
 
-<div class="mt-6 flex flex-wrap items-center justify-between gap-4 rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
-  <div>
-    <div class="text-sm font-medium text-slate-500">Unpaid Total</div>
-    <div class="mt-1 text-3xl font-bold text-slate-900">${{ '%.2f' % (unpaid_cents / 100) }}</div>
+<div class="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2">
+  <div class="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
+    <div>
+      <div class="text-sm font-medium text-slate-500">Outstanding</div>
+      <div class="mt-1 text-3xl font-bold text-slate-900">${{ '%.2f' % (unpaid_cents / 100) }}</div>
+    </div>
+    {% if unpaid_cents > 0 %}
+    <button type="button" id="payout-open"
+            class="rounded-md bg-emerald-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-emerald-500">
+      Mark as Paid
+    </button>
+    {% endif %}
   </div>
-  {% if unpaid_cents > 0 %}
-  <button type="button" id="payout-open"
-          class="rounded-md bg-emerald-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-emerald-500">
-    Mark as Paid
-  </button>
-  {% endif %}
+  <div class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm">
+    <div class="text-sm font-medium text-slate-500">Total Reimbursed</div>
+    <div class="mt-1 text-3xl font-bold text-emerald-600">${{ '%.2f' % (paid_cents / 100) }}</div>
+  </div>
 </div>
 
 <div class="mt-6 overflow-x-auto rounded-lg border border-slate-200 shadow-sm">

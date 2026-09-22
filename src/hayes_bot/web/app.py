@@ -335,6 +335,7 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
             "my_submissions.html",
             receipts=receipts,
             paid_total_cents=store.paid_total_cents(user.discord_id),
+            unpaid_total_cents=store.unpaid_total_cents(user.discord_id),
             payouts=payouts,
         )
 
@@ -376,6 +377,11 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
                 "receipt_count": len(receipts),
                 "pending_count": sum(
                     1 for r in receipts if r["status"] == "approval_pending"
+                ),
+                "unpaid_cents": sum(
+                    r["contribution_cents"]
+                    for r in receipts
+                    if r["status"] == "approved" and r["payout_id"] is None
                 ),
             }
             for author_id, receipts in receipts_by_author.items()
@@ -426,6 +432,7 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
             label=_submitter_label(receipts[0]),
             rows=rows,
             unpaid_cents=store.unpaid_total_cents(discord_id),
+            paid_cents=store.paid_total_cents(discord_id),
             payouts=payouts,
         )
 
