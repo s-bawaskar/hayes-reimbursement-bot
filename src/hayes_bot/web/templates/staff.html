@@ -65,7 +65,7 @@
             <form method="post" action="{{ url_for('staff_update', discord_id=profile['discord_id']) }}"
                   id="row-form-{{ loop.index }}">
               <select name="role"
-                      class="w-36 rounded-md border-slate-300 text-xs shadow-sm focus:border-indigo-500 focus:ring-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100">
+                      class="w-36 rounded-md border border-slate-300 text-xs shadow-sm transition-colors focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:focus:border-indigo-500">
                 {% for choice in role_choices %}
                   <option value="{{ choice }}" {{ "selected" if profile['role'] == choice else "" }}>
                     {{ choice if choice else "-- none --" }}
