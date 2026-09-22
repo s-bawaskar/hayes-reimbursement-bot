@@ -54,17 +54,17 @@
     <tbody class="divide-y divide-slate-200 bg-white dark:divide-slate-800 dark:bg-slate-900">
       {% for row in rows %}
       <tr class="transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/50">
-        <td class="px-4 py-3 text-sm text-slate-700 dark:text-slate-300">{{ label }}</td>
-        <td class="px-4 py-3 text-sm">
+        <td class="px-4 py-3 align-middle text-sm text-slate-700 dark:text-slate-300">{{ label }}</td>
+        <td class="px-4 py-3 align-middle text-sm">
           {{ status_badge(row['status']) }}
           {% if row['paid'] %}
             <span class="ml-1 inline-flex items-center rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">Paid</span>
           {% endif %}
         </td>
-        <td class="px-4 py-3 text-right text-sm font-medium text-slate-900 dark:text-white">
+        <td class="px-4 py-3 align-middle text-right text-sm font-medium text-slate-900 dark:text-white">
           ${{ '%.2f' % (row['contribution_cents'] / 100) }}
         </td>
-        <td class="px-4 py-3 text-right text-sm">
+        <td class="px-4 py-3 align-middle text-right text-sm">
           {% if row['can_reject'] %}
           <form method="post" action="{{ url_for('admin_reject', receipt_id=row['id']) }}"
                 class="reject-form flex items-center justify-end gap-2">
@@ -79,7 +79,7 @@
           <span class="text-slate-400 dark:text-slate-600">&mdash;</span>
           {% endif %}
         </td>
-        <td class="px-4 py-3 text-right">
+        <td class="px-4 py-3 align-middle text-right">
           <button type="button" aria-expanded="false" aria-controls="receipt-detail-{{ row['id'] }}"
                   onclick="var d=document.getElementById('receipt-detail-{{ row['id'] }}'); var nowHidden=d.classList.toggle('hidden'); this.setAttribute('aria-expanded', nowHidden ? 'false' : 'true'); this.classList.toggle('rotate-90', !nowHidden);"
                   class="inline-flex items-center justify-center rounded-md p-1.5 text-slate-400 transition-transform hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-300">
@@ -178,13 +178,13 @@
       <tbody class="divide-y divide-slate-200 bg-white dark:divide-slate-800 dark:bg-slate-900">
         {% for payout in payouts %}
         <tr class="transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/50">
-          <td class="px-4 py-3 text-sm text-slate-600 dark:text-slate-400">{{ payout['paid_at'] | ist }}</td>
-          <td class="px-4 py-3 text-right text-sm font-medium text-slate-900 dark:text-white">
+          <td class="px-4 py-3 align-middle text-sm text-slate-600 dark:text-slate-400">{{ payout['paid_at'] | ist }}</td>
+          <td class="px-4 py-3 align-middle text-right text-sm font-medium text-slate-900 dark:text-white">
             ${{ '%.2f' % (payout['total_cents'] / 100) }}
           </td>
-          <td class="px-4 py-3 text-sm text-slate-700 dark:text-slate-300">{{ payout['paid_by'] }}</td>
-          <td class="px-4 py-3 text-sm text-slate-500 dark:text-slate-400">{{ payout['note'] or '—' }}</td>
-          <td class="px-4 py-3 text-right">
+          <td class="px-4 py-3 align-middle text-sm text-slate-700 dark:text-slate-300">{{ payout['paid_by'] }}</td>
+          <td class="px-4 py-3 align-middle text-sm text-slate-500 dark:text-slate-400">{{ payout['note'] or '—' }}</td>
+          <td class="px-4 py-3 align-middle text-right">
             {% if payout['can_undo'] %}
             <button type="button" class="undo-payout-open text-xs font-medium text-red-600 transition-colors hover:text-red-500 dark:text-red-400"
                     data-undo-url="{{ url_for('admin_submitter_payout_undo', discord_id=discord_id, payout_id=payout['id']) }}">

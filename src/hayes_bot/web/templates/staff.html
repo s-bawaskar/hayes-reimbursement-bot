@@ -54,18 +54,18 @@
       {% for row in rows %}
       {% set profile = row['profile'] %}
       <tr class="transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/50">
-        <td class="px-4 py-3 text-sm">
+        <td class="px-4 py-3 align-middle text-sm">
           <div class="font-medium text-slate-900 dark:text-white">{{ profile['ingame_name'] }}</div>
           <div class="text-xs text-slate-400 dark:text-slate-500">{{ profile['username'] }} &middot; {{ profile['discord_id'] }}</div>
         </td>
-        <td class="px-4 py-3 text-sm text-slate-700 dark:text-slate-300">{{ profile['ingame_name'] }}</td>
-        <td class="px-4 py-3 text-sm text-slate-700 dark:text-slate-300">{{ profile['cid'] }}</td>
-        <td class="px-4 py-3 text-sm">
+        <td class="px-4 py-3 align-middle text-sm text-slate-700 dark:text-slate-300">{{ profile['ingame_name'] }}</td>
+        <td class="px-4 py-3 align-middle text-sm text-slate-700 dark:text-slate-300">{{ profile['cid'] }}</td>
+        <td class="px-4 py-3 align-middle text-sm">
           {% if row['can_edit'] %}
             <form method="post" action="{{ url_for('staff_update', discord_id=profile['discord_id']) }}"
                   id="row-form-{{ loop.index }}">
               <select name="role"
-                      class="block w-44 rounded-md border border-slate-300 py-2 pl-3 pr-10 shadow-sm transition-colors focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:focus:border-indigo-500 sm:text-sm">
+                      class="block w-40 rounded-md border border-slate-300 py-1.5 pl-3 pr-9 shadow-sm transition-colors focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:focus:border-indigo-500 sm:text-sm">
                 {% for choice in role_choices %}
                   <option value="{{ choice }}" {{ "selected" if profile['role'] == choice else "" }}>
                     {{ choice if choice else "-- none --" }}
@@ -79,8 +79,8 @@
             </span>
           {% endif %}
         </td>
-        <td class="px-4 py-3 text-sm">{{ status_badge(profile['status']) }}</td>
-        <td class="px-4 py-3 text-right text-sm">
+        <td class="px-4 py-3 align-middle text-sm">{{ status_badge(profile['status']) }}</td>
+        <td class="px-4 py-3 align-middle text-right text-sm">
           {% if row['can_edit'] %}
           <div class="flex items-center justify-end gap-2">
             {% if profile['status'] == 'approved' %}
