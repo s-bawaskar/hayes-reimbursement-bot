@@ -1,0 +1,10 @@
+[Unit]
+Description=Check HAYES VIP website health and alert on Discord if down
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=hayesbot
+Group=hayesbot
+EnvironmentFile=-/etc/hayes-bot.env
+ExecStart=/opt/hayes-bot/scripts/healthcheck.sh

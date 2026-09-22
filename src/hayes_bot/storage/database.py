@@ -7,7 +7,7 @@ import json
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
@@ -778,6 +778,54 @@ class ReceiptStore:
             "SELECT * FROM payouts WHERE author_id = ? ORDER BY id DESC",
             (author_id,),
         ).fetchall()
+
+    UNDO_PAYOUT_WINDOW = timedelta(hours=24)
+
+    def undo_payout(self, payout_id: int, actor_id: str) -> None:
+        """Reverse a payout: unmark its receipts as paid and delete the record.
+
+        Deliberately narrow, as a misclick safety net rather than a general
+        "edit history" feature: only the *most recent* payout for that
+        submitter can be undone (an older one can't be pulled out from under
+        later ones without the ordering getting confusing), and only within
+        `UNDO_PAYOUT_WINDOW` of when it was recorded -- past that, the
+        submitter may already be relying on it, and reversing it should be a
+        manual adjustment with its own explanation, not a silent undo.
+        """
+        now_dt = datetime.now().astimezone()
+        with self._transaction() as connection:
+            payout = connection.execute(
+                "SELECT * FROM payouts WHERE id = ?", (payout_id,)
+            ).fetchone()
+            if payout is None:
+                raise ValueError("Payout not found")
+            latest = connection.execute(
+                "SELECT id FROM payouts WHERE author_id = ? ORDER BY id DESC LIMIT 1",
+                (payout["author_id"],),
+            ).fetchone()
+            if latest is None or latest["id"] != payout_id:
+                raise ValueError("Only the most recent payout for a submitter can be undone")
+            paid_at = datetime.fromisoformat(payout["paid_at"])
+            if now_dt - paid_at > self.UNDO_PAYOUT_WINDOW:
+                raise ValueError("This payout is too old to undo")
+            connection.execute(
+                "UPDATE receipts SET payout_id = NULL WHERE payout_id = ?", (payout_id,)
+            )
+            connection.execute("DELETE FROM payouts WHERE id = ?", (payout_id,))
+            self._audit(
+                connection,
+                event_type="payout_undone",
+                actor_id=actor_id,
+                receipt_id=None,
+                period_id=None,
+                details={
+                    "payout_id": payout_id,
+                    "author_id": payout["author_id"],
+                    "total_cents": payout["total_cents"],
+                    "original_note": payout["note"],
+                },
+                created_at=now_dt.isoformat(),
+            )
 
     def mark_deleted(self, message_id: str, actor_id: str | None = None) -> bool:
         now = datetime.now().astimezone().isoformat()

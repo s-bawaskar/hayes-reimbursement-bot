@@ -175,6 +175,39 @@ Copy at least occasional backups to a separate private location outside this VM 
 Azure Storage account with a lifecycle policy, or `az storage blob upload`). A backup on the
 same VM does not protect against VM deletion, disk failure, or account loss.
 
+## 6a. Uptime monitoring (web VM only)
+
+`GET /healthz` is an unauthenticated liveness check (touches the database, not just "is the
+process running") returning `{"status": "ok"}` / 200, or 503 if the database is unreachable.
+`scripts/healthcheck.sh` polls it every 5 minutes and only alerts on Discord when the state
+actually *changes* (up→down or down→up), not on every failed check, so an outage doesn't spam
+the channel:
+
+```bash
+sudo cp deploy/systemd/hayes-web-healthcheck.service /etc/systemd/system/
+sudo cp deploy/systemd/hayes-web-healthcheck.timer /etc/systemd/system/
+sudo chmod +x /opt/hayes-bot/scripts/healthcheck.sh
+sudo systemctl daemon-reload
+sudo systemctl enable --now hayes-web-healthcheck.timer
+```
+
+Alerts are optional: without a webhook configured, state changes still land in
+`journalctl -u hayes-web-healthcheck`, just not on Discord. To also get a Discord ping, create
+a webhook in whatever channel/server you want alerts in (Server Settings → Integrations →
+Webhooks → New Webhook → Copy URL) and add its URL to `/etc/hayes-bot.env`:
+
+```
+HAYES_HEALTHCHECK_WEBHOOK_URL=https://discord.com/api/webhooks/...
+```
+
+then `sudo systemctl restart hayes-web-healthcheck.timer` isn't even necessary — the next run
+picks up the env file fresh. Verify with:
+
+```bash
+sudo systemctl start hayes-web-healthcheck.service
+journalctl -u hayes-web-healthcheck -n 5 --no-pager
+```
+
 ## 7. Updates
 
 ### Automatic (if `hayes-bot-deploy.timer` is enabled)

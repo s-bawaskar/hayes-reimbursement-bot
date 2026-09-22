@@ -68,6 +68,28 @@ def test_create_app_requires_a_flask_secret_key(tmp_path) -> None:
         raise AssertionError("Expected create_app to reject a blank FLASK_SECRET_KEY")
 
 
+def test_healthz_reports_ok_without_requiring_login(tmp_path) -> None:
+    app = create_app(settings(), make_store(tmp_path))
+    client = app.test_client()
+
+    response = client.get("/healthz")
+
+    assert response.status_code == 200
+    assert response.get_json() == {"status": "ok"}
+
+
+def test_healthz_reports_503_when_the_database_is_unreachable(tmp_path) -> None:
+    store = make_store(tmp_path)
+    app = create_app(settings(), store)
+    client = app.test_client()
+    store.close()  # simulate a broken/unreachable database connection
+
+    response = client.get("/healthz")
+
+    assert response.status_code == 503
+    assert response.get_json()["status"] == "error"
+
+
 def test_login_redirects_to_discords_authorization_url(tmp_path) -> None:
     app = create_app(settings(), make_store(tmp_path))
     client = app.test_client()
@@ -913,6 +935,66 @@ def test_admin_submitter_payout_requires_manager_rank_or_higher(tmp_path) -> Non
     response = client.post("/admin/submitter/user-1/payout", data={"note": "sneaky"})
 
     assert response.status_code == 403
+    store.close()
+
+
+def test_admin_submitter_payout_undo_reverses_the_payout(tmp_path) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "user-1")
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
+    client = app.test_client()
+
+    set_logged_in_session(client, discord_id="user-1")
+    client.post("/submit", data={"content": "Repairs: Door x1\nDiscount: -100%"})
+    receipt = store.list_receipts_by_submitter("user-1")[0]
+
+    set_logged_in_session(client, discord_id="admin-1")
+    client.post("/admin/submitter/user-1/payout", data={})
+    payout_id = store.list_payouts("user-1")[0]["id"]
+
+    response = client.post(f"/admin/submitter/user-1/payout/{payout_id}/undo")
+
+    assert response.status_code == 302
+    assert store.get_receipt_by_id(receipt["id"])["payout_id"] is None
+    assert store.list_payouts("user-1") == []
+    store.close()
+
+
+def test_admin_submitter_payout_undo_requires_manager_rank_or_higher(tmp_path) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "user-1")
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
+    client = app.test_client()
+
+    set_logged_in_session(client, discord_id="user-1")
+    client.post("/submit", data={"content": "Repairs: Door x1\nDiscount: -100%"})
+
+    set_logged_in_session(client, discord_id="admin-1")
+    client.post("/admin/submitter/user-1/payout", data={})
+    payout_id = store.list_payouts("user-1")[0]["id"]
+
+    set_logged_in_session(client, discord_id="user-1")
+    response = client.post(f"/admin/submitter/user-1/payout/{payout_id}/undo")
+
+    assert response.status_code == 403
+    store.close()
+
+
+def test_admin_submitter_page_shows_an_undo_button_for_the_latest_payout(tmp_path) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "user-1")
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
+    client = app.test_client()
+
+    set_logged_in_session(client, discord_id="user-1")
+    client.post("/submit", data={"content": "Repairs: Door x1\nDiscount: -100%"})
+
+    set_logged_in_session(client, discord_id="admin-1")
+    client.post("/admin/submitter/user-1/payout", data={})
+    response = client.get("/admin/submitter/user-1")
+
+    assert response.status_code == 200
+    assert b"undo-payout-open" in response.data
     store.close()
 
 

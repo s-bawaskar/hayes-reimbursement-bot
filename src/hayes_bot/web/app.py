@@ -189,6 +189,19 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
 
         return wrapped
 
+    @app.get("/healthz")
+    def healthz():
+        """Unauthenticated liveness check for uptime monitoring/load balancers.
+
+        Touches the database (not just "did the process start") so a broken
+        or locked SQLite file shows up as unhealthy, not a false green.
+        """
+        try:
+            store.get_profile("__healthcheck__")
+        except sqlite3.Error as error:
+            return ({"status": "error", "detail": str(error)}, 503)
+        return ({"status": "ok"}, 200)
+
     @app.get("/login")
     def login():
         state = secrets.token_urlsafe(32)
@@ -417,15 +430,22 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
                     "reject_reason": rejection["reason"] if rejection else None,
                 }
             )
-        payouts = [
-            {
-                "total_cents": payout["total_cents"],
-                "paid_by": _display_name_for(payout["paid_by"]),
-                "paid_at": payout["paid_at"],
-                "note": payout["note"],
-            }
-            for payout in store.list_payouts(discord_id)
-        ]
+        payouts = []
+        for index, payout in enumerate(store.list_payouts(discord_id)):
+            paid_at = datetime.fromisoformat(payout["paid_at"])
+            within_window = (
+                datetime.now().astimezone() - paid_at <= ReceiptStore.UNDO_PAYOUT_WINDOW
+            )
+            payouts.append(
+                {
+                    "id": payout["id"],
+                    "total_cents": payout["total_cents"],
+                    "paid_by": _display_name_for(payout["paid_by"]),
+                    "paid_at": payout["paid_at"],
+                    "note": payout["note"],
+                    "can_undo": index == 0 and within_window,
+                }
+            )
         return render_template(
             "admin_submitter.html",
             discord_id=discord_id,
@@ -468,6 +488,20 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
             return (str(error), 400)
 
         flash(f"Recorded payout for {_display_name_for(discord_id)}.")
+        return redirect(url_for("admin_submitter", discord_id=discord_id))
+
+    @app.post("/admin/submitter/<discord_id>/payout/<int:payout_id>/undo")
+    @require_login
+    @require_staff_access
+    def admin_submitter_payout_undo(discord_id: str, payout_id: int):
+        user = _session_user()
+        assert user is not None
+        try:
+            store.undo_payout(payout_id, actor_id=user.discord_id)
+        except ValueError as error:
+            return (str(error), 400)
+
+        flash(f"Undid payout for {_display_name_for(discord_id)}.")
         return redirect(url_for("admin_submitter", discord_id=discord_id))
 
     @app.get("/staff")

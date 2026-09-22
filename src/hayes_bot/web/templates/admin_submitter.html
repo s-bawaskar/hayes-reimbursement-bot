@@ -110,6 +110,7 @@
           <th class="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Amount</th>
           <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Paid By</th>
           <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Note</th>
+          <th class="px-4 py-3"></th>
         </tr>
       </thead>
       <tbody class="divide-y divide-slate-200 bg-white dark:divide-slate-800 dark:bg-slate-900">
@@ -121,12 +122,69 @@
           </td>
           <td class="px-4 py-3 text-sm text-slate-700 dark:text-slate-300">{{ payout['paid_by'] }}</td>
           <td class="px-4 py-3 text-sm text-slate-500 dark:text-slate-400">{{ payout['note'] or '—' }}</td>
+          <td class="px-4 py-3 text-right">
+            {% if payout['can_undo'] %}
+            <button type="button" class="undo-payout-open text-xs font-medium text-red-600 transition-colors hover:text-red-500 dark:text-red-400"
+                    data-undo-url="{{ url_for('admin_submitter_payout_undo', discord_id=discord_id, payout_id=payout['id']) }}">
+              Undo
+            </button>
+            {% endif %}
+          </td>
         </tr>
         {% endfor %}
       </tbody>
     </table>
   </div>
 </div>
+
+<div id="undo-payout-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 px-4">
+  <div class="w-full max-w-sm animate-modal-in rounded-lg bg-white p-6 shadow-xl dark:bg-slate-800">
+    <h2 class="text-base font-semibold text-slate-900 dark:text-white">Undo this payout?</h2>
+    <p class="mt-1 text-sm text-slate-500 dark:text-slate-400">
+      Its receipts go back to unpaid. Only available within 24 hours of recording it.
+    </p>
+    <form id="undo-payout-form" method="post" action="" class="mt-5 flex justify-end gap-2">
+      <button type="button" id="undo-payout-modal-cancel"
+              class="rounded-md bg-white px-3 py-2 text-sm font-semibold text-slate-900 shadow-sm ring-1 ring-inset ring-slate-300 transition-colors hover:bg-slate-50 dark:bg-slate-700 dark:text-white dark:ring-slate-600 dark:hover:bg-slate-600">
+        Cancel
+      </button>
+      <button type="submit"
+              class="rounded-md bg-red-600 px-3 py-2 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-red-500">
+        Undo Payout
+      </button>
+    </form>
+  </div>
+</div>
+<script>
+  (function () {
+    var modal = document.getElementById("undo-payout-modal");
+    var form = document.getElementById("undo-payout-form");
+    var cancelButton = document.getElementById("undo-payout-modal-cancel");
+    if (!modal || !form) {
+      return;
+    }
+    function openModal(url) {
+      form.setAttribute("action", url);
+      modal.classList.remove("hidden");
+      modal.classList.add("flex");
+    }
+    function closeModal() {
+      modal.classList.add("hidden");
+      modal.classList.remove("flex");
+    }
+    document.querySelectorAll(".undo-payout-open").forEach(function (button) {
+      button.addEventListener("click", function () {
+        openModal(button.dataset.undoUrl);
+      });
+    });
+    cancelButton.addEventListener("click", closeModal);
+    modal.addEventListener("click", function (event) {
+      if (event.target === modal) {
+        closeModal();
+      }
+    });
+  })();
+</script>
 {% endif %}
 
 <div id="payout-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 px-4">

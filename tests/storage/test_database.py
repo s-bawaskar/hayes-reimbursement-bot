@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta
 from decimal import Decimal
 
 from hayes_bot.calculation import ParsedReceipt, RepairLine, RepairType, Severity
@@ -1140,6 +1141,102 @@ def test_record_payout_does_not_double_count_a_receipt_already_paid(tmp_path) ->
     payouts = store.list_payouts("user-1")
     assert len(payouts) == 2
     assert payouts[0]["id"] == second_payout_id  # newest first
+    store.close()
+
+
+def test_undo_payout_unmarks_its_receipts_and_removes_the_record(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    period_id = store.create_period("2026-09-14", "2026-09-20")
+    receipt_id, _status, _cents = store.save_web_receipt(
+        author_id="user-1",
+        submitted_at="2026-09-16T12:00:00+05:30",
+        content="Repairs: Door x1 -100%",
+        period_id=period_id,
+        parsed=parsed_receipt(RepairLine(RepairType.DOOR)),
+    )
+    payout_id = store.record_payout("user-1", actor_id="admin-1", note="Cash handoff")
+    assert store.unpaid_total_cents("user-1") == 0
+
+    store.undo_payout(payout_id, actor_id="admin-2")
+
+    assert store.get_receipt_by_id(receipt_id)["payout_id"] is None
+    assert store.unpaid_total_cents("user-1") > 0
+    assert store.list_payouts("user-1") == []
+    audit = store._connection.execute(
+        "SELECT event_type, actor_id, details_json FROM audit_events ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    assert audit["event_type"] == "payout_undone"
+    assert audit["actor_id"] == "admin-2"
+    assert f'"payout_id": {payout_id}' in audit["details_json"]
+    store.close()
+
+
+def test_undo_payout_rejects_an_unknown_payout_id(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+
+    try:
+        store.undo_payout(9999, actor_id="admin-1")
+    except ValueError as error:
+        assert "not found" in str(error).lower()
+    else:
+        raise AssertionError("Expected a ValueError for an unknown payout id")
+    store.close()
+
+
+def test_undo_payout_rejects_an_older_payout_when_a_newer_one_exists(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    period_id = store.create_period("2026-09-14", "2026-09-20")
+    store.save_web_receipt(
+        author_id="user-1",
+        submitted_at="2026-09-16T12:00:00+05:30",
+        content="Repairs: Door x1 -100%",
+        period_id=period_id,
+        parsed=parsed_receipt(RepairLine(RepairType.DOOR)),
+    )
+    first_payout_id = store.record_payout("user-1", actor_id="admin-1")
+    store.save_web_receipt(
+        author_id="user-1",
+        submitted_at="2026-09-17T12:00:00+05:30",
+        content="Repairs: Window x1 -100%",
+        period_id=period_id,
+        parsed=parsed_receipt(RepairLine(RepairType.WINDOW)),
+    )
+    store.record_payout("user-1", actor_id="admin-1")
+
+    try:
+        store.undo_payout(first_payout_id, actor_id="admin-1")
+    except ValueError as error:
+        assert "most recent" in str(error).lower()
+    else:
+        raise AssertionError("Expected a ValueError for undoing a non-latest payout")
+    store.close()
+
+
+def test_undo_payout_rejects_once_the_window_has_passed(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    period_id = store.create_period("2026-09-14", "2026-09-20")
+    store.save_web_receipt(
+        author_id="user-1",
+        submitted_at="2026-09-16T12:00:00+05:30",
+        content="Repairs: Door x1 -100%",
+        period_id=period_id,
+        parsed=parsed_receipt(RepairLine(RepairType.DOOR)),
+    )
+    payout_id = store.record_payout("user-1", actor_id="admin-1")
+    long_ago = (
+        datetime.now().astimezone() - timedelta(hours=25)
+    ).isoformat()
+    store._connection.execute(
+        "UPDATE payouts SET paid_at = ? WHERE id = ?", (long_ago, payout_id)
+    )
+    store._connection.commit()
+
+    try:
+        store.undo_payout(payout_id, actor_id="admin-1")
+    except ValueError as error:
+        assert "too old" in str(error).lower()
+    else:
+        raise AssertionError("Expected a ValueError for undoing a payout past the window")
     store.close()
 
 
