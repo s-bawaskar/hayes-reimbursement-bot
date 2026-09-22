@@ -29,7 +29,7 @@ from __future__ import annotations
 import secrets
 import sqlite3
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import wraps
 
 from flask import Flask, flash, redirect, render_template, request, session, url_for
@@ -111,6 +111,13 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
 
     app = Flask(__name__)
     app.secret_key = settings.flask_secret_key
+    # Flask's session cookie is a plain (non-"permanent") session cookie by
+    # default -- no Expires/Max-Age at all, so browsers drop it the moment the
+    # browser itself closes, not just the tab. That meant every user had to
+    # re-login with Discord constantly. `callback()` sets `session.permanent =
+    # True` on login, which switches it to an actual persistent cookie valid
+    # for this long.
+    app.permanent_session_lifetime = timedelta(days=30)
     app.jinja_env.filters["ist"] = _format_ist
 
     @app.context_processor
@@ -217,6 +224,7 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
             return ("Invalid or expired login attempt.", 400)
         access_token = exchange_code_for_token(code, settings)
         user = fetch_discord_user(access_token)
+        session.permanent = True
         session["user"] = {
             "discord_id": user.discord_id,
             "username": user.username,

@@ -128,6 +128,18 @@ def test_callback_with_matching_state_logs_the_user_in(tmp_path) -> None:
         }
 
 
+def test_callback_makes_the_session_permanent_so_it_survives_browser_restarts(
+    tmp_path,
+) -> None:
+    app = create_app(settings(), make_store(tmp_path))
+    client = app.test_client()
+
+    logged_in_client(client)
+
+    with client.session_transaction() as flask_session:
+        assert flask_session.permanent is True
+
+
 def test_callback_rejects_a_missing_state(tmp_path) -> None:
     app = create_app(settings(), make_store(tmp_path))
     client = app.test_client()
