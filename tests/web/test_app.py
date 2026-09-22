@@ -677,6 +677,27 @@ def test_admin_submitter_page_hides_the_reject_button_for_a_rejected_receipt(tmp
     store.close()
 
 
+def test_admin_submitter_page_shows_who_rejected_a_receipt_and_why(tmp_path) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "user-1")
+    approve_profile(store, "admin-1", ingame_name="The Reviewer")
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
+    client = app.test_client()
+
+    set_logged_in_session(client, discord_id="user-1")
+    client.post("/submit", data={"content": "Repairs: Door x1\nDiscount: -100%"})
+    receipt = store.list_receipts_by_submitter("user-1")[0]
+
+    set_logged_in_session(client, discord_id="admin-1")
+    client.post(f"/admin/reject/{receipt['id']}", data={"reason": "Duplicate submission"})
+    response = client.get("/admin/submitter/user-1")
+
+    assert response.status_code == 200
+    assert b"The Reviewer" in response.data
+    assert b"Duplicate submission" in response.data
+    store.close()
+
+
 # --- staff management -----------------------------------------------------
 
 

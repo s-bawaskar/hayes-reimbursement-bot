@@ -331,6 +331,12 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
             return "Unknown"
         return f"{ticket['employee_name']} (CID {ticket['cid']})"
 
+    def _display_name_for(discord_id: str) -> str:
+        """Short display name for an actor (e.g. who rejected a receipt) --
+        their in-game name if they have a profile, else the raw Discord ID."""
+        profile = store.get_profile(discord_id)
+        return profile["ingame_name"] if profile is not None else discord_id
+
     @app.get("/admin")
     @require_login
     @require_staff_access
@@ -358,17 +364,25 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
         receipts = store.list_receipts_by_submitter(discord_id)
         if not receipts:
             return ("Not found", 404)
-        rows = [
-            {
-                "id": receipt["id"],
-                "status": receipt["status"],
-                "contribution_cents": receipt["contribution_cents"],
-                "can_reject": receipt["status"] in ("approval_pending", "approved"),
-                "content": receipt["current_content"],
-                "submitted_at": receipt["message_created_at"],
-            }
-            for receipt in receipts
-        ]
+        rows = []
+        for receipt in receipts:
+            rejection = (
+                store.get_rejection(receipt["id"]) if receipt["status"] == "rejected" else None
+            )
+            rows.append(
+                {
+                    "id": receipt["id"],
+                    "status": receipt["status"],
+                    "contribution_cents": receipt["contribution_cents"],
+                    "can_reject": receipt["status"] in ("approval_pending", "approved"),
+                    "content": receipt["current_content"],
+                    "submitted_at": receipt["message_created_at"],
+                    "rejected_by": (
+                        _display_name_for(rejection["actor_id"]) if rejection else None
+                    ),
+                    "reject_reason": rejection["reason"] if rejection else None,
+                }
+            )
         return render_template(
             "admin_submitter.html",
             discord_id=discord_id,

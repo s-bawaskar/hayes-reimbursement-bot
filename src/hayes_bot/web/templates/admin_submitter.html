@@ -29,8 +29,7 @@
         <td class="px-4 py-3 text-right text-sm">
           {% if row['can_reject'] %}
           <form method="post" action="{{ url_for('admin_reject', receipt_id=row['id']) }}"
-                class="flex items-center justify-end gap-2"
-                onsubmit="return confirm('Reject this receipt?');">
+                class="reject-form flex items-center justify-end gap-2">
             <input type="text" name="reason" placeholder="Reason" required
                    class="w-28 rounded-md border-slate-300 text-xs shadow-sm focus:border-red-500 focus:ring-red-500 sm:w-40">
             <button type="submit"
@@ -56,6 +55,17 @@
         <td colspan="5" class="bg-slate-50 px-4 py-4">
           <div class="text-xs font-semibold uppercase tracking-wide text-slate-500">Submitted</div>
           <div class="mt-1 text-sm text-slate-700">{{ row['submitted_at'] | ist }}</div>
+
+          {% if row['status'] == 'rejected' %}
+            <div class="mt-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Rejected By</div>
+            <div class="mt-1 text-sm text-slate-700">{{ row['rejected_by'] }}</div>
+            <div class="mt-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Reason</div>
+            <div class="mt-1 text-sm text-slate-700">{{ row['reject_reason'] }}</div>
+          {% elif row['status'] == 'approved' %}
+            <div class="mt-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Approved By</div>
+            <div class="mt-1 text-sm text-slate-700">Automatically approved (100% eligible)</div>
+          {% endif %}
+
           <div class="mt-3 text-xs font-semibold uppercase tracking-wide text-slate-500">Receipt Text</div>
           <pre class="mt-1 whitespace-pre-wrap break-words rounded-md border border-slate-200 bg-white p-3 font-mono text-xs text-slate-700">{{ row['content'] }}</pre>
         </td>
@@ -64,4 +74,63 @@
     </tbody>
   </table>
 </div>
+
+<div id="reject-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 px-4">
+  <div class="w-full max-w-sm rounded-lg bg-white p-6 shadow-xl">
+    <h2 class="text-base font-semibold text-slate-900">Reject this receipt?</h2>
+    <p class="mt-1 text-sm text-slate-500">This reverses its contribution. It can't be undone from here.</p>
+    <div class="mt-5 flex justify-end gap-2">
+      <button type="button" id="reject-modal-cancel"
+              class="rounded-md bg-white px-3 py-2 text-sm font-semibold text-slate-900 shadow-sm ring-1 ring-inset ring-slate-300 hover:bg-slate-50">
+        Cancel
+      </button>
+      <button type="button" id="reject-modal-confirm"
+              class="rounded-md bg-red-600 px-3 py-2 text-sm font-semibold text-white shadow-sm hover:bg-red-500">
+        Reject
+      </button>
+    </div>
+  </div>
+</div>
+<script>
+  (function () {
+    var modal = document.getElementById("reject-modal");
+    var confirmButton = document.getElementById("reject-modal-confirm");
+    var cancelButton = document.getElementById("reject-modal-cancel");
+    var pendingForm = null;
+
+    function openModal(form) {
+      pendingForm = form;
+      modal.classList.remove("hidden");
+      modal.classList.add("flex");
+    }
+    function closeModal() {
+      pendingForm = null;
+      modal.classList.add("hidden");
+      modal.classList.remove("flex");
+    }
+
+    document.querySelectorAll(".reject-form").forEach(function (form) {
+      form.addEventListener("submit", function (event) {
+        if (form.dataset.confirmed === "true") {
+          return;
+        }
+        event.preventDefault();
+        openModal(form);
+      });
+    });
+    cancelButton.addEventListener("click", closeModal);
+    confirmButton.addEventListener("click", function () {
+      if (pendingForm) {
+        pendingForm.dataset.confirmed = "true";
+        pendingForm.requestSubmit();
+      }
+      closeModal();
+    });
+    modal.addEventListener("click", function (event) {
+      if (event.target === modal) {
+        closeModal();
+      }
+    });
+  })();
+</script>
 {% endblock %}

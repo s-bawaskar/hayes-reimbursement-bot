@@ -787,6 +787,31 @@ class ReceiptStore:
                 created_at=now,
             )
 
+    def get_rejection(self, receipt_id: int) -> dict[str, object] | None:
+        """Who rejected a receipt and why, for display in the admin UI.
+
+        Reads back the audit trail `reject_receipt` wrote (there's no
+        `rejected_by`/`rejected_reason` column on `receipts` itself); the most
+        recent matching event covers a receipt rejected more than once via
+        approve/reject reversal, though that's not a flow this app exposes.
+        """
+        row = self._connection.execute(
+            """
+            SELECT actor_id, details_json, created_at FROM audit_events
+            WHERE receipt_id = ? AND event_type = 'receipt_rejected'
+            ORDER BY id DESC LIMIT 1
+            """,
+            (receipt_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        details = json.loads(row["details_json"])
+        return {
+            "actor_id": row["actor_id"],
+            "reason": details["reason"],
+            "rejected_at": row["created_at"],
+        }
+
     def list_all_receipts(self) -> list[sqlite3.Row]:
         return self._connection.execute(
             "SELECT * FROM receipts ORDER BY author_id, created_at DESC, id DESC"

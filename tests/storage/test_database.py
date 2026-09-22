@@ -943,6 +943,47 @@ def test_reject_receipt_can_reverse_an_already_approved_receipt(tmp_path) -> Non
     store.close()
 
 
+def test_get_rejection_returns_who_rejected_it_and_why(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    period_id = store.create_period("2026-09-14", "2026-09-20")
+    store.save_receipt(
+        message_id="message-1",
+        channel_id="channel-1",
+        author_id="author-1",
+        message_created_at="2026-09-14T12:00:00+05:30",
+        content="Repairs: Door x1 -100%",
+        period_id=period_id,
+        parsed=parsed_receipt(RepairLine(RepairType.DOOR)),
+    )
+    store.approve_receipt("message-1", actor_id="admin-1")
+    receipt_id = store.get_receipt("message-1")["id"]
+
+    store.reject_receipt("message-1", actor_id="admin-2", reason="Submitted by mistake")
+
+    rejection = store.get_rejection(receipt_id)
+    assert rejection["actor_id"] == "admin-2"
+    assert rejection["reason"] == "Submitted by mistake"
+    store.close()
+
+
+def test_get_rejection_returns_none_for_a_receipt_that_was_never_rejected(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    period_id = store.create_period("2026-09-14", "2026-09-20")
+    store.save_receipt(
+        message_id="message-1",
+        channel_id="channel-1",
+        author_id="author-1",
+        message_created_at="2026-09-14T12:00:00+05:30",
+        content="Repairs: Door x1 -100%",
+        period_id=period_id,
+        parsed=parsed_receipt(RepairLine(RepairType.DOOR)),
+    )
+    receipt_id = store.get_receipt("message-1")["id"]
+
+    assert store.get_rejection(receipt_id) is None
+    store.close()
+
+
 def test_reject_receipt_rejects_an_already_rejected_receipt(tmp_path) -> None:
     store = ReceiptStore(tmp_path / "hayes.sqlite3")
     period_id = store.create_period("2026-09-14", "2026-09-20")
