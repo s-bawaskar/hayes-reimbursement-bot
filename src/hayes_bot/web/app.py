@@ -342,11 +342,30 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
     def my_submissions():
         user = _session_user()
         assert user is not None
-        receipts = store.list_receipts_by_submitter(user.discord_id)
+        rows = []
+        for receipt in store.list_receipts_by_submitter(user.discord_id):
+            rejection = (
+                store.get_rejection(receipt["id"]) if receipt["status"] == "rejected" else None
+            )
+            rows.append(
+                {
+                    "id": receipt["id"],
+                    "status": receipt["status"],
+                    "contribution_cents": receipt["contribution_cents"],
+                    "paid": receipt["payout_id"] is not None,
+                    "content": receipt["current_content"],
+                    "submitted_at": receipt["message_created_at"],
+                    "rejected_by": (
+                        _display_name_for(rejection["actor_id"]) if rejection else None
+                    ),
+                    "reject_reason": rejection["reason"] if rejection else None,
+                }
+            )
         payouts = store.list_payouts(user.discord_id)
         return render_template(
             "my_submissions.html",
-            receipts=receipts,
+            unpaid_rows=[row for row in rows if not row["paid"]],
+            paid_rows=[row for row in rows if row["paid"]],
             paid_total_cents=store.paid_total_cents(user.discord_id),
             unpaid_total_cents=store.unpaid_total_cents(user.discord_id),
             payouts=payouts,
@@ -450,7 +469,8 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
             "admin_submitter.html",
             discord_id=discord_id,
             label=_submitter_label(receipts[0]),
-            rows=rows,
+            unpaid_rows=[row for row in rows if not row["paid"]],
+            paid_rows=[row for row in rows if row["paid"]],
             unpaid_cents=store.unpaid_total_cents(discord_id),
             paid_cents=store.paid_total_cents(discord_id),
             payouts=payouts,

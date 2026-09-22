@@ -454,7 +454,8 @@ def test_my_submissions_only_shows_the_logged_in_users_receipts(tmp_path) -> Non
     response = client.get("/my-submissions")
 
     assert response.status_code == 200
-    assert response.data.count(b"<tr") == 2  # header row + exactly this user's one receipt
+    # header row + this user's one receipt row + its expandable detail row
+    assert response.data.count(b"<tr") == 3
     assert len(store.list_receipts_by_submitter("user-1")) == 1
     assert len(store.list_receipts_by_submitter("user-2")) == 1
     store.close()
@@ -485,6 +486,50 @@ def test_my_submissions_shows_paid_badge_and_reimbursed_total_after_a_payout(
     assert b"Paid" in response.data
     assert b"Payout History" in response.data
     assert b"Cash handoff" in response.data
+    store.close()
+
+
+def test_my_submissions_moves_a_paid_receipt_out_of_the_unpaid_tab_count(tmp_path) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "user-1")
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
+    client = app.test_client()
+
+    set_logged_in_session(client, discord_id="user-1")
+    client.post("/submit", data={"content": "Repairs: Door x1\nDiscount: -100%"})
+
+    set_logged_in_session(client, discord_id="admin-1")
+    client.post("/admin/submitter/user-1/payout", data={})
+
+    set_logged_in_session(client, discord_id="user-1")
+    response = client.get("/my-submissions")
+
+    assert response.status_code == 200
+    assert b"Unpaid (0)" in response.data
+    assert b"Paid (1)" in response.data
+    store.close()
+
+
+def test_my_submissions_shows_the_rejection_reason_and_reviewer(tmp_path) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "user-1")
+    approve_profile(store, "admin-1", ingame_name="The Reviewer")
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
+    client = app.test_client()
+
+    set_logged_in_session(client, discord_id="user-1")
+    client.post("/submit", data={"content": "Repairs: Door x1\nDiscount: -100%"})
+    receipt = store.list_receipts_by_submitter("user-1")[0]
+
+    set_logged_in_session(client, discord_id="admin-1")
+    client.post(f"/admin/reject/{receipt['id']}", data={"reason": "Duplicate submission"})
+
+    set_logged_in_session(client, discord_id="user-1")
+    response = client.get("/my-submissions")
+
+    assert response.status_code == 200
+    assert b"The Reviewer" in response.data
+    assert b"Duplicate submission" in response.data
     store.close()
 
 
@@ -883,6 +928,27 @@ def test_admin_submitter_page_shows_total_reimbursed_after_a_payout(tmp_path) ->
     expected = f"${receipt['contribution_cents'] / 100:.2f}".encode()
     # Total Reimbursed card + the receipt's own Amount column + the payout history row
     assert response.data.count(expected) == 3
+    store.close()
+
+
+def test_admin_submitter_page_moves_a_paid_receipt_out_of_the_unpaid_tab_count(
+    tmp_path,
+) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "user-1")
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
+    client = app.test_client()
+
+    set_logged_in_session(client, discord_id="user-1")
+    client.post("/submit", data={"content": "Repairs: Door x1\nDiscount: -100%"})
+
+    set_logged_in_session(client, discord_id="admin-1")
+    client.post("/admin/submitter/user-1/payout", data={})
+    response = client.get("/admin/submitter/user-1")
+
+    assert response.status_code == 200
+    assert b"Unpaid (0)" in response.data
+    assert b"Paid (1)" in response.data
     store.close()
 
 
