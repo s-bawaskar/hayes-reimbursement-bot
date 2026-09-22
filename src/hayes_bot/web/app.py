@@ -555,7 +555,12 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
                 {
                     "profile": profile,
                     "can_edit": can_edit,
-                    "can_delete": can_edit
+                    # Deletion is permanent and irreversible (unlike Disable),
+                    # so it's reserved for the hardcoded Sarkaar admin only --
+                    # not the general Manager/Boss hierarchy that can_edit
+                    # follows -- and never applies to the admin's own row.
+                    "can_delete": is_root
+                    and not is_admin(settings, profile["discord_id"])
                     and not store.has_receipt_history(profile["discord_id"]),
                 }
             )
@@ -617,10 +622,14 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
         if profile is None:
             return ("Profile not found.", 404)
 
-        is_root, actor_rank = _actor_rank(settings, store, user.discord_id)
-        target_rank = profile_role_rank(profile["role"])
-        if not (is_root or actor_rank > target_rank):
-            return ("You do not have permission to manage this account.", 403)
+        # Stricter than the Manager/Boss rank hierarchy staff_update follows --
+        # deletion is permanent, so only the hardcoded Sarkaar admin may do it,
+        # and never against their own (or any other hardcoded admin's) row.
+        is_root, _ = _actor_rank(settings, store, user.discord_id)
+        if not is_root:
+            return ("Only the Sarkaar admin can delete a profile.", 403)
+        if is_admin(settings, discord_id):
+            return ("The Sarkaar admin's own profile can't be deleted.", 403)
 
         try:
             store.delete_profile(discord_id, actor_id=user.discord_id)

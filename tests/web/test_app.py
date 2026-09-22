@@ -1381,7 +1381,7 @@ def test_staff_delete_rejects_a_profile_with_receipt_history(tmp_path) -> None:
     store.close()
 
 
-def test_staff_delete_requires_manager_rank_or_higher(tmp_path) -> None:
+def test_staff_delete_requires_staff_access_at_all(tmp_path) -> None:
     store = make_store(tmp_path)
     approve_profile(store, "user-1")
     approve_profile(store, "user-2")
@@ -1396,20 +1396,56 @@ def test_staff_delete_requires_manager_rank_or_higher(tmp_path) -> None:
     store.close()
 
 
-def test_staff_delete_manager_cannot_delete_a_boss_ranked_target(tmp_path) -> None:
+def test_staff_delete_rejects_a_manager_even_for_a_lower_ranked_target(tmp_path) -> None:
+    """Deletion is permanent, unlike Disable, so it's reserved for the
+    hardcoded Sarkaar admin specifically -- not the general Manager/Boss
+    hierarchy that role/status changes follow. A Manager can edit a lower
+    rank but still can't delete them."""
     store = make_store(tmp_path)
     approve_profile(store, "manager-1", ingame_name="A Manager")
     store.set_profile_role("manager-1", "Manager", actor_id="test-setup")
-    approve_profile(store, "boss-1", ingame_name="A Boss")
-    store.set_profile_role("boss-1", "Boss", actor_id="test-setup")
+    approve_profile(store, "user-1", ingame_name="Lower Rank")
     app = create_app(settings(), store)
     client = app.test_client()
     set_logged_in_session(client, discord_id="manager-1")
 
-    response = client.post("/staff/boss-1/delete")
+    response = client.post("/staff/user-1/delete")
 
     assert response.status_code == 403
-    assert store.get_profile("boss-1") is not None
+    assert store.get_profile("user-1") is not None
+    store.close()
+
+
+def test_staff_delete_rejects_a_boss_too(tmp_path) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "boss-1", ingame_name="A Boss")
+    store.set_profile_role("boss-1", "Boss", actor_id="test-setup")
+    approve_profile(store, "user-1", ingame_name="Lower Rank")
+    app = create_app(settings(), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="boss-1")
+
+    response = client.post("/staff/user-1/delete")
+
+    assert response.status_code == 403
+    assert store.get_profile("user-1") is not None
+    store.close()
+
+
+def test_staff_delete_blocks_the_sarkaar_admin_deleting_their_own_profile(
+    tmp_path,
+) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "sarkaar-1", ingame_name="Dmitri Sarkaar")
+    store.set_profile_role("sarkaar-1", "Sarkaar", actor_id="test-setup")
+    app = create_app(settings(hayes_sarkaar_discord_ids="sarkaar-1"), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="sarkaar-1")
+
+    response = client.post("/staff/sarkaar-1/delete")
+
+    assert response.status_code == 403
+    assert store.get_profile("sarkaar-1") is not None
     store.close()
 
 
@@ -1444,4 +1480,38 @@ def test_staff_management_shows_delete_for_a_profile_with_no_history(tmp_path) -
 
     assert response.status_code == 200
     assert b'class="delete-profile-open' in response.data
+    store.close()
+
+
+def test_staff_management_hides_delete_for_a_manager_actor(tmp_path) -> None:
+    """Even viewing a no-history, lower-ranked profile they could otherwise
+    edit, a Manager must never see the delete control -- only the hardcoded
+    Sarkaar admin can."""
+    store = make_store(tmp_path)
+    approve_profile(store, "manager-1", ingame_name="A Manager")
+    store.set_profile_role("manager-1", "Manager", actor_id="test-setup")
+    approve_profile(store, "user-1", ingame_name="No History")
+    app = create_app(settings(), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="manager-1")
+
+    response = client.get("/staff")
+
+    assert response.status_code == 200
+    assert b'class="delete-profile-open' not in response.data
+    store.close()
+
+
+def test_staff_management_hides_delete_for_the_sarkaar_admins_own_row(tmp_path) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "sarkaar-1", ingame_name="Dmitri Sarkaar")
+    store.set_profile_role("sarkaar-1", "Sarkaar", actor_id="test-setup")
+    app = create_app(settings(hayes_sarkaar_discord_ids="sarkaar-1"), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="sarkaar-1")
+
+    response = client.get("/staff")
+
+    assert response.status_code == 200
+    assert b'class="delete-profile-open' not in response.data
     store.close()
