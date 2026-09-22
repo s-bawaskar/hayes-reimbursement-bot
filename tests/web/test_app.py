@@ -442,10 +442,12 @@ def test_admin_dashboard_rejects_a_logged_in_non_admin(tmp_path) -> None:
     assert response.status_code == 403
 
 
-def test_admin_dashboard_shows_every_submitters_receipts(tmp_path) -> None:
+def test_admin_dashboard_lists_every_submitter_with_a_receipt_count(tmp_path) -> None:
     store = make_store(tmp_path)
-    approve_profile(store, "user-1", username="Sarkaar")
-    approve_profile(store, "user-2", username="Someone Else")
+    approve_profile(store, "user-1", username="Sarkaar", ingame_name="First Person", cid="1001")
+    approve_profile(
+        store, "user-2", username="Someone Else", ingame_name="Second Person", cid="2002"
+    )
     app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
     client = app.test_client()
 
@@ -458,9 +460,61 @@ def test_admin_dashboard_shows_every_submitters_receipts(tmp_path) -> None:
     response = client.get("/admin")
 
     assert response.status_code == 200
-    assert b"user-1" in response.data
-    assert b"user-2" in response.data
-    assert b"Test Character" in response.data  # profile-based submitter label
+    assert b"First Person" in response.data
+    assert b"Second Person" in response.data
+    assert b'/admin/submitter/user-1"' in response.data
+    assert b'/admin/submitter/user-2"' in response.data
+    store.close()
+
+
+def test_admin_submitter_page_requires_login(tmp_path) -> None:
+    app = create_app(settings(), make_store(tmp_path))
+    client = app.test_client()
+
+    response = client.get("/admin/submitter/user-1")
+
+    assert response.status_code == 302
+    assert response.location == "/login"
+
+
+def test_admin_submitter_page_rejects_a_logged_in_non_admin(tmp_path) -> None:
+    app = create_app(settings(), make_store(tmp_path))
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="user-1")
+
+    response = client.get("/admin/submitter/user-1")
+
+    assert response.status_code == 403
+
+
+def test_admin_submitter_page_404s_for_a_submitter_with_no_receipts(tmp_path) -> None:
+    store = make_store(tmp_path)
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="admin-1")
+
+    response = client.get("/admin/submitter/nobody")
+
+    assert response.status_code == 404
+    store.close()
+
+
+def test_admin_submitter_page_shows_receipts_and_expandable_details(tmp_path) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "user-1", ingame_name="First Person", cid="1001")
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
+    client = app.test_client()
+
+    set_logged_in_session(client, discord_id="user-1")
+    client.post("/submit", data={"content": "Repairs: Door x1\nDiscount: -100%"})
+
+    set_logged_in_session(client, discord_id="admin-1")
+    response = client.get("/admin/submitter/user-1")
+
+    assert response.status_code == 200
+    assert b"First Person" in response.data
+    assert b"Repairs: Door x1" in response.data  # full receipt text, in the expandable detail
+    assert b"IST" in response.data  # the submitted-at timestamp, rendered in IST
     store.close()
 
 
@@ -482,7 +536,7 @@ def test_admin_reject_reverses_an_approved_receipts_contribution(tmp_path) -> No
     )
 
     assert response.status_code == 302
-    assert response.location == "/admin"
+    assert response.location == "/admin/submitter/user-1"
     reversed_receipt = store.get_receipt_by_id(receipt["id"])
     assert reversed_receipt["status"] == "rejected"
     assert reversed_receipt["contribution_cents"] == 0
@@ -554,7 +608,7 @@ def test_admin_reject_requires_admin_access(tmp_path) -> None:
     store.close()
 
 
-def test_admin_dashboard_hides_the_reject_button_for_a_rejected_receipt(tmp_path) -> None:
+def test_admin_submitter_page_hides_the_reject_button_for_a_rejected_receipt(tmp_path) -> None:
     store = make_store(tmp_path)
     approve_profile(store, "user-1")
     app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
@@ -566,7 +620,7 @@ def test_admin_dashboard_hides_the_reject_button_for_a_rejected_receipt(tmp_path
 
     set_logged_in_session(client, discord_id="admin-1")
     client.post(f"/admin/reject/{receipt['id']}", data={"reason": "Already handled"})
-    response = client.get("/admin")
+    response = client.get("/admin/submitter/user-1")
 
     assert response.status_code == 200
     assert f'/admin/reject/{receipt["id"]}'.encode() not in response.data

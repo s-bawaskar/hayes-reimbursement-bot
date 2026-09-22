@@ -44,10 +44,20 @@ from hayes_bot.web.discord_oauth import (
     exchange_code_for_token,
     fetch_discord_user,
 )
-from hayes_bot.workflow import period_for_timestamp
+from hayes_bot.workflow import IST, period_for_timestamp
 
 _SARKAAR_RANK = profile_role_rank("Sarkaar")
 _MANAGER_RANK = profile_role_rank("Manager")
+
+
+def _format_ist(value: str) -> str:
+    """Render a stored ISO-8601 timestamp (any offset) as readable IST.
+
+    Storage keeps the original instant/offset as-is (correct, unambiguous);
+    this is purely a display concern for admins and submitters who are all in
+    India Standard Time.
+    """
+    return datetime.fromisoformat(value).astimezone(IST).strftime("%d %b %Y, %I:%M %p IST")
 
 
 def _session_user() -> SessionUser | None:
@@ -97,6 +107,7 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
 
     app = Flask(__name__)
     app.secret_key = settings.flask_secret_key
+    app.jinja_env.filters["ist"] = _format_ist
 
     @app.context_processor
     def inject_template_globals() -> dict[str, object]:
@@ -345,18 +356,46 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
     @require_login
     @require_admin
     def admin_dashboard():
-        grouped: dict[str, list[dict[str, object]]] = {}
+        receipts_by_author: dict[str, list[sqlite3.Row]] = {}
         for receipt in store.list_all_receipts():
-            grouped.setdefault(receipt["author_id"], []).append(
-                {
-                    "id": receipt["id"],
-                    "submitter_label": _submitter_label(receipt),
-                    "status": receipt["status"],
-                    "contribution_cents": receipt["contribution_cents"],
-                    "can_reject": receipt["status"] in ("approval_pending", "approved"),
-                }
-            )
-        return render_template("admin.html", grouped=grouped)
+            receipts_by_author.setdefault(receipt["author_id"], []).append(receipt)
+        submitters = [
+            {
+                "discord_id": author_id,
+                "label": _submitter_label(receipts[0]),
+                "receipt_count": len(receipts),
+                "pending_count": sum(
+                    1 for r in receipts if r["status"] == "approval_pending"
+                ),
+            }
+            for author_id, receipts in receipts_by_author.items()
+        ]
+        return render_template("admin.html", submitters=submitters)
+
+    @app.get("/admin/submitter/<discord_id>")
+    @require_login
+    @require_admin
+    def admin_submitter(discord_id: str):
+        receipts = store.list_receipts_by_submitter(discord_id)
+        if not receipts:
+            return ("Not found", 404)
+        rows = [
+            {
+                "id": receipt["id"],
+                "status": receipt["status"],
+                "contribution_cents": receipt["contribution_cents"],
+                "can_reject": receipt["status"] in ("approval_pending", "approved"),
+                "content": receipt["current_content"],
+                "submitted_at": receipt["message_created_at"],
+            }
+            for receipt in receipts
+        ]
+        return render_template(
+            "admin_submitter.html",
+            discord_id=discord_id,
+            label=_submitter_label(receipts[0]),
+            rows=rows,
+        )
 
     @app.post("/admin/reject/<int:receipt_id>")
     @require_login
@@ -375,7 +414,7 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
             return (str(error), 400)
 
         flash(f"Rejected receipt #{receipt_id}: {reason}")
-        return redirect(url_for("admin_dashboard"))
+        return redirect(url_for("admin_submitter", discord_id=receipt["author_id"]))
 
     @app.get("/staff")
     @require_login

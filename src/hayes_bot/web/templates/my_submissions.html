@@ -23,7 +23,7 @@
     <tbody class="divide-y divide-slate-200 bg-white">
       {% for receipt in receipts %}
       <tr>
-        <td class="whitespace-nowrap px-4 py-3 text-sm text-slate-600">{{ receipt['message_created_at'] }}</td>
+        <td class="whitespace-nowrap px-4 py-3 text-sm text-slate-600">{{ receipt['message_created_at'] | ist }}</td>
         <td class="px-4 py-3 text-sm">{{ status_badge(receipt['status']) }}</td>
         <td class="px-4 py-3 text-right text-sm font-medium text-slate-900">
           ${{ '%.2f' % (receipt['contribution_cents'] / 100) }}
