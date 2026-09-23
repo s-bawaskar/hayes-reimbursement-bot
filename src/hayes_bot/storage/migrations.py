@@ -329,6 +329,36 @@ def _apply_payouts_table(connection: sqlite3.Connection) -> None:
     connection.execute("CREATE INDEX IF NOT EXISTS idx_receipts_payout ON receipts(payout_id)")
 
 
+_TOW_TRUCKS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS tow_trucks (
+    id INTEGER PRIMARY KEY,
+    discord_id TEXT NOT NULL REFERENCES profiles(discord_id),
+    deposit_cents INTEGER NOT NULL DEFAULT 0,
+    paid INTEGER NOT NULL DEFAULT 0,
+    date_assigned TEXT NOT NULL,
+    truck_model TEXT NOT NULL,
+    truck_number TEXT NOT NULL,
+    assigned_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_tow_trucks_discord ON tow_trucks(discord_id);
+"""
+
+
+def _apply_tow_trucks_table(connection: sqlite3.Connection) -> None:
+    """Add tow truck assignments, one row per truck handed to a staff member.
+
+    `discord_id` reuses an existing `profiles` row for identity (name/CID/Discord
+    ID), the same way receipts do -- Management picks a staff member rather than
+    retyping their details. The rest (deposit, paid state, date assigned, truck
+    model/number) is operational data entered by hand, since none of it exists
+    anywhere else in this schema.
+    """
+    _execute_script_in_transaction(connection, _TOW_TRUCKS_SCHEMA)
+
+
 @dataclass(frozen=True)
 class Migration:
     version: int
@@ -344,6 +374,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(5, "add guild_id to tickets for admin permission scoping", _apply_ticket_guild_id),
     Migration(6, "add profiles table for per-account identity and approval", _apply_profiles_table),
     Migration(7, "add payouts table for recording actual money paid out", _apply_payouts_table),
+    Migration(8, "add tow_trucks table for tow truck assignments", _apply_tow_trucks_table),
 )
 
 

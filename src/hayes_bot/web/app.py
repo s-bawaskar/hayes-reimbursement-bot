@@ -51,6 +51,25 @@ _SARKAAR_RANK = profile_role_rank("Sarkaar")
 _MANAGER_RANK = profile_role_rank("Manager")
 
 
+def _parse_dollars_to_cents(value: str) -> int:
+    """Parse a hand-typed dollar amount (e.g. "150" or "150.50") into cents.
+
+    Unlike payout amounts (computed server-side from receipts), a tow truck
+    deposit is typed by an admin, so it needs the same defensive parsing any
+    free-text money field does.
+    """
+    value = value.strip().replace("$", "").replace(",", "")
+    if not value:
+        raise ValueError("Deposit amount is required")
+    try:
+        dollars = float(value)
+    except ValueError as error:
+        raise ValueError("Deposit amount must be a number") from error
+    if dollars < 0:
+        raise ValueError("Deposit amount can't be negative")
+    return round(dollars * 100)
+
+
 def _format_ist(value: str) -> str:
     """Render a stored ISO-8601 timestamp (any offset) as readable IST.
 
@@ -657,6 +676,90 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
 
         flash(f"Deleted {profile['username']}'s profile.")
         return redirect(url_for("staff_management"))
+
+    @app.get("/tow-trucks")
+    @require_login
+    @require_staff_access
+    def tow_truck_management():
+        search = request.args.get("q", "").strip() or None
+        rows = store.list_tow_trucks(search=search)
+        assignable_profiles = [
+            profile for profile in store.list_profiles(status="approved")
+        ]
+        return render_template(
+            "tow_trucks.html",
+            rows=rows,
+            search=search or "",
+            assignable_profiles=assignable_profiles,
+        )
+
+    @app.post("/tow-trucks")
+    @require_login
+    @require_staff_access
+    def tow_truck_create():
+        user = _session_user()
+        assert user is not None
+        discord_id = request.form.get("discord_id", "").strip()
+        if not discord_id:
+            flash("Select a staff member.")
+            return redirect(url_for("tow_truck_management"))
+        try:
+            deposit_cents = _parse_dollars_to_cents(request.form.get("deposit_amount", ""))
+            store.create_tow_truck(
+                discord_id=discord_id,
+                deposit_cents=deposit_cents,
+                paid=request.form.get("paid_status") == "paid",
+                date_assigned=request.form.get("date_assigned", ""),
+                truck_model=request.form.get("truck_model", ""),
+                truck_number=request.form.get("truck_number", ""),
+                actor_id=user.discord_id,
+            )
+        except ValueError as error:
+            flash(str(error))
+            return redirect(url_for("tow_truck_management"))
+
+        flash("Truck assignment added.")
+        return redirect(url_for("tow_truck_management"))
+
+    @app.post("/tow-trucks/<int:tow_truck_id>/update")
+    @require_login
+    @require_staff_access
+    def tow_truck_update(tow_truck_id: int):
+        user = _session_user()
+        assert user is not None
+        if store.get_tow_truck(tow_truck_id) is None:
+            return ("Tow truck assignment not found.", 404)
+        try:
+            deposit_cents = _parse_dollars_to_cents(request.form.get("deposit_amount", ""))
+            store.update_tow_truck(
+                tow_truck_id,
+                deposit_cents=deposit_cents,
+                paid=request.form.get("paid_status") == "paid",
+                date_assigned=request.form.get("date_assigned", ""),
+                truck_model=request.form.get("truck_model", ""),
+                truck_number=request.form.get("truck_number", ""),
+                actor_id=user.discord_id,
+            )
+        except ValueError as error:
+            flash(str(error))
+            return redirect(url_for("tow_truck_management"))
+
+        flash("Truck assignment updated.")
+        return redirect(url_for("tow_truck_management"))
+
+    @app.post("/tow-trucks/<int:tow_truck_id>/delete")
+    @require_login
+    @require_root
+    def tow_truck_delete(tow_truck_id: int):
+        user = _session_user()
+        assert user is not None
+        try:
+            store.delete_tow_truck(tow_truck_id, actor_id=user.discord_id)
+        except ValueError as error:
+            return (str(error), 400)
+
+        flash("Truck assignment deleted.")
+        return redirect(url_for("tow_truck_management"))
 
     @app.get("/audit-logs")
     @require_login

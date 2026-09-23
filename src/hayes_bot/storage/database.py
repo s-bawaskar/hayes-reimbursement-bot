@@ -1229,6 +1229,191 @@ class ReceiptStore:
         assert row is not None
         return int(row["total"])
 
+    def create_tow_truck(
+        self,
+        *,
+        discord_id: str,
+        deposit_cents: int,
+        paid: bool,
+        date_assigned: str,
+        truck_model: str,
+        truck_number: str,
+        actor_id: str,
+    ) -> int:
+        truck_model = truck_model.strip()
+        truck_number = truck_number.strip()
+        date_assigned = date_assigned.strip()
+        if not truck_model:
+            raise ValueError("Truck model is required")
+        if not truck_number:
+            raise ValueError("Truck number is required")
+        if not date_assigned:
+            raise ValueError("Date assigned is required")
+        now = datetime.now().astimezone().isoformat()
+        with self._transaction() as connection:
+            profile = connection.execute(
+                "SELECT * FROM profiles WHERE discord_id = ?", (discord_id,)
+            ).fetchone()
+            if profile is None:
+                raise ValueError("Staff member not found")
+            cursor = connection.execute(
+                """
+                INSERT INTO tow_trucks (
+                    discord_id, deposit_cents, paid, date_assigned, truck_model,
+                    truck_number, assigned_by, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    discord_id,
+                    deposit_cents,
+                    1 if paid else 0,
+                    date_assigned,
+                    truck_model,
+                    truck_number,
+                    actor_id,
+                    now,
+                    now,
+                ),
+            )
+            tow_truck_id = int(cursor.lastrowid)
+            self._audit(
+                connection,
+                event_type="tow_truck_assigned",
+                actor_id=actor_id,
+                receipt_id=None,
+                period_id=None,
+                details={
+                    "tow_truck_id": tow_truck_id,
+                    "discord_id": discord_id,
+                    "ingame_name": profile["ingame_name"],
+                    "cid": profile["cid"],
+                    "truck_model": truck_model,
+                    "truck_number": truck_number,
+                    "deposit_cents": deposit_cents,
+                },
+                created_at=now,
+            )
+            return tow_truck_id
+
+    def list_tow_trucks(self, *, search: str | None = None) -> list[sqlite3.Row]:
+        clauses: list[str] = []
+        params: list[str] = []
+        if search:
+            like = f"%{search.strip()}%"
+            clauses.append(
+                "(profiles.ingame_name LIKE ? OR profiles.cid LIKE ? "
+                "OR profiles.discord_id LIKE ? OR tow_trucks.truck_model LIKE ? "
+                "OR tow_trucks.truck_number LIKE ?)"
+            )
+            params.extend([like, like, like, like, like])
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        return self._connection.execute(
+            f"""
+            SELECT tow_trucks.*, profiles.ingame_name, profiles.cid
+            FROM tow_trucks
+            JOIN profiles ON profiles.discord_id = tow_trucks.discord_id
+            {where}
+            ORDER BY tow_trucks.created_at DESC
+            """,
+            params,
+        ).fetchall()
+
+    def get_tow_truck(self, tow_truck_id: int) -> sqlite3.Row | None:
+        return self._connection.execute(
+            """
+            SELECT tow_trucks.*, profiles.ingame_name, profiles.cid
+            FROM tow_trucks
+            JOIN profiles ON profiles.discord_id = tow_trucks.discord_id
+            WHERE tow_trucks.id = ?
+            """,
+            (tow_truck_id,),
+        ).fetchone()
+
+    def update_tow_truck(
+        self,
+        tow_truck_id: int,
+        *,
+        deposit_cents: int,
+        paid: bool,
+        date_assigned: str,
+        truck_model: str,
+        truck_number: str,
+        actor_id: str,
+    ) -> None:
+        truck_model = truck_model.strip()
+        truck_number = truck_number.strip()
+        date_assigned = date_assigned.strip()
+        if not truck_model:
+            raise ValueError("Truck model is required")
+        if not truck_number:
+            raise ValueError("Truck number is required")
+        if not date_assigned:
+            raise ValueError("Date assigned is required")
+        now = datetime.now().astimezone().isoformat()
+        with self._transaction() as connection:
+            previous = connection.execute(
+                "SELECT * FROM tow_trucks WHERE id = ?", (tow_truck_id,)
+            ).fetchone()
+            if previous is None:
+                raise ValueError("Tow truck assignment not found")
+            connection.execute(
+                """
+                UPDATE tow_trucks
+                SET deposit_cents = ?, paid = ?, date_assigned = ?, truck_model = ?,
+                    truck_number = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    deposit_cents,
+                    1 if paid else 0,
+                    date_assigned,
+                    truck_model,
+                    truck_number,
+                    now,
+                    tow_truck_id,
+                ),
+            )
+            self._audit(
+                connection,
+                event_type="tow_truck_updated",
+                actor_id=actor_id,
+                receipt_id=None,
+                period_id=None,
+                details={
+                    "tow_truck_id": tow_truck_id,
+                    "discord_id": previous["discord_id"],
+                    "deposit_cents": deposit_cents,
+                    "paid": bool(paid),
+                    "truck_model": truck_model,
+                    "truck_number": truck_number,
+                },
+                created_at=now,
+            )
+
+    def delete_tow_truck(self, tow_truck_id: int, *, actor_id: str) -> None:
+        now = datetime.now().astimezone().isoformat()
+        with self._transaction() as connection:
+            row = connection.execute(
+                "SELECT * FROM tow_trucks WHERE id = ?", (tow_truck_id,)
+            ).fetchone()
+            if row is None:
+                raise ValueError("Tow truck assignment not found")
+            connection.execute("DELETE FROM tow_trucks WHERE id = ?", (tow_truck_id,))
+            self._audit(
+                connection,
+                event_type="tow_truck_deleted",
+                actor_id=actor_id,
+                receipt_id=None,
+                period_id=None,
+                details={
+                    "tow_truck_id": tow_truck_id,
+                    "discord_id": row["discord_id"],
+                    "truck_model": row["truck_model"],
+                    "truck_number": row["truck_number"],
+                },
+                created_at=now,
+            )
+
     def list_audit_events(self, *, limit: int, offset: int = 0) -> list[sqlite3.Row]:
         return self._connection.execute(
             "SELECT * FROM audit_events ORDER BY id DESC LIMIT ? OFFSET ?",
