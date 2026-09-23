@@ -183,6 +183,21 @@
 </div>
 {% endif %}
 
+<div class="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-3">
+  <div class="rounded-lg border border-rule bg-paper-raised p-5 shadow-sm dark:border-graphite-600 dark:bg-graphite-800">
+    <div class="text-sm font-medium text-ink-muted dark:text-night-muted">Total Due This Week</div>
+    <div class="mt-1 font-mono text-2xl font-semibold text-ink dark:text-night">${{ '%.2f' % (total_due_cents / 100) }}</div>
+  </div>
+  <div class="rounded-lg border border-rule bg-paper-raised p-5 shadow-sm dark:border-graphite-600 dark:bg-graphite-800">
+    <div class="text-sm font-medium text-ink-muted dark:text-night-muted">Collected So Far</div>
+    <div class="mt-1 font-mono text-2xl font-semibold text-safety-700 dark:text-safety-300">${{ '%.2f' % (total_collected_cents / 100) }}</div>
+  </div>
+  <div class="rounded-lg border border-rule bg-paper-raised p-5 shadow-sm dark:border-graphite-600 dark:bg-graphite-800">
+    <div class="text-sm font-medium text-ink-muted dark:text-night-muted">Remaining</div>
+    <div class="mt-1 font-mono text-2xl font-semibold {{ 'text-caution-800 dark:text-caution-300' if total_remaining_cents > 0 else 'text-ink dark:text-night' }}">${{ '%.2f' % (total_remaining_cents / 100) }}</div>
+  </div>
+</div>
+
 <div id="edit-commission-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/50 px-4">
   <div class="w-full max-w-sm animate-modal-in rounded-lg bg-paper-raised p-6 shadow-xl dark:bg-graphite-800">
     <h2 class="font-display text-base font-semibold text-ink dark:text-night">Edit <span id="edit-commission-name"></span>'s Amount Due</h2>

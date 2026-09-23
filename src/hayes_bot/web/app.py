@@ -37,9 +37,10 @@ from flask import Flask, flash, redirect, render_template, request, session, url
 
 from hayes_bot.calculation import calculate_receipt
 from hayes_bot.config import Settings
-from hayes_bot.parsing import parse_receipt
+from hayes_bot.parsing import parse_employee_record, parse_receipt
 from hayes_bot.storage import (
     DEFAULT_WEEKLY_COMMISSION_CENTS,
+    EMPLOYEE_STATUSES,
     PROFILE_ROLES,
     TOW_TRUCK_MODELS,
     ReceiptStore,
@@ -826,6 +827,14 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
         )
         search = request.args.get("q", "").strip() or None
         rows = store.list_commission_payments(period_id, search=search)
+        # Totals reflect the whole week regardless of the search box, so
+        # filtering the table never makes the bottom summary look wrong.
+        all_rows_this_week = rows if search is None else store.list_commission_payments(period_id)
+        total_due_cents = sum(row["amount_due_cents"] for row in all_rows_this_week)
+        total_collected_cents = sum(
+            row["amount_due_cents"] for row in all_rows_this_week if row["paid"]
+        )
+        total_remaining_cents = total_due_cents - total_collected_cents
         now_ist = datetime.now().astimezone(IST)
         current_window = period_for_timestamp(now_ist)
         furthest_allowed = current_window.starts_on + timedelta(days=7)
@@ -847,6 +856,9 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
             search=search or "",
             default_amount_cents=DEFAULT_WEEKLY_COMMISSION_CENTS,
             unpaid_mentions=unpaid_mentions,
+            total_due_cents=total_due_cents,
+            total_collected_cents=total_collected_cents,
+            total_remaining_cents=total_remaining_cents,
         )
 
     @app.post("/commissions/<int:commission_id>/toggle-paid")
@@ -923,6 +935,85 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
 
         flash("Commission due deleted.")
         return redirect(url_for("commission_management", week=request.form.get("week", "")))
+
+    @app.get("/employees")
+    @require_login
+    @require_staff_access
+    def employee_records():
+        search = request.args.get("q", "").strip() or None
+        status_filter = request.args.get("status", "").strip() or None
+        rows = store.list_employee_records(search=search, status=status_filter)
+        return render_template(
+            "employees.html",
+            rows=rows,
+            search=search or "",
+            status_filter=status_filter or "",
+            statuses=EMPLOYEE_STATUSES,
+            today=datetime.now().astimezone(IST).date().isoformat(),
+        )
+
+    @app.post("/employees")
+    @require_login
+    @require_staff_access
+    def employee_record_create():
+        user = _session_user()
+        assert user is not None
+        fields = parse_employee_record(request.form.get("paste_text", ""))
+        try:
+            store.create_employee_record(
+                character_name=fields.get("character_name", ""),
+                character_id=fields.get("character_id", ""),
+                phone_number=fields.get("phone_number", ""),
+                rockstar_license=fields.get("rockstar_license", ""),
+                discord_id=fields.get("discord_id", ""),
+                date_joined=datetime.now().astimezone(IST).date().isoformat(),
+                actor_id=user.discord_id,
+            )
+        except ValueError as error:
+            flash(str(error))
+            return redirect(url_for("employee_records"))
+
+        flash(f"Added {fields.get('character_name', 'employee')} to the roster.")
+        return redirect(url_for("employee_records"))
+
+    @app.post("/employees/<int:record_id>/update")
+    @require_login
+    @require_staff_access
+    def employee_record_update(record_id: int):
+        user = _session_user()
+        assert user is not None
+        if store.get_employee_record(record_id) is None:
+            return ("Employee record not found.", 404)
+        try:
+            store.update_employee_record(
+                record_id,
+                status=request.form.get("status", ""),
+                reason=request.form.get("reason", ""),
+                date_joined=request.form.get("date_joined", ""),
+                date_left=request.form.get("date_left", ""),
+                noc_cleared=request.form.get("noc_cleared") == "on",
+                actor_id=user.discord_id,
+            )
+        except ValueError as error:
+            flash(str(error))
+            return redirect(url_for("employee_records"))
+
+        flash("Employee record updated.")
+        return redirect(url_for("employee_records"))
+
+    @app.post("/employees/<int:record_id>/delete")
+    @require_login
+    @require_root
+    def employee_record_delete(record_id: int):
+        user = _session_user()
+        assert user is not None
+        try:
+            store.delete_employee_record(record_id, actor_id=user.discord_id)
+        except ValueError as error:
+            return (str(error), 400)
+
+        flash("Employee record deleted.")
+        return redirect(url_for("employee_records"))
 
     @app.get("/audit-logs")
     @require_login
