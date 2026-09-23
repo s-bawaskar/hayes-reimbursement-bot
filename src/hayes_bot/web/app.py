@@ -41,6 +41,7 @@ from hayes_bot.parsing import parse_employee_record, parse_receipt
 from hayes_bot.storage import (
     DEFAULT_WEEKLY_COMMISSION_CENTS,
     EMPLOYEE_STATUSES,
+    NOC_STATUSES,
     PROFILE_ROLES,
     TOW_TRUCK_MODELS,
     ReceiptStore,
@@ -949,6 +950,8 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
             search=search or "",
             status_filter=status_filter or "",
             statuses=EMPLOYEE_STATUSES,
+            positions=PROFILE_ROLES,
+            noc_statuses=NOC_STATUSES,
             today=datetime.now().astimezone(IST).date().isoformat(),
         )
 
@@ -988,10 +991,11 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
             store.update_employee_record(
                 record_id,
                 status=request.form.get("status", ""),
+                position=request.form.get("position", ""),
                 reason=request.form.get("reason", ""),
                 date_joined=request.form.get("date_joined", ""),
                 date_left=request.form.get("date_left", ""),
-                noc_cleared=request.form.get("noc_cleared") == "on",
+                noc_status=request.form.get("noc_status", ""),
                 actor_id=user.discord_id,
             )
         except ValueError as error:

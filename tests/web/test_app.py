@@ -1660,10 +1660,11 @@ def test_employee_record_update_changes_status_and_records_departure(tmp_path) -
         f"/employees/{record_id}/update",
         data={
             "status": "Fired",
+            "position": "Mechanic",
             "reason": "Repeated no-shows",
             "date_joined": "2026-01-01",
             "date_left": "2026-09-01",
-            "noc_cleared": "on",
+            "noc_status": "On Hold",
         },
         follow_redirects=True,
     )
@@ -1671,9 +1672,10 @@ def test_employee_record_update_changes_status_and_records_departure(tmp_path) -
     assert response.status_code == 200
     record = store.get_employee_record(record_id)
     assert record["status"] == "Fired"
+    assert record["position"] == "Mechanic"
     assert record["reason"] == "Repeated no-shows"
     assert record["date_left"] == "2026-09-01"
-    assert record["noc_cleared"] == 1
+    assert record["noc_status"] == "On Hold"
     store.close()
 
 

@@ -1600,7 +1600,7 @@ def test_create_employee_record_defaults_to_active_and_uncleared_noc(tmp_path) -
     assert record["status"] == "Active"
     assert record["date_joined"] == "2026-09-01"
     assert record["date_left"] is None
-    assert record["noc_cleared"] == 0
+    assert record["noc_status"] == "Pending"
 
     audit = store._connection.execute(
         "SELECT event_type, details_json FROM audit_events ORDER BY id DESC LIMIT 1"
@@ -1644,10 +1644,11 @@ def test_list_employee_records_sorts_active_first_then_by_name(tmp_path) -> None
     store.update_employee_record(
         left_id,
         status="Resigned",
+        position="",
         reason="Moved on",
         date_joined="2026-01-01",
         date_left="2026-06-01",
-        noc_cleared=True,
+        noc_status="Cleared",
         actor_id="boss-1",
     )
     store.create_employee_record(
@@ -1682,10 +1683,11 @@ def test_list_employee_records_filters_by_search_and_status(tmp_path) -> None:
     store.update_employee_record(
         fired_id,
         status="Fired",
+        position="Mechanic",
         reason="Repeated no-shows",
         date_joined="2026-01-01",
         date_left="2026-08-01",
-        noc_cleared=False,
+        noc_status="Pending",
         actor_id="boss-1",
     )
 
@@ -1695,6 +1697,31 @@ def test_list_employee_records_filters_by_search_and_status(tmp_path) -> None:
     by_status = store.list_employee_records(status="Fired")
     assert [row["character_name"] for row in by_status] == ["Robin Mutneja"]
     assert by_status[0]["reason"] == "Repeated no-shows"
+    assert by_status[0]["position"] == "Mechanic"
+    store.close()
+
+
+def test_update_employee_record_rejects_an_unknown_position(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    record_id = store.create_employee_record(
+        character_name="Dmitri Sarkaar", character_id="2501", date_joined="2026-09-01", actor_id="b"
+    )
+
+    try:
+        store.update_employee_record(
+            record_id,
+            status="Active",
+            position="Supervisor",
+            reason="",
+            date_joined="2026-09-01",
+            date_left="",
+            noc_status="Pending",
+            actor_id="boss-1",
+        )
+    except ValueError as error:
+        assert "unknown position" in str(error).lower()
+    else:
+        raise AssertionError("Expected a ValueError for an unrecognized position")
     store.close()
 
 
@@ -1708,10 +1735,11 @@ def test_update_employee_record_rejects_an_unknown_status(tmp_path) -> None:
         store.update_employee_record(
             record_id,
             status="Vacationing",
+            position="",
             reason="",
             date_joined="2026-09-01",
             date_left="",
-            noc_cleared=False,
+            noc_status="Pending",
             actor_id="boss-1",
         )
     except ValueError as error:

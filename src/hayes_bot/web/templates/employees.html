@@ -37,6 +37,7 @@
         <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Name</th>
         <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">CID</th>
         <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">DC ID</th>
+        <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Position</th>
         <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Status</th>
         <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Date Joined</th>
         <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Date Left</th>
@@ -51,6 +52,13 @@
         <td class="px-4 py-3 align-middle font-mono text-sm text-ink dark:text-night">{{ row['character_id'] }}</td>
         <td class="px-4 py-3 align-middle font-mono text-sm text-ink-muted dark:text-night-muted">{{ row['discord_id'] or '—' }}</td>
         <td class="px-4 py-3 align-middle text-sm">
+          {% if row['position'] %}
+            {{ tag(row['position'], 'steel') }}
+          {% else %}
+            <span class="text-ink-faint dark:text-graphite-400">&mdash;</span>
+          {% endif %}
+        </td>
+        <td class="px-4 py-3 align-middle text-sm">
           {% if row['status'] == 'Active' %}
             {{ tag('Active', 'green') }}
           {% elif row['status'] in ('Fired', 'Terminated') %}
@@ -62,8 +70,12 @@
         <td class="whitespace-nowrap px-4 py-3 align-middle font-mono text-sm text-ink-muted dark:text-night-muted">{{ row['date_joined'] or '—' }}</td>
         <td class="whitespace-nowrap px-4 py-3 align-middle font-mono text-sm text-ink-muted dark:text-night-muted">{{ row['date_left'] or '—' }}</td>
         <td class="px-4 py-3 align-middle text-sm">
-          {% if row['noc_cleared'] %}
+          {% if row['status'] == 'Active' %}
+            <span class="text-ink-faint dark:text-graphite-400">&mdash;</span>
+          {% elif row['noc_status'] == 'Cleared' %}
             {{ tag('Cleared', 'green') }}
+          {% elif row['noc_status'] == 'On Hold' %}
+            {{ tag('On Hold', 'hazard') }}
           {% else %}
             {{ tag('Pending', 'caution') }}
           {% endif %}
@@ -81,29 +93,28 @@
                     data-update-url="{{ url_for('employee_record_update', record_id=row['id']) }}"
                     data-name="{{ row['character_name'] }}"
                     data-status="{{ row['status'] }}"
+                    data-position="{{ row['position'] or '' }}"
                     data-reason="{{ row['reason'] or '' }}"
                     data-date-joined="{{ row['date_joined'] or '' }}"
                     data-date-left="{{ row['date_left'] or '' }}"
-                    data-noc="{{ '1' if row['noc_cleared'] else '' }}">
+                    data-noc-status="{{ row['noc_status'] }}">
               Edit
             </button>
             {% if is_admin_user %}
-            <form method="post" action="{{ url_for('employee_record_delete', record_id=row['id']) }}"
-                  onsubmit="return confirm('Delete {{ row['character_name'] }}\'s record permanently? This can\'t be undone.');">
-              <button type="submit"
-                      class="rounded-md p-1.5 text-ink-faint transition-colors hover:bg-hazard-100 hover:text-hazard-700 dark:hover:bg-hazard-900/40 dark:hover:text-hazard-300"
-                      title="Delete record">
-                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="h-4 w-4">
-                  <path fill-rule="evenodd" d="M8.75 1A2.75 2.75 0 006 3.75v.443c-.795.077-1.584.176-2.365.298a.75.75 0 10.23 1.482l.149-.022.841 10.518A2.75 2.75 0 007.596 19h4.808a2.75 2.75 0 002.742-2.53l.841-10.52.149.023a.75.75 0 00.23-1.482A41.03 41.03 0 0014 4.193V3.75A2.75 2.75 0 0011.25 1h-2.5zM10 4c.84 0 1.673.025 2.5.075V3.75c0-.69-.56-1.25-1.25-1.25h-2.5c-.69 0-1.25.56-1.25 1.25v.325C8.327 4.025 9.16 4 10 4zM8.58 7.72a.75.75 0 00-1.5.06l.3 7.5a.75.75 0 101.5-.06l-.3-7.5zm4.34.06a.75.75 0 10-1.5-.06l-.3 7.5a.75.75 0 101.5.06l.3-7.5z" clip-rule="evenodd" />
-                </svg>
-              </button>
-            </form>
+            <button type="button" class="delete-employee-open rounded-md p-1.5 text-ink-faint transition-colors hover:bg-hazard-100 hover:text-hazard-700 dark:hover:bg-hazard-900/40 dark:hover:text-hazard-300"
+                    data-delete-url="{{ url_for('employee_record_delete', record_id=row['id']) }}"
+                    data-name="{{ row['character_name'] }}"
+                    title="Delete record">
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="h-4 w-4">
+                <path fill-rule="evenodd" d="M8.75 1A2.75 2.75 0 006 3.75v.443c-.795.077-1.584.176-2.365.298a.75.75 0 10.23 1.482l.149-.022.841 10.518A2.75 2.75 0 007.596 19h4.808a2.75 2.75 0 002.742-2.53l.841-10.52.149.023a.75.75 0 00.23-1.482A41.03 41.03 0 0014 4.193V3.75A2.75 2.75 0 0011.25 1h-2.5zM10 4c.84 0 1.673.025 2.5.075V3.75c0-.69-.56-1.25-1.25-1.25h-2.5c-.69 0-1.25.56-1.25 1.25v.325C8.327 4.025 9.16 4 10 4zM8.58 7.72a.75.75 0 00-1.5.06l.3 7.5a.75.75 0 101.5-.06l-.3-7.5zm4.34.06a.75.75 0 10-1.5-.06l-.3 7.5a.75.75 0 101.5.06l.3-7.5z" clip-rule="evenodd" />
+              </svg>
+            </button>
             {% endif %}
           </div>
         </td>
       </tr>
       <tr id="employee-detail-{{ row['id'] }}" class="hidden">
-        <td colspan="8" class="bg-paper px-4 py-4 dark:bg-graphite-700/30">
+        <td colspan="9" class="bg-paper px-4 py-4 dark:bg-graphite-700/30">
           <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div>
               <div class="text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Phone Number</div>
@@ -181,14 +192,25 @@
   <div class="w-full max-w-sm animate-modal-in rounded-lg bg-paper-raised p-6 shadow-xl dark:bg-graphite-800">
     <h2 class="font-display text-base font-semibold text-ink dark:text-night">Update <span id="edit-employee-name"></span></h2>
     <form id="edit-employee-form" method="post" action="" class="mt-4 space-y-4">
-      <div>
-        <label for="edit-employee-status" class="block text-sm font-medium text-ink-muted dark:text-night-muted">Status</label>
-        <select id="edit-employee-status" name="status"
-                class="mt-1 block w-full rounded-md border border-rule py-2 pl-3 pr-9 shadow-sm transition-colors focus:border-steel-500 focus:outline-none focus:ring-2 focus:ring-steel-500/30 dark:border-graphite-600 dark:bg-graphite-900 dark:text-night dark:focus:border-steel-400 sm:text-sm">
-          {% for choice in statuses %}
-            <option value="{{ choice }}">{{ choice }}</option>
-          {% endfor %}
-        </select>
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label for="edit-employee-status" class="block text-sm font-medium text-ink-muted dark:text-night-muted">Status</label>
+          <select id="edit-employee-status" name="status"
+                  class="mt-1 block w-full rounded-md border border-rule py-2 pl-3 pr-9 shadow-sm transition-colors focus:border-steel-500 focus:outline-none focus:ring-2 focus:ring-steel-500/30 dark:border-graphite-600 dark:bg-graphite-900 dark:text-night dark:focus:border-steel-400 sm:text-sm">
+            {% for choice in statuses %}
+              <option value="{{ choice }}">{{ choice }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label for="edit-employee-position" class="block text-sm font-medium text-ink-muted dark:text-night-muted">Position</label>
+          <select id="edit-employee-position" name="position"
+                  class="mt-1 block w-full rounded-md border border-rule py-2 pl-3 pr-9 shadow-sm transition-colors focus:border-steel-500 focus:outline-none focus:ring-2 focus:ring-steel-500/30 dark:border-graphite-600 dark:bg-graphite-900 dark:text-night dark:focus:border-steel-400 sm:text-sm">
+            {% for choice in positions %}
+              <option value="{{ choice }}">{{ choice if choice else "-- none --" }}</option>
+            {% endfor %}
+          </select>
+        </div>
       </div>
       <div class="grid grid-cols-2 gap-3">
         <div>
@@ -207,11 +229,16 @@
         <textarea id="edit-employee-reason" name="reason" rows="3" placeholder="Required for anything other than Active"
                   class="mt-1 block w-full resize-none rounded-md border border-rule p-3 text-sm text-ink shadow-sm transition-colors focus:border-steel-500 focus:outline-none focus:ring-2 focus:ring-steel-500/30 dark:border-graphite-600 dark:bg-graphite-900 dark:text-night dark:placeholder-graphite-500 dark:focus:border-steel-400"></textarea>
       </div>
-      <label class="flex items-center gap-2 text-sm text-ink dark:text-night">
-        <input type="checkbox" id="edit-employee-noc" name="noc_cleared"
-               class="h-4 w-4 rounded border-rule text-steel-600 focus:ring-steel-500 dark:border-graphite-600 dark:bg-graphite-900">
-        NOC Cleared
-      </label>
+      <div>
+        <label for="edit-employee-noc" class="block text-sm font-medium text-ink-muted dark:text-night-muted">NOC Status</label>
+        <select id="edit-employee-noc" name="noc_status"
+                class="mt-1 block w-full rounded-md border border-rule py-2 pl-3 pr-9 shadow-sm transition-colors focus:border-steel-500 focus:outline-none focus:ring-2 focus:ring-steel-500/30 dark:border-graphite-600 dark:bg-graphite-900 dark:text-night dark:focus:border-steel-400 sm:text-sm">
+          {% for choice in noc_statuses %}
+            <option value="{{ choice }}">{{ choice }}</option>
+          {% endfor %}
+        </select>
+        <p class="mt-1 text-xs text-ink-faint dark:text-graphite-400">Only shown once this employee is no longer Active.</p>
+      </div>
       <div class="mt-2 flex justify-end gap-2">
         <button type="button" id="edit-employee-modal-cancel"
                 class="rounded-md border border-rule bg-paper-raised px-3 py-2 text-sm font-semibold text-ink shadow-sm transition-colors hover:bg-paper dark:border-graphite-600 dark:bg-graphite-700 dark:text-night dark:hover:bg-graphite-600">
@@ -232,6 +259,7 @@
     var editCancelButton = document.getElementById("edit-employee-modal-cancel");
     var editNameSpan = document.getElementById("edit-employee-name");
     var editStatus = document.getElementById("edit-employee-status");
+    var editPosition = document.getElementById("edit-employee-position");
     var editReason = document.getElementById("edit-employee-reason");
     var editDateJoined = document.getElementById("edit-employee-date-joined");
     var editDateLeft = document.getElementById("edit-employee-date-left");
@@ -241,10 +269,11 @@
       editForm.setAttribute("action", button.dataset.updateUrl);
       editNameSpan.textContent = button.dataset.name;
       editStatus.value = button.dataset.status;
+      editPosition.value = button.dataset.position;
       editReason.value = button.dataset.reason;
       editDateJoined.value = button.dataset.dateJoined;
       editDateLeft.value = button.dataset.dateLeft;
-      editNoc.checked = button.dataset.noc === "1";
+      editNoc.value = button.dataset.nocStatus;
       editModal.classList.remove("hidden");
       editModal.classList.add("flex");
     }
@@ -265,6 +294,58 @@
         }
       });
     }
+  })();
+</script>
+
+<div id="delete-employee-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/50 px-4">
+  <div class="w-full max-w-sm animate-modal-in rounded-lg bg-paper-raised p-6 shadow-xl dark:bg-graphite-800">
+    <h2 class="font-display text-base font-semibold text-ink dark:text-night">Delete <span id="delete-employee-name"></span>'s record?</h2>
+    <p class="mt-1 text-sm text-ink-muted dark:text-night-muted">
+      This permanently removes their employee record, including phone number, Rockstar
+      license, and history. It can't be undone from here.
+    </p>
+    <form id="delete-employee-form" method="post" action="" class="mt-5 flex justify-end gap-2">
+      <button type="button" id="delete-employee-modal-cancel"
+              class="rounded-md border border-rule bg-paper-raised px-3 py-2 text-sm font-semibold text-ink shadow-sm transition-colors hover:bg-paper dark:border-graphite-600 dark:bg-graphite-700 dark:text-night dark:hover:bg-graphite-600">
+        Cancel
+      </button>
+      <button type="submit"
+              class="rounded-md bg-hazard-600 px-3 py-2 text-sm font-semibold text-paper-raised shadow-sm transition-colors hover:bg-hazard-800">
+        Delete Record
+      </button>
+    </form>
+  </div>
+</div>
+<script>
+  (function () {
+    var modal = document.getElementById("delete-employee-modal");
+    var form = document.getElementById("delete-employee-form");
+    var nameSpan = document.getElementById("delete-employee-name");
+    var cancelButton = document.getElementById("delete-employee-modal-cancel");
+    if (!modal || !form) {
+      return;
+    }
+    function openModal(url, name) {
+      form.setAttribute("action", url);
+      nameSpan.textContent = name;
+      modal.classList.remove("hidden");
+      modal.classList.add("flex");
+    }
+    function closeModal() {
+      modal.classList.add("hidden");
+      modal.classList.remove("flex");
+    }
+    document.querySelectorAll(".delete-employee-open").forEach(function (button) {
+      button.addEventListener("click", function () {
+        openModal(button.dataset.deleteUrl, button.dataset.name);
+      });
+    });
+    cancelButton.addEventListener("click", closeModal);
+    modal.addEventListener("click", function (event) {
+      if (event.target === modal) {
+        closeModal();
+      }
+    });
   })();
 </script>
 {% endblock %}

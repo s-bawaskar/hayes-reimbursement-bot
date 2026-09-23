@@ -66,6 +66,11 @@ COMMISSION_EXEMPT_ROLES: tuple[str, ...] = ("Manager", "Boss", "Sarkaar")
 # record-keeping expectations differ for each.
 EMPLOYEE_STATUSES: tuple[str, ...] = ("Active", "Left", "Resigned", "Fired", "Terminated")
 
+# An employee_records row's NOC (No Objection Certificate) clearance state.
+# Meaningless while someone is still Active (there's nothing to clear yet),
+# so the web layer displays "--" for Active rows regardless of this value.
+NOC_STATUSES: tuple[str, ...] = ("Pending", "On Hold", "Cleared")
+
 
 class ReceiptStore:
     """Persistence boundary; callers provide already parsed and calculated data."""
@@ -1791,14 +1796,20 @@ class ReceiptStore:
         record_id: int,
         *,
         status: str,
+        position: str,
         reason: str,
         date_joined: str,
         date_left: str,
-        noc_cleared: bool,
+        noc_status: str,
         actor_id: str,
     ) -> None:
         if status not in EMPLOYEE_STATUSES:
             raise ValueError(f"Unknown status: {status!r}")
+        position = position.strip()
+        if position not in PROFILE_ROLES:
+            raise ValueError(f"Unknown position: {position!r}")
+        if noc_status not in NOC_STATUSES:
+            raise ValueError(f"Unknown NOC status: {noc_status!r}")
         now = datetime.now().astimezone().isoformat()
         with self._transaction() as connection:
             previous = connection.execute(
@@ -1809,16 +1820,18 @@ class ReceiptStore:
             connection.execute(
                 """
                 UPDATE employee_records
-                SET status = ?, reason = ?, date_joined = ?, date_left = ?,
-                    noc_cleared = ?, updated_by = ?, updated_at = ?
+                SET status = ?, position = ?, reason = ?, date_joined = ?, date_left = ?,
+                    noc_status = ?, noc_cleared = ?, updated_by = ?, updated_at = ?
                 WHERE id = ?
                 """,
                 (
                     status,
+                    position,
                     reason.strip(),
                     date_joined.strip() or None,
                     date_left.strip() or None,
-                    1 if noc_cleared else 0,
+                    noc_status,
+                    1 if noc_status == "Cleared" else 0,
                     actor_id,
                     now,
                     record_id,

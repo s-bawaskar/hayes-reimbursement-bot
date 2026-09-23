@@ -452,6 +452,26 @@ def _apply_employee_records_table(connection: sqlite3.Connection) -> None:
     _execute_script_in_transaction(connection, _EMPLOYEE_RECORDS_SCHEMA)
 
 
+def _apply_employee_records_position_column(connection: sqlite3.Connection) -> None:
+    """Track an employee's position, using the same rank list Staff
+    Management grants roles from (`PROFILE_ROLES`) -- not stored at creation
+    time (the paste format doesn't include it), set afterward on the page.
+    """
+    connection.execute("ALTER TABLE employee_records ADD COLUMN position TEXT")
+
+
+def _apply_employee_records_noc_status_column(connection: sqlite3.Connection) -> None:
+    """Replace the boolean noc_cleared with a three-state noc_status
+    (Pending/On Hold/Cleared) -- a departing employee's NOC can be actively
+    on hold, not just cleared-or-not. `noc_cleared` is left in place unused
+    rather than dropped, matching how every other superseded column in this
+    schema has been handled; existing rows default to 'Pending' either way.
+    """
+    connection.execute(
+        "ALTER TABLE employee_records ADD COLUMN noc_status TEXT NOT NULL DEFAULT 'Pending'"
+    )
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "baseline schema", _apply_baseline_schema),
     Migration(2, "decouple ticket from channel_id", _apply_ticket_decoupling),
@@ -472,6 +492,16 @@ MIGRATIONS: tuple[Migration, ...] = (
         _apply_commission_fine_columns,
     ),
     Migration(11, "add employee_records table for the HR roster", _apply_employee_records_table),
+    Migration(
+        12,
+        "add position column to employee_records",
+        _apply_employee_records_position_column,
+    ),
+    Migration(
+        13,
+        "add three-state noc_status column to employee_records",
+        _apply_employee_records_noc_status_column,
+    ),
 )
 
 
