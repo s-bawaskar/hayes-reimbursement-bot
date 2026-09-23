@@ -457,8 +457,11 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
         """Display identity for a receipt's submitter, preferring their profile.
 
         A profile (in-game name + CID) is the current, correct source once it
-        exists. Falls back to the old ticket_id/channel_id-based ticket lookup
-        only for receipts that predate profiles entirely.
+        exists. Falls back, in order, to: the old ticket_id/channel_id-based
+        ticket lookup (receipts that predate profiles entirely), the Employee
+        Records roster (a profile that existed and was since deleted -- its
+        receipt/payout history is kept on purpose, see `delete_profile`),
+        then the raw Discord ID so the submitter is still traceable.
         """
         profile = store.get_profile(receipt["author_id"])
         if profile is not None:
@@ -467,9 +470,12 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
             ticket = store.get_ticket(receipt["ticket_id"])
         else:
             ticket = store.get_registered_ticket(receipt["channel_id"])
-        if ticket is None:
-            return "Unknown"
-        return f"{ticket['employee_name']} (CID {ticket['cid']})"
+        if ticket is not None:
+            return f"{ticket['employee_name']} (CID {ticket['cid']})"
+        record = store.find_employee_record_by_discord_id(receipt["author_id"])
+        if record is not None:
+            return f"{record['character_name']} (former staff)"
+        return receipt["author_id"]
 
     def _display_name_for(discord_id: str) -> str:
         """Short display name for an actor (e.g. who rejected a receipt, or
