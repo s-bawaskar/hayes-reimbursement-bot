@@ -1,160 +1,86 @@
-# HAYES VIP Reimbursement Bot
+# HAYES VIP Reimbursement Manager
 
-An auditable Discord workflow for calculating HAYES VIP material reimbursements from text receipts posted in reimbursement tickets.
-
-This project starts as an integration-friendly foundation. The reimbursement feature can later be merged into the existing Discord bot or deployed as a separate bot on the same VM. That decision is intentionally deferred until the existing bot's language, library, database, and deployment model are inspected.
+An auditable web app for HAYES VIP staff to submit material-reimbursement receipts,
+for admins to review/approve/pay them out, and for management to run staff records,
+tow truck assignments, commissions, and audit history. Login is "Sign in with Discord"
+OAuth; the app itself has no Discord bot component.
 
 ## Core Rules
 
-- Receipt messages are text; no OCR or image processing is used.
+- Receipt content is plain text; no OCR or image processing is used.
 - Customer repair prices, labor, selling price, discounts, subtotal, and profit are never used as reimbursement values.
 - Reimbursement is calculated only from the versioned HAYES material-consumption rules.
 - The database is the source of truth; weekly totals are derived from stored receipt records.
-- Discord message IDs make processing idempotent.
 - Ambiguous or unrecognized receipts are sent for admin review and do not silently affect totals.
 - Currency is stored and calculated as integer cents.
 - Weekly periods run Monday through Sunday in `Asia/Kolkata` (IST).
-- Finalized periods are immutable through normal message processing.
+- Finalized periods are immutable through normal processing.
 
 ## Architecture
 
 ```mermaid
 flowchart TD
-    D[Discord reimbursement ticket] --> E[Discord event handlers]
-    E --> P[Deterministic receipt parser]
+    S[Staff submits receipt via web form] --> P[Deterministic receipt parser]
     P --> V[Validation and review classification]
     V --> C[Versioned HAYES calculation engine]
     C --> DB[(SQLite database)]
     DB --> T[Weekly totals and audit history]
-    T --> U[Discord status message]
-    A[Admin slash commands] --> DB
-    A --> U
-    R[Startup reconciliation] --> E
+    A[Admin dashboard: review / approve / reject / payout] --> DB
+    M[Management: staff, tow trucks, commissions, audit log] --> DB
+    L[Sign in with Discord OAuth2] --> DB
 ```
 
 The controlling boundaries are:
 
-1. **Discord adapter** receives events and renders status.
-2. **Parser** converts receipt text into validated domain data.
-3. **Calculation engine** applies only the active HAYES ruleset.
-4. **Storage layer** persists receipts, versions, periods, and audit events.
-5. **Workflow layer** handles weekly periods, review, finalization, and corrections.
+1. **Parser** converts submitted receipt text into validated domain data.
+2. **Calculation engine** applies only the active HAYES ruleset, independent of any web/UI concern.
+3. **Storage layer** persists receipts, versions, periods, profiles, tow trucks, commissions, and audit events.
+4. **Workflow layer** handles weekly periods, review, finalization, and corrections.
+5. **Web layer** (Flask) is the only adapter: OAuth login, receipt submission, admin review, and management screens.
 
-The calculation engine must not depend on Discord. This lets it be proven with ordinary unit tests before it is connected to live reimbursement activity.
+The calculation engine must not depend on Flask or Discord. This lets it be proven with ordinary unit tests independent of the web adapter.
 
-## Planned Technology
+## Technology
 
 - Python 3.12+
-- `discord.py` 2.x
+- Flask + gunicorn, behind nginx with certbot-managed TLS
 - SQLite with WAL mode and foreign keys
 - `pydantic` for validated configuration and domain inputs
-- `pytest` for tests
-- `ruff` for linting and formatting
-- `zoneinfo` with timezone `Asia/Kolkata`
-
-SQLite is sufficient for one bot process and keeps the system free and simple. PostgreSQL can be considered later if the deployment becomes multi-process or needs remote concurrent access.
+- Discord OAuth2 for login/identity only (no gateway connection, no bot)
+- `pytest` for tests, `ruff` for linting
 
 ## Project Layout
 
 ```text
 src/hayes_bot/
   calculation/       # Versioned HAYES rules and pure calculation engine
-  discord/           # Events, slash commands, permissions, embeds
-  parsing/           # Receipt detection, normalization, validation
+  parsing/           # Receipt and employee-record detection, normalization, validation
   storage/           # SQLite schema, migrations, repositories
   workflow/          # Periods, reconciliation, review, finalization
-  config.py           # Environment-backed configuration
-  main.py             # Application entry point
-tests/                # Calculation, parser, storage, and workflow tests
+  web/               # Flask app: OAuth login, submission, admin/staff/tow-truck/commission UI
+  config.py          # Environment-backed configuration
+tests/                # Calculation, parser, storage, workflow, and web tests
 ```
 
-## Hosting on an Azure VM
+## Roles and Access
 
-The deployment target is an Azure Linux VM, running the bot as a `systemd` service. The repo
-owner does not have direct access to this VM; a collaborator with Azure access owns the final
-setup steps, following [deploy/AZURE_DEPLOYMENT.md](deploy/AZURE_DEPLOYMENT.md). The bot makes
-an outbound encrypted connection to Discord, so it normally needs no port forwarding, public
-website, domain, or incoming application port — only SSH for administration.
+- **Staff**: sign in with Discord, complete a one-time in-game name + CID profile, and submit receipts once approved.
+- **Admins** (`/admin`): review pending receipts, approve/reject, and record payouts.
+- **Manager/Boss** (`/staff`, `/dashboard`): manage staff profiles and roles (capped by rank -- an actor can only edit a strictly lower-ranked target), tow trucks, commissions, and employee records. Manager edits to commissions/tow trucks require Boss/Sarkaar approval.
+- **Sarkaar** (hardcoded via `HAYES_SARKAAR_DISCORD_IDS`): unrestricted root access; bootstraps the very first approver since there's no one else to approve them.
 
-```text
-Azure VM
-  +-- systemd-managed bot process
-  +-- SQLite database in persistent storage
-  +-- rotating logs
-  +-- daily database backups
-  +-- 5-minute auto-deploy check against origin/main
-  +-- outbound connection to Discord
-```
-
-The VM keeps the bot online without depending on any local machine being on. It runs under a
-non-root service user, restarts after crashes, and reconciles registered channel history after
-restarts or outages. A `systemd` timer polls `origin/main` every 5 minutes and redeploys
-automatically when there's something new — see "Automatic updates" in
-[deploy/AZURE_DEPLOYMENT.md](deploy/AZURE_DEPLOYMENT.md#7-updates); nothing needs to be pushed
-to the VM by hand once that timer is enabled.
-
-The VM may not be free. Azure billing depends on the VM size/region, storage, public IP,
-snapshots, and free-tier eligibility. Check the Azure Cost Management + Billing blade and
-configure a budget alert before production use.
-
-## Existing Bot Integration
-
-We will decide later whether to:
-
-1. Add this feature as an isolated module in the existing bot process, or
-2. Run it as a separate bot/service on the same VM.
-
-The reimbursement code is being structured to support both options. Do not share the existing bot's token, credentials, or private keys in this repository or chat.
-
-Before integration, inspect the existing bot's:
-
-- Language and Discord library
-- Startup command and service manager
-- Database technology
-- Environment-variable conventions
-- Discord intents and permissions
-- Memory and disk usage on the VM
-
-Separate `systemd` services are preferred over Docker for a small VM unless Docker is already part of the existing deployment. This minimizes memory and operational overhead.
-
-## Data and Audit Model
-
-The planned SQLite schema will include:
-
-- Registered reimbursement channels and employees
-- Monday-Sunday reimbursement periods
-- One receipt record per Discord message ID
-- Append-only receipt content/calculation versions
-- Versioned HAYES rulesets
-- Audit events for processing, edits, deletions, reviews, and finalization
-- Bot-owned Discord status messages
-
-The weekly total is calculated from eligible stored receipts, not from an increment-only counter. A receipt edit updates its version and recalculates the period. A deletion excludes an open-period receipt while preserving its history. Duplicate message processing is prevented by a unique Discord message ID.
+Every administrative action is logged to the audit log (`/audit`).
 
 ## Weekly and Finalization Workflow
 
-Message timestamps are converted to IST to select the period. A channel may contain receipts from multiple weeks.
+Timestamps are converted to IST to select the period. Finalization is per submitter
+ticket, not global, and is blocked while any receipt in it is still pending or requires
+review. Once finalized, a period is immutable through normal processing; corrections go
+through explicit, audited add/subtract adjustments instead.
 
-Finalization is per ticket (per registered channel), not global. Each registered channel tracks
-its own OPEN/FINALIZED state for a given week, so one employee's ticket can be finalized early
-while other tickets in the same week remain open for review.
+## HAYES Rules
 
-Recommended administrative sequence, run inside the ticket's channel:
-
-```text
-/reimbursement unresolved
-  -> resolve invalid and duplicate receipts in this ticket
-  -> verify calculated total with /reimbursement status
-  -> /reimbursement finalize   (or /reimbursement finalize-early before Sunday)
-  -> this ticket's period becomes immutable; other tickets are unaffected
-```
-
-Messages edited, deleted, or posted in a finalized ticket's channel create an exception requiring
-explicit admin review. They must not silently rewrite an already approved payment.
-
-## HAYES Rules Still Required
-
-The authoritative rules have now been supplied and are encoded in the pure calculation engine. The current rules include:
+Encoded in the pure calculation engine (`hayes-authoritative-2026-09-14`):
 
 - Exactly `100%` reimbursement/discount is required for eligibility.
 - Any known percentage other than exactly `100%` is `INELIGIBLE_PERCENTAGE` and contributes `$0`.
@@ -166,126 +92,32 @@ The authoritative rules have now been supplied and are encoded in the pure calcu
 - Positive integer quantity scales the complete material rule.
 - Unknown repairs, unknown severities, unsupported combinations, and invalid quantities require review.
 
-The immutable ruleset is versioned as `hayes-authoritative-2026-09-14`. Receipt parsing will normalize source notation such as `-100%` into the positive eligibility value `100` before passing it to the engine. The pure engine does not parse raw text and does not interpret customer pricing.
-
-## Current Implementation Status
-
-Completed:
-
-- Pure calculation domain models.
-- Immutable authoritative material prices and repair rules.
-- Eligibility gate before material lookup.
-- Detailed material usage per repair line.
-- Safe review results for unknown or invalid input.
-- Deterministic parser for the supplied Discord receipt format.
-- Safe aliases for `Win`, `Oil`, `Tire`, and documented severity abbreviations.
-- Transactional SQLite storage for periods, receipts, receipt versions, and audit events.
-- Idempotent Discord-message identity with edit history and deletion tombstones.
-- IST Monday-Sunday period calculation with timezone data available on Windows and Linux.
-- Finalization guard that blocks unresolved receipts and routes later messages to review.
-- Environment-backed configuration with secret validation.
-- Framework-neutral Discord message processor for registered channels, edits, and deletes.
-- Receipt-candidate gate that ignores ordinary conversation before database writes.
-- Persistent Ticket King ticket registration by channel ID, employee name, and CID.
-- Mandatory admin review: calculated receipts remain pending at `$0` until approved.
-- Reaction review: admins can use ✅ to approve or ❗ to reject a pending receipt.
-- Live `discord.py` client with raw edit/delete recovery and bounded startup reconciliation.
-- Protected `/reimbursement status`, `/reimbursement approve`, `/reimbursement reject`, `/reimbursement finalize`, `/reimbursement add`, and `/reimbursement subtract` slash commands.
-- Manual `/reimbursement add` / `/reimbursement subtract` adjustments (with a required reason) for corrections that fall outside normal receipt processing, fully audited and blocked once a ticket is finalized.
-- Multi-server support: `/reimbursement setup` configures a per-server admin role and optional reminder user, stored in the database; commands sync automatically to every server the bot joins. Admin checks, `/reimbursement unresolved`, and `/reimbursement reset` are all scoped to the calling server, so servers cannot see or affect each other's data.
-- Azure VM deployment templates with a restricted `systemd` service and verified daily SQLite backups.
-- 110 independent unit tests covering calculation, parser, persistence, workflow, and adapter rules.
-
-Validation:
-
-```bash
-python -m pytest -q
-python -m ruff check src tests
-```
-
-The live client is now wired, but it must not be started against production until the Discord application has Message Content Intent enabled. The parser, calculation engine, storage repository, weekly workflow, and message processor remain independently testable.
-
-Run locally after configuring `.env`:
-
-```bash
-python -m hayes_bot
-```
-
-## Adding the bot to a server
-
-The bot is multi-server: it can be invited to any number of Discord servers, and each server
-configures its own admin role and reminder target independently — nothing about one server's
-setup or data is visible to another.
-
-1. Generate an OAuth2 invite URL in the Discord Developer Portal (Application → OAuth2 → URL
-   Generator) with scopes `bot` and `applications.commands`, and bot permissions: View Channel,
-   Read Message History, Send Messages, Embed Links, Add Reactions. Use it to invite the bot to
-   the server.
-2. In that server, someone with the **Manage Server** permission (or the server owner) runs:
-   ```text
-   /reimbursement setup admin_role:@YourAdminRole reminder_user:@SomeoneOptional
-   ```
-   `reminder_user` is optional; leave it out to skip the 12-hour unresolved-receipt reminder for
-   that server. This is a one-time step per server and can be re-run later to change the role.
-3. An admin registers each Ticket King channel dynamically from inside the ticket:
-
-```text
-/reimbursement register employee_name:Rizwan Ahmed Mirza cid:1874
-```
-
-An administrator runs `/reimbursement register cid:<CID>` in the current Ticket King ticket. The bot stores the channel ID, guild ID, channel name as the employee label, CID, registering administrator, and registration time in SQLite. Every later Ticket King ticket gets its own channel ID and can be registered independently; all tickets may remain under the same Discord category. Startup reconciliation scans at most `HAYES_RECONCILE_LIMIT` messages per registered channel; increase it deliberately when recovering older history.
-
-`HAYES_REGISTERED_CHANNEL_IDS` is an optional comma-separated allowlist for initial testing or migration, shared across every server the bot is in — normal operation uses per-server `/reimbursement register` instead.
-
-Receipt review workflow:
-
-```text
-Receipt posted
-  -> calculated and stored as APPROVAL_PENDING ($0 in total)
-  -> admin reacts with ✅
-  -> APPROVED and added to the weekly total
-```
-
-An administrator can react with ❗ to reject a receipt, or use `/reimbursement approve` and `/reimbursement reject` as slash-command fallbacks. Rejected receipts remain in history and contribute `$0`. Editing an approved receipt resets it to `APPROVAL_PENDING`, so the changed calculation must be reviewed again. Finalization is scoped to the ticket (channel) the command is run in and is blocked while that ticket has any receipt still pending or requiring review; other tickets in the same week are unaffected. Finalization is allowed before Sunday, for that ticket only, through `/reimbursement finalize` or the explicit `/reimbursement finalize-early` command once its review is complete.
-
-For Azure VM installation, see [deploy/AZURE_DEPLOYMENT.md](deploy/AZURE_DEPLOYMENT.md). The service and backup timer templates are in `deploy/systemd/`.
-
-## Security
-
-- Store the Discord token in an environment variable or protected service environment file.
-- Never commit `.env`, database files, backups, or private keys.
-- Restrict administrative commands by each server's own configured admin role and verify authorization in code; `/reimbursement setup` itself requires Discord's Manage Server permission, and the server owner always retains admin access as a safety net.
-- Restrict processing to explicitly registered channels.
-- Scope cross-channel admin operations (`/reimbursement unresolved`, `/reimbursement reset`, the unresolved-receipt reminder) to the calling server only, so one server can never see or delete another's data.
-- Run the service as a non-root user.
-- Keep the database and backups outside publicly served directories.
-- Log every administrative action and ruleset change.
-
-## Development Roadmap
-
-1. Supply and approve the complete HAYES ruleset.
-2. Implement and test the pure calculation engine.
-3. Implement conservative receipt parsing and review states.
-4. Add SQLite schema, migrations, repositories, and audit history.
-5. Add Discord event handling and startup reconciliation.
-6. Add status embeds, review commands, and finalization.
-7. Run in observation mode against anonymized real receipts.
-8. Deploy to the Azure VM with backups, service restart, and recovery testing.
-
 ## Local Development Setup
-
-This is for running the bot locally during development/testing only. Production hosting is
-the Azure VM described above, run via `systemd`, not a machine that has to stay on.
 
 ```bash
 python -m venv .venv
-source .venv/bin/activate       # Windows: .venv\\Scripts\\Activate.ps1
+source .venv/bin/activate       # Windows: .venv\Scripts\Activate.ps1
 pip install -e ".[dev]"
-copy .env.example .env         # Windows
-python -m hayes_bot
+copy .env.example .env         # Windows: cp on macOS/Linux
+flask --app "hayes_bot.web.app:create_app()" run --debug
 ```
 
-Do not put a real Discord token in source control. The bot should not be connected to production Discord until the calculation rules and test fixtures are approved. Once verified, point production traffic at the bot instance running on the Azure VM and stop running a local instance against the same guild/token to avoid duplicate event handling.
+Do not put real Discord OAuth credentials or `FLASK_SECRET_KEY` values in source control.
+
+## Deployment
+
+Production is an Azure VM running the web app under `systemd` (gunicorn behind nginx,
+TLS via certbot), with database backups and an auto-deploy timer that picks up pushes to
+`main`. See [deploy/AZURE_DEPLOYMENT.md](deploy/AZURE_DEPLOYMENT.md) for the full setup.
+
+## Security
+
+- Store OAuth/session secrets in a protected environment file, never in source control.
+- Never commit `.env`, database files, backups, or private keys.
+- Restrict administrative and management routes by role, enforced server-side, not just hidden in the UI.
+- Run the service as a non-root user.
+- Keep the database and backups outside publicly served directories.
+- Log every administrative action and ruleset change to the audit log.
 
 ## Testing Requirements
 
@@ -293,9 +125,14 @@ The test suite must prove that:
 
 - Customer prices do not affect reimbursement.
 - Every calculation uses a known ruleset version.
-- Reprocessing the same Discord message is idempotent.
+- Reprocessing the same receipt is idempotent.
 - Editing a receipt never creates a second receipt.
 - Deleting an open-period receipt recalculates the total.
-- Finalized totals do not change without an explicit correction.
+- Finalized totals do not change without an explicit, audited correction.
 - Ambiguous receipts cannot contribute to totals.
 - Period boundaries are correct in IST.
+
+```bash
+python -m pytest -q
+python -m ruff check src tests
+```
