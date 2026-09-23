@@ -943,6 +943,53 @@ def test_delete_profile_rejects_a_profile_with_receipt_history(tmp_path) -> None
     store.close()
 
 
+def test_delete_profile_force_bypasses_every_blocker_and_audits_what_was_bypassed(
+    tmp_path,
+) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    store.create_profile(
+        "user-1", username="Sarkaar", ingame_name="Dmitri Sarkaar", cid="2501", status="approved"
+    )
+    period_id = store.create_period("2026-09-14", "2026-09-20")
+    store.save_web_receipt(
+        author_id="user-1",
+        submitted_at="2026-09-16T12:00:00+05:30",
+        content="Repairs: Door x1 -100%",
+        period_id=period_id,
+        parsed=parsed_receipt(RepairLine(RepairType.DOOR)),
+    )
+    store.ensure_commission_payments_for_period(period_id, amount_due_cents=1_500_000)
+    store.create_tow_truck(
+        discord_id="user-1",
+        deposit_cents=15000,
+        paid=True,
+        date_assigned="2026-09-15",
+        truck_model="MLT Flatbed Tow Truck",
+        truck_number="TOW-1",
+        actor_id="boss-1",
+    )
+
+    store.delete_profile("user-1", actor_id="boss-1", force=True)
+
+    assert store.get_profile("user-1") is None
+    # The receipt itself isn't touched by a forced delete -- only the profile
+    # and its tow truck/commission rows go.
+    assert store.get_receipt_by_id(1) is not None
+    assert store.list_tow_trucks() == []
+    assert store.list_commission_payments(period_id) == []
+
+    audit = store._connection.execute(
+        "SELECT event_type, details_json FROM audit_events "
+        "WHERE event_type = 'profile_deleted' ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    details = audit["details_json"]
+    assert '"forced": true' in details
+    assert '"had_receipt_history": true' in details
+    assert '"had_active_tow_truck": true' in details
+    assert '"had_unpaid_commission_dues": true' in details
+    store.close()
+
+
 def test_delete_profile_rejects_an_unknown_discord_id(tmp_path) -> None:
     store = ReceiptStore(tmp_path / "hayes.sqlite3")
 

@@ -625,26 +625,31 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
         rows = []
         for profile in profiles:
             can_edit = is_root or actor_rank > profile_role_rank(profile["role"])
+            delete_blockers = []
             # Deletion is permanent and irreversible (unlike Disable), so it's
             # reserved for the hardcoded Sarkaar admin only -- not the general
             # Manager/Boss hierarchy that can_edit follows -- and never
-            # applies to the admin's own row or one with receipt history.
-            delete_eligible = (
-                is_root
-                and not is_admin(settings, profile["discord_id"])
-                and not store.has_receipt_history(profile["discord_id"])
-            )
-            delete_blockers = []
-            if delete_eligible:
+            # applies to the admin's own row. Surface each data blocker so the
+            # disabled action explains why it cannot be used.
+            can_attempt_delete = is_root and not is_admin(settings, profile["discord_id"])
+            if can_attempt_delete:
+                if store.has_receipt_history(profile["discord_id"]):
+                    delete_blockers.append("has receipt or payout history")
                 if store.has_active_tow_truck(profile["discord_id"]):
                     delete_blockers.append("still has a tow truck assigned")
                 if store.has_unpaid_commission_dues(profile["discord_id"]):
                     delete_blockers.append("has unpaid commission dues or an unresolved fine")
+            delete_eligible = can_attempt_delete and not delete_blockers
             rows.append(
                 {
                     "profile": profile,
                     "can_edit": can_edit,
-                    "can_delete": delete_eligible and not delete_blockers,
+                    "can_delete": delete_eligible,
+                    # Force-deleting past a blocker is its own, stronger
+                    # confirmation (see the modal), so it's offered to the
+                    # same root-only audience as a normal delete -- not a
+                    # wider escape hatch than can_delete already implies.
+                    "can_force_delete": can_attempt_delete and bool(delete_blockers),
                     "delete_blocked_reason": " and ".join(delete_blockers),
                 }
             )
@@ -715,8 +720,9 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
         if is_admin(settings, discord_id):
             return ("The Sarkaar admin's own profile can't be deleted.", 403)
 
+        force = request.form.get("force") == "1"
         try:
-            store.delete_profile(discord_id, actor_id=user.discord_id)
+            store.delete_profile(discord_id, actor_id=user.discord_id, force=force)
         except ValueError as error:
             return (str(error), 400)
 
