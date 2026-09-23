@@ -126,10 +126,9 @@ class ReceiptStore:
         self.path = str(path)
         if self.path != ":memory:":
             Path(self.path).parent.mkdir(parents=True, exist_ok=True)
-        # check_same_thread=False: the Discord bot only ever touches this from its
-        # single asyncio event-loop thread, but Flask's dev server (and any real
-        # WSGI server) dispatches requests across multiple threads while sharing
-        # one ReceiptStore/connection built once at app startup. SQLite's default
+        # check_same_thread=False: Flask's dev server (and any real WSGI server)
+        # dispatches requests across multiple threads while sharing one
+        # ReceiptStore/connection built once at app startup. SQLite's default
         # build is thread-safe at the C level ("serialized" mode); Python's
         # check_same_thread is an extra guard on top of that, not a safety
         # requirement, and our own `_transaction()` already serializes writes
@@ -203,8 +202,8 @@ class ReceiptStore:
     ) -> int:
         """Create a ticket independent of any Discord channel_id.
 
-        This is additive alongside `register_ticket`/`reimbursement_tickets`, which
-        the live Discord bot still uses -- it is not yet the bot's source of truth.
+        This is additive alongside the older `register_ticket`/`reimbursement_tickets`
+        path, which predates this table and is not yet fully retired.
         `guild_id` is required (unlike the nullable column migration 5 added) so every
         ticket created from here on has a real guild to scope admin permission
         against; only pre-migration rows are left without one.

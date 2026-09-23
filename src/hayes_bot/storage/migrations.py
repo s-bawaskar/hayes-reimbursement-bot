@@ -144,8 +144,8 @@ def _apply_baseline_schema(connection: sqlite3.Connection) -> None:
 def _apply_ticket_decoupling(connection: sqlite3.Connection) -> None:
     """Introduce a `tickets` entity independent of Discord channel_id.
 
-    `reimbursement_tickets` (channel-keyed) is left in place -- the live bot still
-    reads and writes it in this phase. This adds `tickets` plus a channel_id ->
+    `reimbursement_tickets` (channel-keyed) is left in place -- older code paths
+    still read and write it. This adds `tickets` plus a channel_id ->
     ticket_id map so existing rows get a stable new identity without being orphaned,
     and backfills that id onto `ticket_finalizations`/`ticket_adjustments`. Their
     channel_id columns are intentionally left in place for this phase.

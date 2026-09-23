@@ -1,9 +1,8 @@
 """Thin adapter that makes real HTTP calls to Discord's OAuth2 API.
 
-Analogous to `discord/client.py` being the thin, framework-specific adapter over
-`discord/processor.py`: this is where real network calls belong. The
-framework-neutral identity shape it produces (`AuthenticatedUser`) lives in
-`web/auth.py` and is not redefined here.
+This is where real network calls belong. The framework-neutral identity shape
+it produces (`AuthenticatedUser`) lives in `web/auth.py` and is not redefined
+here.
 
 Uses the standard library's `urllib` rather than adding `requests`: two calls
 (one Basic-Auth'd form POST, one Bearer-authenticated GET) don't need a

@@ -1,11 +1,11 @@
 """Framework-neutral OAuth-login identity and authorization core.
 
-Mirrors `discord/processor.py`: plain dataclasses plus a thin function over
-storage, with no Flask/requests/discord.py imports. The adapter that actually
-builds a Discord OAuth2 authorization URL, exchanges a code for a token, calls
-Discord's API for the user's identity, and signs a session cookie belongs to a
-later phase -- this module only describes the shapes that adapter will produce
-and consume, and how "is this person an admin" is answered without a live bot.
+Plain dataclasses plus a thin function over storage, with no Flask/requests
+imports. `discord_oauth.py` is the adapter that actually builds a Discord
+OAuth2 authorization URL, exchanges a code for a token, calls Discord's API
+for the user's identity, and signs a session cookie -- this module only
+describes the shapes that adapter produces and consumes, and how "is this
+person an admin" is answered.
 """
 
 from __future__ import annotations

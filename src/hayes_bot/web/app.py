@@ -1,11 +1,10 @@
-"""Flask adapter for the Discord OAuth2 login flow.
+"""Flask adapter for the web app, including the Discord OAuth2 login flow.
 
-Analogous to `discord/client.py` being the thin framework adapter over
-`discord/processor.py`: this file is allowed to import Flask and depend on
-`discord_oauth.py`'s real HTTP calls. The identity/authorization shapes it
-passes around (`SessionUser`) come from `web/auth.py` and are not redefined
-here. `create_app` is a factory, not a module-level app, so tests can build
-isolated instances with their own settings.
+This file is allowed to import Flask and depend on `discord_oauth.py`'s real
+HTTP calls. The identity/authorization shapes it passes around (`SessionUser`)
+come from `web/auth.py` and are not redefined here. `create_app` is a factory,
+not a module-level app, so tests can build isolated instances with their own
+settings.
 
 Authorization model: an admin is a Discord ID hardcoded in
 `Settings.sarkaar_discord_ids` (see `web.auth.is_admin`) -- not stored anywhere,
