@@ -43,6 +43,15 @@ def profile_role_rank(role: str) -> int:
     return PROFILE_ROLES.index(role) if role in PROFILE_ROLES else 0
 
 
+# The fixed set of tow truck models Tow Truck Management may assign -- these are
+# the only three that actually exist, so it's a closed choice, not free text.
+TOW_TRUCK_MODELS: tuple[str, ...] = (
+    "MLT Flatbed Tow Truck",
+    "MLT Custom Tow Truck",
+    "Slam Civilian Tow Truck",
+)
+
+
 class ReceiptStore:
     """Persistence boundary; callers provide already parsed and calculated data."""
 
@@ -1243,8 +1252,8 @@ class ReceiptStore:
         truck_model = truck_model.strip()
         truck_number = truck_number.strip()
         date_assigned = date_assigned.strip()
-        if not truck_model:
-            raise ValueError("Truck model is required")
+        if truck_model not in TOW_TRUCK_MODELS:
+            raise ValueError("Unknown truck model")
         if not truck_number:
             raise ValueError("Truck number is required")
         if not date_assigned:
@@ -1256,6 +1265,11 @@ class ReceiptStore:
             ).fetchone()
             if profile is None:
                 raise ValueError("Staff member not found")
+            already_assigned = connection.execute(
+                "SELECT id FROM tow_trucks WHERE discord_id = ?", (discord_id,)
+            ).fetchone()
+            if already_assigned is not None:
+                raise ValueError("This staff member already has a truck assigned")
             cursor = connection.execute(
                 """
                 INSERT INTO tow_trucks (
@@ -1318,6 +1332,12 @@ class ReceiptStore:
             params,
         ).fetchall()
 
+    def tow_truck_assigned_discord_ids(self) -> set[str]:
+        """Every staff member who already has a truck -- one truck per person,
+        so this excludes them from the "assign a truck" picker."""
+        rows = self._connection.execute("SELECT DISTINCT discord_id FROM tow_trucks").fetchall()
+        return {row["discord_id"] for row in rows}
+
     def get_tow_truck(self, tow_truck_id: int) -> sqlite3.Row | None:
         return self._connection.execute(
             """
@@ -1343,8 +1363,8 @@ class ReceiptStore:
         truck_model = truck_model.strip()
         truck_number = truck_number.strip()
         date_assigned = date_assigned.strip()
-        if not truck_model:
-            raise ValueError("Truck model is required")
+        if truck_model not in TOW_TRUCK_MODELS:
+            raise ValueError("Unknown truck model")
         if not truck_number:
             raise ValueError("Truck number is required")
         if not date_assigned:

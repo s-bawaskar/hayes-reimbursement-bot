@@ -38,7 +38,7 @@ from flask import Flask, flash, redirect, render_template, request, session, url
 from hayes_bot.calculation import calculate_receipt
 from hayes_bot.config import Settings
 from hayes_bot.parsing import parse_receipt
-from hayes_bot.storage import PROFILE_ROLES, ReceiptStore, profile_role_rank
+from hayes_bot.storage import PROFILE_ROLES, TOW_TRUCK_MODELS, ReceiptStore, profile_role_rank
 from hayes_bot.web.auth import SessionUser, discord_avatar_url, is_admin
 from hayes_bot.web.discord_oauth import (
     build_authorization_url,
@@ -683,14 +683,18 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
     def tow_truck_management():
         search = request.args.get("q", "").strip() or None
         rows = store.list_tow_trucks(search=search)
+        assigned_ids = store.tow_truck_assigned_discord_ids()
         assignable_profiles = [
-            profile for profile in store.list_profiles(status="approved")
+            profile
+            for profile in store.list_profiles(status="approved")
+            if profile["discord_id"] not in assigned_ids
         ]
         return render_template(
             "tow_trucks.html",
             rows=rows,
             search=search or "",
             assignable_profiles=assignable_profiles,
+            truck_models=TOW_TRUCK_MODELS,
         )
 
     @app.post("/tow-trucks")
