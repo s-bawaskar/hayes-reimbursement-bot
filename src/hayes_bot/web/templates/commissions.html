@@ -1,0 +1,177 @@
+{% extends "base.html" %}
+{% block title %}Commission Management — HAYES VIP{% endblock %}
+{% block content %}
+<div>
+  <h1 class="text-2xl font-bold text-slate-900 dark:text-white">Commission Management</h1>
+  <p class="mt-1 text-sm text-slate-500 dark:text-slate-400">
+    Every approved staff member owes ${{ '%.2f' % (default_amount_cents / 100) }} commission each week, tracked separately week by week.
+  </p>
+</div>
+
+<div class="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+  <a href="{{ url_for('commission_management', week=prev_week, q=search) }}"
+     class="rounded-md border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-700 shadow-sm transition-colors hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800">
+    &larr; Previous Week
+  </a>
+  <div class="text-sm font-semibold text-slate-900 dark:text-white">
+    Week of {{ week_start.strftime('%d %b') }} &ndash; {{ week_end.strftime('%d %b %Y') }}
+    {% if is_current_week %}
+      <span class="ml-2 inline-flex items-center rounded-full bg-indigo-100 px-2.5 py-0.5 text-xs font-medium text-indigo-800 dark:bg-indigo-950 dark:text-indigo-300">Current</span>
+    {% endif %}
+  </div>
+  {% if is_current_week %}
+    <span class="cursor-not-allowed rounded-md border border-slate-200 px-3 py-1.5 text-sm font-medium text-slate-300 dark:border-slate-800 dark:text-slate-600">
+      Next Week &rarr;
+    </span>
+  {% else %}
+    <a href="{{ url_for('commission_management', week=next_week, q=search) }}"
+       class="rounded-md border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-700 shadow-sm transition-colors hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800">
+      Next Week &rarr;
+    </a>
+  {% endif %}
+</div>
+
+<form method="get" action="{{ url_for('commission_management') }}" class="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center">
+  <input type="hidden" name="week" value="{{ week_value }}">
+  <input type="text" name="q" value="{{ search }}" placeholder="Search name, CID, or Discord ID"
+         class="block w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm transition-colors focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder-slate-500 dark:focus:border-indigo-500 sm:text-sm sm:max-w-sm">
+  <button type="submit"
+          class="rounded-md bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-indigo-500">
+    Search
+  </button>
+</form>
+
+{% if rows %}
+<div class="mt-6 overflow-x-auto rounded-lg border border-slate-200 shadow-sm dark:border-slate-800">
+  <table class="min-w-full divide-y divide-slate-200 dark:divide-slate-800">
+    <thead class="bg-slate-50 dark:bg-slate-800/50">
+      <tr>
+        <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Name</th>
+        <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">CID</th>
+        <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">DC ID</th>
+        <th class="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Amount Due</th>
+        <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Status</th>
+        <th class="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Actions</th>
+      </tr>
+    </thead>
+    <tbody class="divide-y divide-slate-200 bg-white dark:divide-slate-800 dark:bg-slate-900">
+      {% for row in rows %}
+      <tr class="transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/50">
+        <td class="px-4 py-3 align-middle text-sm font-medium text-slate-900 dark:text-white">{{ row['ingame_name'] }}</td>
+        <td class="px-4 py-3 align-middle text-sm text-slate-700 dark:text-slate-300">{{ row['cid'] }}</td>
+        <td class="px-4 py-3 align-middle text-sm text-slate-500 dark:text-slate-400">{{ row['discord_id'] }}</td>
+        <td class="px-4 py-3 align-middle text-right text-sm text-slate-700 dark:text-slate-300">${{ '%.2f' % (row['amount_due_cents'] / 100) }}</td>
+        <td class="px-4 py-3 align-middle text-sm">
+          {% if row['paid'] %}
+            <span class="inline-flex items-center rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-medium text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">Paid</span>
+          {% else %}
+            <span class="inline-flex items-center rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-950 dark:text-amber-300">Unpaid</span>
+          {% endif %}
+        </td>
+        <td class="px-4 py-3 align-middle text-right text-sm">
+          <div class="flex items-center justify-end gap-2">
+            <form method="post" action="{{ url_for('commission_toggle_paid', commission_id=row['id']) }}">
+              <input type="hidden" name="week" value="{{ week_value }}">
+              {% if row['paid'] %}
+                <button type="submit"
+                        class="rounded-md bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-amber-500">
+                  Mark Unpaid
+                </button>
+              {% else %}
+                <button type="submit"
+                        class="rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-emerald-500">
+                  Mark Paid
+                </button>
+              {% endif %}
+            </form>
+            <button type="button" class="edit-commission-open rounded-md bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-sm transition-colors hover:bg-slate-200 dark:bg-slate-700 dark:text-slate-200 dark:hover:bg-slate-600"
+                    data-update-url="{{ url_for('commission_update', commission_id=row['id']) }}"
+                    data-name="{{ row['ingame_name'] }}"
+                    data-amount="{{ '%.2f' % (row['amount_due_cents'] / 100) }}">
+              Edit
+            </button>
+            {% if is_admin_user %}
+            <form method="post" action="{{ url_for('commission_delete', commission_id=row['id']) }}"
+                  onsubmit="return confirm('Delete {{ row['ingame_name'] }}\'s commission due for this week? This can\'t be undone.');">
+              <input type="hidden" name="week" value="{{ week_value }}">
+              <button type="submit"
+                      class="rounded-md p-1.5 text-slate-400 transition-colors hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950 dark:hover:text-red-400"
+                      title="Delete this week's due">
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="h-4 w-4">
+                  <path fill-rule="evenodd" d="M8.75 1A2.75 2.75 0 006 3.75v.443c-.795.077-1.584.176-2.365.298a.75.75 0 10.23 1.482l.149-.022.841 10.518A2.75 2.75 0 007.596 19h4.808a2.75 2.75 0 002.742-2.53l.841-10.52.149.023a.75.75 0 00.23-1.482A41.03 41.03 0 0014 4.193V3.75A2.75 2.75 0 0011.25 1h-2.5zM10 4c.84 0 1.673.025 2.5.075V3.75c0-.69-.56-1.25-1.25-1.25h-2.5c-.69 0-1.25.56-1.25 1.25v.325C8.327 4.025 9.16 4 10 4zM8.58 7.72a.75.75 0 00-1.5.06l.3 7.5a.75.75 0 101.5-.06l-.3-7.5zm4.34.06a.75.75 0 10-1.5-.06l-.3 7.5a.75.75 0 101.5.06l.3-7.5z" clip-rule="evenodd" />
+                </svg>
+              </button>
+            </form>
+            {% endif %}
+          </div>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<div class="mt-6 rounded-lg border border-dashed border-slate-300 p-8 text-center text-slate-500 dark:border-slate-700 dark:text-slate-400">
+  No commission dues match this search.
+</div>
+{% endif %}
+
+<div id="edit-commission-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 px-4">
+  <div class="w-full max-w-sm animate-modal-in rounded-lg bg-white p-6 shadow-xl dark:bg-slate-800">
+    <h2 class="text-base font-semibold text-slate-900 dark:text-white">Edit <span id="edit-commission-name"></span>'s Amount Due</h2>
+    <form id="edit-commission-form" method="post" action="" class="mt-4 space-y-4">
+      <input type="hidden" name="week" value="{{ week_value }}">
+      <div>
+        <label for="edit-commission-amount" class="block text-sm font-medium text-slate-700 dark:text-slate-300">Amount Due</label>
+        <input type="text" id="edit-commission-amount" name="amount_due" required inputmode="decimal"
+               class="mt-1 block w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm transition-colors focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100 dark:focus:border-indigo-500 sm:text-sm">
+      </div>
+      <div class="mt-2 flex justify-end gap-2">
+        <button type="button" id="edit-commission-modal-cancel"
+                class="rounded-md bg-white px-3 py-2 text-sm font-semibold text-slate-900 shadow-sm ring-1 ring-inset ring-slate-300 transition-colors hover:bg-slate-50 dark:bg-slate-700 dark:text-white dark:ring-slate-600 dark:hover:bg-slate-600">
+          Cancel
+        </button>
+        <button type="submit"
+                class="rounded-md bg-indigo-600 px-3 py-2 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-indigo-500">
+          Save Changes
+        </button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script>
+  (function () {
+    var editModal = document.getElementById("edit-commission-modal");
+    var editForm = document.getElementById("edit-commission-form");
+    var editCancelButton = document.getElementById("edit-commission-modal-cancel");
+    var editNameSpan = document.getElementById("edit-commission-name");
+    var editAmount = document.getElementById("edit-commission-amount");
+
+    function openEditModal(button) {
+      editForm.setAttribute("action", button.dataset.updateUrl);
+      editNameSpan.textContent = button.dataset.name;
+      editAmount.value = button.dataset.amount;
+      editModal.classList.remove("hidden");
+      editModal.classList.add("flex");
+    }
+    function closeEditModal() {
+      editModal.classList.add("hidden");
+      editModal.classList.remove("flex");
+    }
+    document.querySelectorAll(".edit-commission-open").forEach(function (button) {
+      button.addEventListener("click", function () {
+        openEditModal(button);
+      });
+    });
+    if (editCancelButton) {
+      editCancelButton.addEventListener("click", closeEditModal);
+      editModal.addEventListener("click", function (event) {
+        if (event.target === editModal) {
+          closeEditModal();
+        }
+      });
+    }
+  })();
+</script>
+{% endblock %}

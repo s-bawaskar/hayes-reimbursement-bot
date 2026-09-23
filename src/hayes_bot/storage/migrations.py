@@ -359,6 +359,39 @@ def _apply_tow_trucks_table(connection: sqlite3.Connection) -> None:
     _execute_script_in_transaction(connection, _TOW_TRUCKS_SCHEMA)
 
 
+_COMMISSION_PAYMENTS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS commission_payments (
+    id INTEGER PRIMARY KEY,
+    period_id INTEGER NOT NULL REFERENCES periods(id),
+    discord_id TEXT NOT NULL REFERENCES profiles(discord_id),
+    amount_due_cents INTEGER NOT NULL,
+    paid INTEGER NOT NULL DEFAULT 0,
+    paid_at TEXT,
+    marked_by TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(period_id, discord_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_commission_payments_period ON commission_payments(period_id);
+CREATE INDEX IF NOT EXISTS idx_commission_payments_discord ON commission_payments(discord_id);
+"""
+
+
+def _apply_commission_payments_table(connection: sqlite3.Connection) -> None:
+    """Add weekly commission dues, one row per (period, staff member).
+
+    Reuses the existing `periods` table (already the Monday-Sunday IST week
+    used for reimbursement) rather than inventing a second week concept --
+    a commission week and a reimbursement week are the same calendar week.
+    `UNIQUE(period_id, discord_id)` is what makes generating this week's dues
+    idempotent (`INSERT OR IGNORE`): re-visiting the page never duplicates a
+    row, and a row once created keeps whatever amount it was given even if
+    the default changes later or the page is revisited many times that week.
+    """
+    _execute_script_in_transaction(connection, _COMMISSION_PAYMENTS_SCHEMA)
+
+
 @dataclass(frozen=True)
 class Migration:
     version: int
@@ -375,6 +408,11 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(6, "add profiles table for per-account identity and approval", _apply_profiles_table),
     Migration(7, "add payouts table for recording actual money paid out", _apply_payouts_table),
     Migration(8, "add tow_trucks table for tow truck assignments", _apply_tow_trucks_table),
+    Migration(
+        9,
+        "add commission_payments table for weekly commission dues",
+        _apply_commission_payments_table,
+    ),
 )
 
 

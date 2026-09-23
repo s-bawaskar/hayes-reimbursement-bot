@@ -51,6 +51,10 @@ TOW_TRUCK_MODELS: tuple[str, ...] = (
     "Slam Civilian Tow Truck",
 )
 
+# What a staff member owes for a week's commission unless an admin overrides
+# it for that specific (period, staff member) row.
+DEFAULT_WEEKLY_COMMISSION_CENTS = 1_500_000  # $15,000
+
 
 class ReceiptStore:
     """Persistence boundary; callers provide already parsed and calculated data."""
@@ -1430,6 +1434,153 @@ class ReceiptStore:
                     "discord_id": row["discord_id"],
                     "truck_model": row["truck_model"],
                     "truck_number": row["truck_number"],
+                },
+                created_at=now,
+            )
+
+    def ensure_commission_payments_for_period(
+        self, period_id: int, *, amount_due_cents: int
+    ) -> None:
+        """Create this week's commission due (unpaid, default amount) for every
+        approved staff member who doesn't already have one for `period_id`.
+
+        Idempotent via `commission_payments`' UNIQUE(period_id, discord_id) --
+        safe to call on every page view. Only touches currently-approved
+        profiles; a profile approved partway through a week gets picked up the
+        next time this runs, and a since-disabled profile's past rows are left
+        alone (still a real historical record of what they owed).
+        """
+        now = datetime.now().astimezone().isoformat()
+        with self._transaction() as connection:
+            profiles = connection.execute(
+                "SELECT discord_id FROM profiles WHERE status = 'approved'"
+            ).fetchall()
+            for profile in profiles:
+                connection.execute(
+                    """
+                    INSERT OR IGNORE INTO commission_payments (
+                        period_id, discord_id, amount_due_cents, paid, created_at, updated_at
+                    ) VALUES (?, ?, ?, 0, ?, ?)
+                    """,
+                    (period_id, profile["discord_id"], amount_due_cents, now, now),
+                )
+
+    def list_commission_payments(
+        self, period_id: int, *, search: str | None = None
+    ) -> list[sqlite3.Row]:
+        clauses = ["commission_payments.period_id = ?"]
+        params: list[object] = [period_id]
+        if search:
+            like = f"%{search.strip()}%"
+            clauses.append(
+                "(profiles.ingame_name LIKE ? OR profiles.cid LIKE ? "
+                "OR profiles.discord_id LIKE ?)"
+            )
+            params.extend([like, like, like])
+        where = " AND ".join(clauses)
+        return self._connection.execute(
+            f"""
+            SELECT commission_payments.*, profiles.ingame_name, profiles.cid
+            FROM commission_payments
+            JOIN profiles ON profiles.discord_id = commission_payments.discord_id
+            WHERE {where}
+            ORDER BY profiles.ingame_name COLLATE NOCASE
+            """,
+            params,
+        ).fetchall()
+
+    def get_commission_payment(self, commission_id: int) -> sqlite3.Row | None:
+        return self._connection.execute(
+            """
+            SELECT commission_payments.*, profiles.ingame_name, profiles.cid
+            FROM commission_payments
+            JOIN profiles ON profiles.discord_id = commission_payments.discord_id
+            WHERE commission_payments.id = ?
+            """,
+            (commission_id,),
+        ).fetchone()
+
+    def set_commission_paid(self, commission_id: int, paid: bool, *, actor_id: str) -> None:
+        now = datetime.now().astimezone().isoformat()
+        with self._transaction() as connection:
+            row = connection.execute(
+                "SELECT * FROM commission_payments WHERE id = ?", (commission_id,)
+            ).fetchone()
+            if row is None:
+                raise ValueError("Commission due not found")
+            connection.execute(
+                """
+                UPDATE commission_payments
+                SET paid = ?, paid_at = ?, marked_by = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (1 if paid else 0, now if paid else None, actor_id, now, commission_id),
+            )
+            self._audit(
+                connection,
+                event_type="commission_marked_paid" if paid else "commission_marked_unpaid",
+                actor_id=actor_id,
+                receipt_id=None,
+                period_id=row["period_id"],
+                details={
+                    "commission_id": commission_id,
+                    "discord_id": row["discord_id"],
+                    "amount_due_cents": row["amount_due_cents"],
+                },
+                created_at=now,
+            )
+
+    def update_commission_amount(
+        self, commission_id: int, amount_due_cents: int, *, actor_id: str
+    ) -> None:
+        if amount_due_cents < 0:
+            raise ValueError("Amount due can't be negative")
+        now = datetime.now().astimezone().isoformat()
+        with self._transaction() as connection:
+            row = connection.execute(
+                "SELECT * FROM commission_payments WHERE id = ?", (commission_id,)
+            ).fetchone()
+            if row is None:
+                raise ValueError("Commission due not found")
+            connection.execute(
+                "UPDATE commission_payments SET amount_due_cents = ?, updated_at = ? WHERE id = ?",
+                (amount_due_cents, now, commission_id),
+            )
+            if row["amount_due_cents"] != amount_due_cents:
+                self._audit(
+                    connection,
+                    event_type="commission_amount_updated",
+                    actor_id=actor_id,
+                    receipt_id=None,
+                    period_id=row["period_id"],
+                    details={
+                        "commission_id": commission_id,
+                        "discord_id": row["discord_id"],
+                        "from_amount_cents": row["amount_due_cents"],
+                        "to_amount_cents": amount_due_cents,
+                    },
+                    created_at=now,
+                )
+
+    def delete_commission_payment(self, commission_id: int, *, actor_id: str) -> None:
+        now = datetime.now().astimezone().isoformat()
+        with self._transaction() as connection:
+            row = connection.execute(
+                "SELECT * FROM commission_payments WHERE id = ?", (commission_id,)
+            ).fetchone()
+            if row is None:
+                raise ValueError("Commission due not found")
+            connection.execute("DELETE FROM commission_payments WHERE id = ?", (commission_id,))
+            self._audit(
+                connection,
+                event_type="commission_deleted",
+                actor_id=actor_id,
+                receipt_id=None,
+                period_id=row["period_id"],
+                details={
+                    "commission_id": commission_id,
+                    "discord_id": row["discord_id"],
+                    "amount_due_cents": row["amount_due_cents"],
                 },
                 created_at=now,
             )

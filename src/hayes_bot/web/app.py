@@ -30,7 +30,7 @@ import json
 import secrets
 import sqlite3
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from functools import wraps
 
 from flask import Flask, flash, redirect, render_template, request, session, url_for
@@ -38,36 +38,68 @@ from flask import Flask, flash, redirect, render_template, request, session, url
 from hayes_bot.calculation import calculate_receipt
 from hayes_bot.config import Settings
 from hayes_bot.parsing import parse_receipt
-from hayes_bot.storage import PROFILE_ROLES, TOW_TRUCK_MODELS, ReceiptStore, profile_role_rank
+from hayes_bot.storage import (
+    DEFAULT_WEEKLY_COMMISSION_CENTS,
+    PROFILE_ROLES,
+    TOW_TRUCK_MODELS,
+    ReceiptStore,
+    profile_role_rank,
+)
 from hayes_bot.web.auth import SessionUser, discord_avatar_url, is_admin
 from hayes_bot.web.discord_oauth import (
     build_authorization_url,
     exchange_code_for_token,
     fetch_discord_user,
 )
-from hayes_bot.workflow import IST, period_for_timestamp
+from hayes_bot.workflow import IST, PeriodWindow, period_for_timestamp
 
 _SARKAAR_RANK = profile_role_rank("Sarkaar")
 _MANAGER_RANK = profile_role_rank("Manager")
 
 
-def _parse_dollars_to_cents(value: str) -> int:
+def _parse_dollars_to_cents(value: str, *, field_label: str = "Amount") -> int:
     """Parse a hand-typed dollar amount (e.g. "150" or "150.50") into cents.
 
     Unlike payout amounts (computed server-side from receipts), a tow truck
-    deposit is typed by an admin, so it needs the same defensive parsing any
-    free-text money field does.
+    deposit or a commission due is typed by an admin, so it needs the same
+    defensive parsing any free-text money field does.
     """
     value = value.strip().replace("$", "").replace(",", "")
     if not value:
-        raise ValueError("Deposit amount is required")
+        raise ValueError(f"{field_label} is required")
     try:
         dollars = float(value)
     except ValueError as error:
-        raise ValueError("Deposit amount must be a number") from error
+        raise ValueError(f"{field_label} must be a number") from error
     if dollars < 0:
-        raise ValueError("Deposit amount can't be negative")
+        raise ValueError(f"{field_label} can't be negative")
     return round(dollars * 100)
+
+
+def _commission_week_window(week_param: str | None) -> PeriodWindow:
+    """The Monday-Sunday IST week Commission Management should show.
+
+    `week_param` is any date string (e.g. from a "prev"/"next" link's `?week=`
+    query param); `period_for_timestamp` snaps it to the Monday-Sunday week
+    that contains it, same as a receipt's timestamp does. Falls back to today
+    (IST) for a missing/unparseable value, and never resolves to a week later
+    than the current one -- commission dues can't exist for a week that
+    hasn't started yet.
+    """
+    now_ist = datetime.now().astimezone(IST)
+    current_window = period_for_timestamp(now_ist)
+    target_date: date
+    if week_param:
+        try:
+            target_date = date.fromisoformat(week_param)
+        except ValueError:
+            target_date = now_ist.date()
+    else:
+        target_date = now_ist.date()
+    window = period_for_timestamp(datetime.combine(target_date, time.min, tzinfo=IST))
+    if window.starts_on > current_window.starts_on:
+        return current_window
+    return window
 
 
 def _format_ist(value: str) -> str:
@@ -708,7 +740,9 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
             flash("Select a staff member.")
             return redirect(url_for("tow_truck_management"))
         try:
-            deposit_cents = _parse_dollars_to_cents(request.form.get("deposit_amount", ""))
+            deposit_cents = _parse_dollars_to_cents(
+                request.form.get("deposit_amount", ""), field_label="Deposit amount"
+            )
             store.create_tow_truck(
                 discord_id=discord_id,
                 deposit_cents=deposit_cents,
@@ -734,7 +768,9 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
         if store.get_tow_truck(tow_truck_id) is None:
             return ("Tow truck assignment not found.", 404)
         try:
-            deposit_cents = _parse_dollars_to_cents(request.form.get("deposit_amount", ""))
+            deposit_cents = _parse_dollars_to_cents(
+                request.form.get("deposit_amount", ""), field_label="Deposit amount"
+            )
             store.update_tow_truck(
                 tow_truck_id,
                 deposit_cents=deposit_cents,
@@ -764,6 +800,87 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
 
         flash("Truck assignment deleted.")
         return redirect(url_for("tow_truck_management"))
+
+    @app.get("/commissions")
+    @require_login
+    @require_staff_access
+    def commission_management():
+        user = _session_user()
+        assert user is not None
+        window = _commission_week_window(request.args.get("week"))
+        period_id = store.create_period(window.starts_on.isoformat(), window.ends_on.isoformat())
+        store.ensure_commission_payments_for_period(
+            period_id, amount_due_cents=DEFAULT_WEEKLY_COMMISSION_CENTS
+        )
+        search = request.args.get("q", "").strip() or None
+        rows = store.list_commission_payments(period_id, search=search)
+        current_window = period_for_timestamp(datetime.now().astimezone(IST))
+        return render_template(
+            "commissions.html",
+            rows=rows,
+            week_start=window.starts_on,
+            week_end=window.ends_on,
+            week_value=window.starts_on.isoformat(),
+            prev_week=(window.starts_on - timedelta(days=7)).isoformat(),
+            next_week=(window.starts_on + timedelta(days=7)).isoformat(),
+            is_current_week=window.starts_on == current_window.starts_on,
+            search=search or "",
+            default_amount_cents=DEFAULT_WEEKLY_COMMISSION_CENTS,
+        )
+
+    @app.post("/commissions/<int:commission_id>/toggle-paid")
+    @require_login
+    @require_staff_access
+    def commission_toggle_paid(commission_id: int):
+        user = _session_user()
+        assert user is not None
+        row = store.get_commission_payment(commission_id)
+        if row is None:
+            return ("Commission due not found.", 404)
+        try:
+            store.set_commission_paid(commission_id, not bool(row["paid"]), actor_id=user.discord_id)
+        except ValueError as error:
+            return (str(error), 400)
+
+        flash(
+            f"Marked {row['ingame_name']}'s commission as "
+            f"{'unpaid' if row['paid'] else 'paid'}."
+        )
+        return redirect(url_for("commission_management", week=request.form.get("week", "")))
+
+    @app.post("/commissions/<int:commission_id>/update")
+    @require_login
+    @require_staff_access
+    def commission_update(commission_id: int):
+        user = _session_user()
+        assert user is not None
+        if store.get_commission_payment(commission_id) is None:
+            return ("Commission due not found.", 404)
+        try:
+            amount_cents = _parse_dollars_to_cents(
+                request.form.get("amount_due", ""), field_label="Amount due"
+            )
+            store.update_commission_amount(commission_id, amount_cents, actor_id=user.discord_id)
+        except ValueError as error:
+            flash(str(error))
+            return redirect(url_for("commission_management", week=request.form.get("week", "")))
+
+        flash("Commission due updated.")
+        return redirect(url_for("commission_management", week=request.form.get("week", "")))
+
+    @app.post("/commissions/<int:commission_id>/delete")
+    @require_login
+    @require_root
+    def commission_delete(commission_id: int):
+        user = _session_user()
+        assert user is not None
+        try:
+            store.delete_commission_payment(commission_id, actor_id=user.discord_id)
+        except ValueError as error:
+            return (str(error), 400)
+
+        flash("Commission due deleted.")
+        return redirect(url_for("commission_management", week=request.form.get("week", "")))
 
     @app.get("/audit-logs")
     @require_login
