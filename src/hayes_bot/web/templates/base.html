@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% block title %}HAYES VIP Reimbursement{% endblock %}</title>
+  <title>{% block title %}Hayes Auto Body Shop{% endblock %}</title>
   <link rel="icon" type="image/png" href="{{ url_for('static', filename='favicon.png') }}">
   <script>
     (function () {
@@ -132,13 +132,13 @@
     {% if current_user %}
     <div id="sidebar-overlay" class="fixed inset-0 z-40 hidden bg-black/50 lg:hidden"></div>
     <aside id="sidebar"
-           class="fixed inset-y-0 left-0 z-50 flex w-64 -translate-x-full transform flex-col bg-graphite-800 text-night transition-transform duration-200 ease-in-out lg:static lg:translate-x-0">
+           class="fixed inset-y-0 left-0 z-50 flex w-72 -translate-x-full transform flex-col bg-graphite-800 text-night transition-transform duration-200 ease-in-out lg:static lg:translate-x-0">
       <div class="flex h-16 shrink-0 items-center justify-between gap-2 border-b border-graphite-600 px-5">
-        <a href="{{ url_for('index') }}" class="flex items-center gap-2.5">
-          <div class="flex h-9 w-9 items-center justify-center rounded bg-steel-600 font-display text-sm font-semibold text-paper-raised">H</div>
-          <div>
-            <div class="font-display text-sm font-semibold leading-tight text-night">HAYES VIP</div>
-            <div class="text-[11px] font-medium uppercase leading-tight tracking-[0.12em] text-graphite-300">Reimbursement</div>
+        <a href="{{ url_for('index') }}" class="flex items-center gap-2 overflow-hidden">
+          <img src="{{ url_for('static', filename='hayes-logo.png') }}" alt="Hayes" class="h-7 w-auto shrink-0">
+          <div class="min-w-0">
+            <div class="whitespace-nowrap font-display text-[13px] font-semibold leading-tight text-night">Hayes Auto Body Shop</div>
+            <div class="whitespace-nowrap text-[9px] font-medium uppercase leading-tight tracking-[0.08em] text-graphite-300">Hayes Management Portal</div>
           </div>
         </a>
         <button type="button" id="sidebar-close"
@@ -233,8 +233,8 @@
               <path fill-rule="evenodd" d="M2 4.75A.75.75 0 012.75 4h14.5a.75.75 0 010 1.5H2.75A.75.75 0 012 4.75zM2 10a.75.75 0 01.75-.75h14.5a.75.75 0 010 1.5H2.75A.75.75 0 012 10zm0 5.25a.75.75 0 01.75-.75h14.5a.75.75 0 010 1.5H2.75a.75.75 0 01-.75-.75z" clip-rule="evenodd" />
             </svg>
           </button>
-          <a href="{{ url_for('index') }}" class="font-display text-base font-semibold text-steel-700 dark:text-steel-300 lg:hidden">
-            HAYES VIP
+          <a href="{{ url_for('index') }}" class="flex items-center gap-2 lg:hidden">
+            <img src="{{ url_for('static', filename='hayes-logo.png') }}" alt="Hayes" class="h-6 w-auto">
           </a>
           <span class="hidden lg:block"></span>
           <div class="ml-auto flex items-center gap-2">
@@ -285,8 +285,9 @@
             </div>
           </div>
         {% else %}
-          <a href="{{ url_for('index') }}" class="font-display text-base font-semibold text-steel-700 dark:text-steel-300">
-            HAYES VIP Reimbursement
+          <a href="{{ url_for('index') }}" class="flex items-center gap-2.5">
+            <img src="{{ url_for('static', filename='hayes-logo.png') }}" alt="Hayes" class="h-7 w-auto">
+            <span class="hidden font-display text-base font-semibold text-steel-700 dark:text-steel-300 sm:inline">Auto Body Shop</span>
           </a>
           <div class="ml-auto flex items-center gap-2">
             <button type="button" id="theme-toggle" aria-label="Toggle dark mode"
