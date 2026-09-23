@@ -1480,7 +1480,7 @@ class ReceiptStore:
         where = " AND ".join(clauses)
         return self._connection.execute(
             f"""
-            SELECT commission_payments.*, profiles.ingame_name, profiles.cid
+            SELECT commission_payments.*, profiles.ingame_name, profiles.cid, profiles.role
             FROM commission_payments
             JOIN profiles ON profiles.discord_id = commission_payments.discord_id
             WHERE {where}
@@ -1492,7 +1492,7 @@ class ReceiptStore:
     def get_commission_payment(self, commission_id: int) -> sqlite3.Row | None:
         return self._connection.execute(
             """
-            SELECT commission_payments.*, profiles.ingame_name, profiles.cid
+            SELECT commission_payments.*, profiles.ingame_name, profiles.cid, profiles.role
             FROM commission_payments
             JOIN profiles ON profiles.discord_id = commission_payments.discord_id
             WHERE commission_payments.id = ?

@@ -49,6 +49,7 @@
         <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Name</th>
         <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">CID</th>
         <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">DC ID</th>
+        <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Position</th>
         <th class="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Amount Due</th>
         <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Status</th>
         <th class="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Actions</th>
@@ -60,6 +61,13 @@
         <td class="px-4 py-3 align-middle text-sm font-medium text-slate-900 dark:text-white">{{ row['ingame_name'] }}</td>
         <td class="px-4 py-3 align-middle text-sm text-slate-700 dark:text-slate-300">{{ row['cid'] }}</td>
         <td class="px-4 py-3 align-middle text-sm text-slate-500 dark:text-slate-400">{{ row['discord_id'] }}</td>
+        <td class="px-4 py-3 align-middle text-sm">
+          {% if row['role'] %}
+            <span class="inline-flex items-center rounded-full bg-indigo-100 px-2.5 py-1 text-xs font-semibold text-indigo-800 dark:bg-indigo-950 dark:text-indigo-300">{{ row['role'] }}</span>
+          {% else %}
+            <span class="text-slate-400 dark:text-slate-600">&mdash;</span>
+          {% endif %}
+        </td>
         <td class="px-4 py-3 align-middle text-right text-sm text-slate-700 dark:text-slate-300">${{ '%.2f' % (row['amount_due_cents'] / 100) }}</td>
         <td class="px-4 py-3 align-middle text-sm">
           {% if row['paid'] %}
