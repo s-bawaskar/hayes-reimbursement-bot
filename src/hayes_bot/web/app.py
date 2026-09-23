@@ -615,6 +615,18 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
         flash(f"Undid payout for {_display_name_for(discord_id)}.")
         return redirect(url_for("admin_submitter", discord_id=discord_id))
 
+    def _top_current_staff_payout(totals: list[sqlite3.Row]) -> sqlite3.Row | None:
+        """The highest-paid row whose author still has a profile.
+
+        A deleted profile leaves its payout history behind on purpose (see
+        `delete_profile`), but a departed staffer topping a leaderboard on
+        the current management dashboard is misleading -- skip straight to
+        the next-highest row that's still current staff.
+        """
+        return next(
+            (row for row in totals if store.get_profile(row["author_id"]) is not None), None
+        )
+
     @app.get("/dashboard")
     @require_login
     @require_staff_access
@@ -622,8 +634,8 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
         week_window = period_for_timestamp(datetime.now().astimezone(IST))
         period_totals = store.payout_totals_by_author(since=week_window.starts_at.isoformat())
         all_time_totals = store.payout_totals_by_author()
-        period_top = period_totals[0] if period_totals else None
-        all_time_top = all_time_totals[0] if all_time_totals else None
+        period_top = _top_current_staff_payout(period_totals)
+        all_time_top = _top_current_staff_payout(all_time_totals)
 
         stats = {
             "active_staff": len(store.list_employee_records(status="Active")),
