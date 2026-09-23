@@ -1,0 +1,270 @@
+{% extends "base.html" %}
+{% from "_macros.html" import tag %}
+{% block title %}Employee Records — Hayes Auto Body Shop{% endblock %}
+{% block content %}
+<div class="flex flex-wrap items-center justify-between gap-3">
+  <div>
+    <h1 class="font-display text-2xl font-semibold tracking-tight text-ink dark:text-night">Employee Records</h1>
+    <p class="mt-1 text-sm text-ink-muted dark:text-night-muted">Who's joined, left, resigned, been fired or terminated, and why.</p>
+  </div>
+  <button type="button" id="add-employee-open"
+          class="rounded-md bg-steel-600 px-4 py-2 text-sm font-semibold text-paper-raised shadow-sm transition-colors hover:bg-steel-700">
+    Add Employee
+  </button>
+</div>
+
+<form method="get" action="{{ url_for('employee_records') }}" class="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center">
+  <input type="text" name="q" value="{{ search }}" placeholder="Search name, CID, Discord ID, or phone"
+         class="block w-full rounded-md border border-rule px-3 py-2 shadow-sm transition-colors focus:border-steel-500 focus:outline-none focus:ring-2 focus:ring-steel-500/30 dark:border-graphite-600 dark:bg-graphite-900 dark:text-night dark:placeholder-graphite-400 dark:focus:border-steel-400 sm:text-sm sm:max-w-sm">
+  <select name="status" onchange="this.form.submit()"
+          class="block w-full rounded-md border border-rule py-2 pl-3 pr-10 shadow-sm transition-colors focus:border-steel-500 focus:outline-none focus:ring-2 focus:ring-steel-500/30 dark:border-graphite-600 dark:bg-graphite-900 dark:text-night dark:focus:border-steel-400 sm:text-sm sm:w-48">
+    <option value="" {{ "selected" if not status_filter else "" }}>All Status</option>
+    {% for choice in statuses %}
+      <option value="{{ choice }}" {{ "selected" if status_filter == choice else "" }}>{{ choice }}</option>
+    {% endfor %}
+  </select>
+  <button type="submit"
+          class="rounded-md bg-steel-600 px-4 py-2 text-sm font-semibold text-paper-raised shadow-sm transition-colors hover:bg-steel-700">
+    Search
+  </button>
+</form>
+
+{% if rows %}
+<div class="mt-6 overflow-x-auto rounded-lg border border-rule shadow-sm dark:border-graphite-600">
+  <table class="min-w-full divide-y divide-rule dark:divide-graphite-600">
+    <thead class="bg-paper dark:bg-graphite-700/50">
+      <tr>
+        <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Name</th>
+        <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">CID</th>
+        <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">DC ID</th>
+        <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Status</th>
+        <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Date Joined</th>
+        <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Date Left</th>
+        <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">NOC</th>
+        <th class="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Actions</th>
+      </tr>
+    </thead>
+    <tbody class="divide-y divide-rule bg-paper-raised dark:divide-graphite-600 dark:bg-graphite-800">
+      {% for row in rows %}
+      <tr class="transition-colors hover:bg-paper dark:hover:bg-graphite-700/50">
+        <td class="px-4 py-3 align-middle text-sm font-medium text-ink dark:text-night">{{ row['character_name'] }}</td>
+        <td class="px-4 py-3 align-middle font-mono text-sm text-ink dark:text-night">{{ row['character_id'] }}</td>
+        <td class="px-4 py-3 align-middle font-mono text-sm text-ink-muted dark:text-night-muted">{{ row['discord_id'] or '—' }}</td>
+        <td class="px-4 py-3 align-middle text-sm">
+          {% if row['status'] == 'Active' %}
+            {{ tag('Active', 'green') }}
+          {% elif row['status'] in ('Fired', 'Terminated') %}
+            {{ tag(row['status'], 'hazard') }}
+          {% else %}
+            {{ tag(row['status'], 'caution') }}
+          {% endif %}
+        </td>
+        <td class="whitespace-nowrap px-4 py-3 align-middle font-mono text-sm text-ink-muted dark:text-night-muted">{{ row['date_joined'] or '—' }}</td>
+        <td class="whitespace-nowrap px-4 py-3 align-middle font-mono text-sm text-ink-muted dark:text-night-muted">{{ row['date_left'] or '—' }}</td>
+        <td class="px-4 py-3 align-middle text-sm">
+          {% if row['noc_cleared'] %}
+            {{ tag('Cleared', 'green') }}
+          {% else %}
+            {{ tag('Pending', 'caution') }}
+          {% endif %}
+        </td>
+        <td class="px-4 py-3 align-middle text-right text-sm">
+          <div class="flex flex-nowrap items-center justify-end gap-2">
+            <button type="button" aria-expanded="false" aria-controls="employee-detail-{{ row['id'] }}"
+                    onclick="var d=document.getElementById('employee-detail-{{ row['id'] }}'); var nowHidden=d.classList.toggle('hidden'); this.setAttribute('aria-expanded', nowHidden ? 'false' : 'true'); this.classList.toggle('rotate-90', !nowHidden);"
+                    class="inline-flex items-center justify-center rounded p-1.5 text-ink-faint transition-transform hover:bg-paper hover:text-ink-muted dark:hover:bg-graphite-700 dark:hover:text-night-muted">
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="h-4 w-4">
+                <path fill-rule="evenodd" d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z" clip-rule="evenodd" />
+              </svg>
+            </button>
+            <button type="button" class="edit-employee-open rounded-md border border-rule bg-paper px-3 py-1.5 text-xs font-semibold text-ink shadow-sm transition-colors hover:bg-paper-raised dark:border-graphite-600 dark:bg-graphite-700 dark:text-night dark:hover:bg-graphite-600"
+                    data-update-url="{{ url_for('employee_record_update', record_id=row['id']) }}"
+                    data-name="{{ row['character_name'] }}"
+                    data-status="{{ row['status'] }}"
+                    data-reason="{{ row['reason'] or '' }}"
+                    data-date-joined="{{ row['date_joined'] or '' }}"
+                    data-date-left="{{ row['date_left'] or '' }}"
+                    data-noc="{{ '1' if row['noc_cleared'] else '' }}">
+              Edit
+            </button>
+            {% if is_admin_user %}
+            <form method="post" action="{{ url_for('employee_record_delete', record_id=row['id']) }}"
+                  onsubmit="return confirm('Delete {{ row['character_name'] }}\'s record permanently? This can\'t be undone.');">
+              <button type="submit"
+                      class="rounded-md p-1.5 text-ink-faint transition-colors hover:bg-hazard-100 hover:text-hazard-700 dark:hover:bg-hazard-900/40 dark:hover:text-hazard-300"
+                      title="Delete record">
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="h-4 w-4">
+                  <path fill-rule="evenodd" d="M8.75 1A2.75 2.75 0 006 3.75v.443c-.795.077-1.584.176-2.365.298a.75.75 0 10.23 1.482l.149-.022.841 10.518A2.75 2.75 0 007.596 19h4.808a2.75 2.75 0 002.742-2.53l.841-10.52.149.023a.75.75 0 00.23-1.482A41.03 41.03 0 0014 4.193V3.75A2.75 2.75 0 0011.25 1h-2.5zM10 4c.84 0 1.673.025 2.5.075V3.75c0-.69-.56-1.25-1.25-1.25h-2.5c-.69 0-1.25.56-1.25 1.25v.325C8.327 4.025 9.16 4 10 4zM8.58 7.72a.75.75 0 00-1.5.06l.3 7.5a.75.75 0 101.5-.06l-.3-7.5zm4.34.06a.75.75 0 10-1.5-.06l-.3 7.5a.75.75 0 101.5.06l.3-7.5z" clip-rule="evenodd" />
+                </svg>
+              </button>
+            </form>
+            {% endif %}
+          </div>
+        </td>
+      </tr>
+      <tr id="employee-detail-{{ row['id'] }}" class="hidden">
+        <td colspan="8" class="bg-paper px-4 py-4 dark:bg-graphite-700/30">
+          <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div>
+              <div class="text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Phone Number</div>
+              <div class="mt-1 font-mono text-sm text-ink dark:text-night">{{ row['phone_number'] or '—' }}</div>
+            </div>
+            <div>
+              <div class="text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Rockstar License</div>
+              <div class="mt-1 break-all font-mono text-sm text-ink dark:text-night">{{ row['rockstar_license'] or '—' }}</div>
+            </div>
+            <div>
+              <div class="text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Reason</div>
+              <div class="mt-1 text-sm text-ink dark:text-night">{{ row['reason'] or '—' }}</div>
+            </div>
+          </div>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<div class="mt-6 rounded-lg border border-dashed border-rule p-8 text-center text-ink-muted dark:border-graphite-600 dark:text-night-muted">
+  No employee records match this search.
+</div>
+{% endif %}
+
+<div id="add-employee-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/50 px-4">
+  <div class="w-full max-w-md animate-modal-in rounded-lg bg-paper-raised p-6 shadow-xl dark:bg-graphite-800">
+    <h2 class="font-display text-base font-semibold text-ink dark:text-night">Add Employee</h2>
+    <p class="mt-1 text-sm text-ink-muted dark:text-night-muted">Paste the character block below. Status, dates, and NOC can be set afterward.</p>
+    <form method="post" action="{{ url_for('employee_record_create') }}" class="mt-4 space-y-4">
+      <textarea name="paste_text" rows="6" required
+                placeholder="Character Name : Dmitri Sarkaar&#10;Character ID : 2501&#10;Phone Number : 177-2962&#10;Rockstar License : aea0c8f9deba3032636ab71b546cd2bac8d5c433&#10;Discord : 706477292737527829"
+                class="block w-full resize-none rounded-md border border-rule p-3 font-mono text-xs text-ink shadow-sm transition-colors focus:border-steel-500 focus:outline-none focus:ring-2 focus:ring-steel-500/30 dark:border-graphite-600 dark:bg-graphite-900 dark:text-night dark:placeholder-graphite-500 dark:focus:border-steel-400"></textarea>
+      <div class="flex justify-end gap-2">
+        <button type="button" id="add-employee-modal-cancel"
+                class="rounded-md border border-rule bg-paper-raised px-3 py-2 text-sm font-semibold text-ink shadow-sm transition-colors hover:bg-paper dark:border-graphite-600 dark:bg-graphite-700 dark:text-night dark:hover:bg-graphite-600">
+          Cancel
+        </button>
+        <button type="submit"
+                class="rounded-md bg-steel-600 px-3 py-2 text-sm font-semibold text-paper-raised shadow-sm transition-colors hover:bg-steel-700">
+          Add Employee
+        </button>
+      </div>
+    </form>
+  </div>
+</div>
+<script>
+  (function () {
+    var modal = document.getElementById("add-employee-modal");
+    var openButton = document.getElementById("add-employee-open");
+    var cancelButton = document.getElementById("add-employee-modal-cancel");
+    if (!openButton || !modal) {
+      return;
+    }
+    function openModal() {
+      modal.classList.remove("hidden");
+      modal.classList.add("flex");
+    }
+    function closeModal() {
+      modal.classList.add("hidden");
+      modal.classList.remove("flex");
+    }
+    openButton.addEventListener("click", openModal);
+    cancelButton.addEventListener("click", closeModal);
+    modal.addEventListener("click", function (event) {
+      if (event.target === modal) {
+        closeModal();
+      }
+    });
+  })();
+</script>
+
+<div id="edit-employee-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/50 px-4">
+  <div class="w-full max-w-sm animate-modal-in rounded-lg bg-paper-raised p-6 shadow-xl dark:bg-graphite-800">
+    <h2 class="font-display text-base font-semibold text-ink dark:text-night">Update <span id="edit-employee-name"></span></h2>
+    <form id="edit-employee-form" method="post" action="" class="mt-4 space-y-4">
+      <div>
+        <label for="edit-employee-status" class="block text-sm font-medium text-ink-muted dark:text-night-muted">Status</label>
+        <select id="edit-employee-status" name="status"
+                class="mt-1 block w-full rounded-md border border-rule py-2 pl-3 pr-9 shadow-sm transition-colors focus:border-steel-500 focus:outline-none focus:ring-2 focus:ring-steel-500/30 dark:border-graphite-600 dark:bg-graphite-900 dark:text-night dark:focus:border-steel-400 sm:text-sm">
+          {% for choice in statuses %}
+            <option value="{{ choice }}">{{ choice }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label for="edit-employee-date-joined" class="block text-sm font-medium text-ink-muted dark:text-night-muted">Date Joined</label>
+          <input type="date" id="edit-employee-date-joined" name="date_joined"
+                 class="mt-1 block w-full rounded-md border border-rule px-3 py-2 shadow-sm transition-colors focus:border-steel-500 focus:outline-none focus:ring-2 focus:ring-steel-500/30 dark:border-graphite-600 dark:bg-graphite-900 dark:text-night dark:focus:border-steel-400 sm:text-sm">
+        </div>
+        <div>
+          <label for="edit-employee-date-left" class="block text-sm font-medium text-ink-muted dark:text-night-muted">Date Left</label>
+          <input type="date" id="edit-employee-date-left" name="date_left"
+                 class="mt-1 block w-full rounded-md border border-rule px-3 py-2 shadow-sm transition-colors focus:border-steel-500 focus:outline-none focus:ring-2 focus:ring-steel-500/30 dark:border-graphite-600 dark:bg-graphite-900 dark:text-night dark:focus:border-steel-400 sm:text-sm">
+        </div>
+      </div>
+      <div>
+        <label for="edit-employee-reason" class="block text-sm font-medium text-ink-muted dark:text-night-muted">Reason</label>
+        <textarea id="edit-employee-reason" name="reason" rows="3" placeholder="Required for anything other than Active"
+                  class="mt-1 block w-full resize-none rounded-md border border-rule p-3 text-sm text-ink shadow-sm transition-colors focus:border-steel-500 focus:outline-none focus:ring-2 focus:ring-steel-500/30 dark:border-graphite-600 dark:bg-graphite-900 dark:text-night dark:placeholder-graphite-500 dark:focus:border-steel-400"></textarea>
+      </div>
+      <label class="flex items-center gap-2 text-sm text-ink dark:text-night">
+        <input type="checkbox" id="edit-employee-noc" name="noc_cleared"
+               class="h-4 w-4 rounded border-rule text-steel-600 focus:ring-steel-500 dark:border-graphite-600 dark:bg-graphite-900">
+        NOC Cleared
+      </label>
+      <div class="mt-2 flex justify-end gap-2">
+        <button type="button" id="edit-employee-modal-cancel"
+                class="rounded-md border border-rule bg-paper-raised px-3 py-2 text-sm font-semibold text-ink shadow-sm transition-colors hover:bg-paper dark:border-graphite-600 dark:bg-graphite-700 dark:text-night dark:hover:bg-graphite-600">
+          Cancel
+        </button>
+        <button type="submit"
+                class="rounded-md bg-steel-600 px-3 py-2 text-sm font-semibold text-paper-raised shadow-sm transition-colors hover:bg-steel-700">
+          Save Changes
+        </button>
+      </div>
+    </form>
+  </div>
+</div>
+<script>
+  (function () {
+    var editModal = document.getElementById("edit-employee-modal");
+    var editForm = document.getElementById("edit-employee-form");
+    var editCancelButton = document.getElementById("edit-employee-modal-cancel");
+    var editNameSpan = document.getElementById("edit-employee-name");
+    var editStatus = document.getElementById("edit-employee-status");
+    var editReason = document.getElementById("edit-employee-reason");
+    var editDateJoined = document.getElementById("edit-employee-date-joined");
+    var editDateLeft = document.getElementById("edit-employee-date-left");
+    var editNoc = document.getElementById("edit-employee-noc");
+
+    function openEditModal(button) {
+      editForm.setAttribute("action", button.dataset.updateUrl);
+      editNameSpan.textContent = button.dataset.name;
+      editStatus.value = button.dataset.status;
+      editReason.value = button.dataset.reason;
+      editDateJoined.value = button.dataset.dateJoined;
+      editDateLeft.value = button.dataset.dateLeft;
+      editNoc.checked = button.dataset.noc === "1";
+      editModal.classList.remove("hidden");
+      editModal.classList.add("flex");
+    }
+    function closeEditModal() {
+      editModal.classList.add("hidden");
+      editModal.classList.remove("flex");
+    }
+    document.querySelectorAll(".edit-employee-open").forEach(function (button) {
+      button.addEventListener("click", function () {
+        openEditModal(button);
+      });
+    });
+    if (editCancelButton) {
+      editCancelButton.addEventListener("click", closeEditModal);
+      editModal.addEventListener("click", function (event) {
+        if (event.target === editModal) {
+          closeEditModal();
+        }
+      });
+    }
+  })();
+</script>
+{% endblock %}

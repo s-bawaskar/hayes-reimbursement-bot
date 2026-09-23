@@ -1589,3 +1589,116 @@ def test_audit_logs_clamps_an_out_of_range_page_number(tmp_path) -> None:
 
     assert response.status_code == 200
     store.close()
+
+
+def test_employee_records_requires_staff_access(tmp_path) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "user-1")
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="user-1")
+
+    response = client.get("/employees")
+
+    assert response.status_code == 403
+    store.close()
+
+
+def test_employee_record_create_parses_the_pasted_block(tmp_path) -> None:
+    store = make_store(tmp_path)
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="admin-1")
+    paste_text = (
+        "Character Name : Dmitri Sarkaar\n"
+        "Character ID : 2501\n"
+        "Phone Number : 177-2962\n"
+        "Rockstar License : aea0c8f9deba3032636ab71b546cd2bac8d5c433\n"
+        "Discord : 706477292737527829"
+    )
+
+    response = client.post("/employees", data={"paste_text": paste_text}, follow_redirects=True)
+
+    assert response.status_code == 200
+    assert b"Dmitri Sarkaar" in response.data
+    assert b"2501" in response.data
+    assert b"706477292737527829" in response.data
+    records = store.list_employee_records()
+    assert len(records) == 1
+    assert records[0]["status"] == "Active"
+    store.close()
+
+
+def test_employee_record_create_rejects_a_paste_missing_required_fields(tmp_path) -> None:
+    store = make_store(tmp_path)
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="admin-1")
+
+    response = client.post(
+        "/employees", data={"paste_text": "Phone Number : 555-0100"}, follow_redirects=True
+    )
+
+    assert response.status_code == 200
+    assert store.list_employee_records() == []
+    store.close()
+
+
+def test_employee_record_update_changes_status_and_records_departure(tmp_path) -> None:
+    store = make_store(tmp_path)
+    record_id = store.create_employee_record(
+        character_name="Robin Mutneja",
+        character_id="4345",
+        date_joined="2026-01-01",
+        actor_id="admin-1",
+    )
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="admin-1")
+
+    response = client.post(
+        f"/employees/{record_id}/update",
+        data={
+            "status": "Fired",
+            "reason": "Repeated no-shows",
+            "date_joined": "2026-01-01",
+            "date_left": "2026-09-01",
+            "noc_cleared": "on",
+        },
+        follow_redirects=True,
+    )
+
+    assert response.status_code == 200
+    record = store.get_employee_record(record_id)
+    assert record["status"] == "Fired"
+    assert record["reason"] == "Repeated no-shows"
+    assert record["date_left"] == "2026-09-01"
+    assert record["noc_cleared"] == 1
+    store.close()
+
+
+def test_employee_record_delete_requires_root(tmp_path) -> None:
+    store = make_store(tmp_path)
+    record_id = store.create_employee_record(
+        character_name="Robin Mutneja",
+        character_id="4345",
+        date_joined="2026-01-01",
+        actor_id="admin-1",
+    )
+    approve_profile(store, "manager-1", username="mgr-disc", ingame_name="A Manager")
+    store.set_profile_role("manager-1", "Manager", actor_id="admin-1")
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="manager-1")
+
+    response = client.post(f"/employees/{record_id}/delete")
+
+    assert response.status_code == 403
+    assert store.get_employee_record(record_id) is not None
+
+    set_logged_in_session(client, discord_id="admin-1")
+    response = client.post(f"/employees/{record_id}/delete", follow_redirects=True)
+
+    assert response.status_code == 200
+    assert store.get_employee_record(record_id) is None
+    store.close()

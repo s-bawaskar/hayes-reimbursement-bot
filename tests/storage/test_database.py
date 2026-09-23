@@ -1576,3 +1576,162 @@ def test_reject_receipt_still_works_on_a_still_open_ticket(tmp_path) -> None:
     assert reversed_receipt["status"] == "rejected"
     assert reversed_receipt["contribution_cents"] == 0
     store.close()
+
+
+def test_create_employee_record_defaults_to_active_and_uncleared_noc(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+
+    record_id = store.create_employee_record(
+        character_name="Dmitri Sarkaar",
+        character_id="2501",
+        phone_number="177-2962",
+        rockstar_license="aea0c8f9deba3032636ab71b546cd2bac8d5c433",
+        discord_id="706477292737527829",
+        date_joined="2026-09-01",
+        actor_id="boss-1",
+    )
+
+    record = store.get_employee_record(record_id)
+    assert record["character_name"] == "Dmitri Sarkaar"
+    assert record["character_id"] == "2501"
+    assert record["phone_number"] == "177-2962"
+    assert record["rockstar_license"] == "aea0c8f9deba3032636ab71b546cd2bac8d5c433"
+    assert record["discord_id"] == "706477292737527829"
+    assert record["status"] == "Active"
+    assert record["date_joined"] == "2026-09-01"
+    assert record["date_left"] is None
+    assert record["noc_cleared"] == 0
+
+    audit = store._connection.execute(
+        "SELECT event_type, details_json FROM audit_events ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    assert audit["event_type"] == "employee_record_created"
+    assert '"character_name": "Dmitri Sarkaar"' in audit["details_json"]
+    store.close()
+
+
+def test_create_employee_record_requires_name_and_cid(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+
+    try:
+        store.create_employee_record(
+            character_name="", character_id="2501", date_joined="2026-09-01", actor_id="boss-1"
+        )
+    except ValueError as error:
+        assert "name" in str(error).lower()
+    else:
+        raise AssertionError("Expected a ValueError for a blank character name")
+
+    try:
+        store.create_employee_record(
+            character_name="Dmitri Sarkaar",
+            character_id="  ",
+            date_joined="2026-09-01",
+            actor_id="boss-1",
+        )
+    except ValueError as error:
+        assert "character id" in str(error).lower()
+    else:
+        raise AssertionError("Expected a ValueError for a blank character ID")
+    store.close()
+
+
+def test_list_employee_records_sorts_active_first_then_by_name(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    left_id = store.create_employee_record(
+        character_name="Zed Departed", character_id="1", date_joined="2026-01-01", actor_id="b"
+    )
+    store.update_employee_record(
+        left_id,
+        status="Resigned",
+        reason="Moved on",
+        date_joined="2026-01-01",
+        date_left="2026-06-01",
+        noc_cleared=True,
+        actor_id="boss-1",
+    )
+    store.create_employee_record(
+        character_name="Bea Active", character_id="2", date_joined="2026-02-01", actor_id="b"
+    )
+    store.create_employee_record(
+        character_name="Amy Active", character_id="3", date_joined="2026-03-01", actor_id="b"
+    )
+
+    rows = store.list_employee_records()
+
+    assert [row["character_name"] for row in rows] == [
+        "Amy Active",
+        "Bea Active",
+        "Zed Departed",
+    ]
+    store.close()
+
+
+def test_list_employee_records_filters_by_search_and_status(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    store.create_employee_record(
+        character_name="Dmitri Sarkaar",
+        character_id="2501",
+        discord_id="706477292737527829",
+        date_joined="2026-09-01",
+        actor_id="boss-1",
+    )
+    fired_id = store.create_employee_record(
+        character_name="Robin Mutneja", character_id="4345", date_joined="2026-01-01", actor_id="b"
+    )
+    store.update_employee_record(
+        fired_id,
+        status="Fired",
+        reason="Repeated no-shows",
+        date_joined="2026-01-01",
+        date_left="2026-08-01",
+        noc_cleared=False,
+        actor_id="boss-1",
+    )
+
+    by_cid = store.list_employee_records(search="2501")
+    assert [row["character_name"] for row in by_cid] == ["Dmitri Sarkaar"]
+
+    by_status = store.list_employee_records(status="Fired")
+    assert [row["character_name"] for row in by_status] == ["Robin Mutneja"]
+    assert by_status[0]["reason"] == "Repeated no-shows"
+    store.close()
+
+
+def test_update_employee_record_rejects_an_unknown_status(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    record_id = store.create_employee_record(
+        character_name="Dmitri Sarkaar", character_id="2501", date_joined="2026-09-01", actor_id="b"
+    )
+
+    try:
+        store.update_employee_record(
+            record_id,
+            status="Vacationing",
+            reason="",
+            date_joined="2026-09-01",
+            date_left="",
+            noc_cleared=False,
+            actor_id="boss-1",
+        )
+    except ValueError as error:
+        assert "unknown status" in str(error).lower()
+    else:
+        raise AssertionError("Expected a ValueError for an unrecognized status")
+    store.close()
+
+
+def test_delete_employee_record_removes_it_and_audits(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    record_id = store.create_employee_record(
+        character_name="Dmitri Sarkaar", character_id="2501", date_joined="2026-09-01", actor_id="b"
+    )
+
+    store.delete_employee_record(record_id, actor_id="boss-1")
+
+    assert store.get_employee_record(record_id) is None
+    audit = store._connection.execute(
+        "SELECT event_type FROM audit_events ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    assert audit["event_type"] == "employee_record_deleted"
+    store.close()

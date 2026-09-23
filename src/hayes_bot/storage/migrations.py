@@ -414,6 +414,44 @@ def _apply_commission_fine_columns(connection: sqlite3.Connection) -> None:
     connection.execute("ALTER TABLE commission_payments ADD COLUMN fine_decided_at TEXT")
 
 
+_EMPLOYEE_RECORDS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS employee_records (
+    id INTEGER PRIMARY KEY,
+    character_name TEXT NOT NULL,
+    character_id TEXT NOT NULL,
+    phone_number TEXT,
+    rockstar_license TEXT,
+    discord_id TEXT,
+    status TEXT NOT NULL DEFAULT 'Active',
+    reason TEXT,
+    date_joined TEXT,
+    date_left TEXT,
+    noc_cleared INTEGER NOT NULL DEFAULT 0,
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    updated_by TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_employee_records_status ON employee_records(status);
+CREATE INDEX IF NOT EXISTS idx_employee_records_character_id ON employee_records(character_id);
+"""
+
+
+def _apply_employee_records_table(connection: sqlite3.Connection) -> None:
+    """Add the HR roster: who's joined, left, resigned, been fired or
+    terminated, why, and whether their NOC has been cleared.
+
+    Deliberately standalone from `profiles` -- unlike Tow Trucks/Commissions
+    (which fetch identity from an existing approved profile), this needs to
+    cover people who never had platform access at all, and carries fields
+    (phone number, Rockstar license) that `profiles` doesn't. Created from a
+    pasted "Label : value" block (`parse_employee_record`); status, reason,
+    dates and NOC are then set separately through the page itself.
+    """
+    _execute_script_in_transaction(connection, _EMPLOYEE_RECORDS_SCHEMA)
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "baseline schema", _apply_baseline_schema),
     Migration(2, "decouple ticket from channel_id", _apply_ticket_decoupling),
@@ -433,6 +471,7 @@ MIGRATIONS: tuple[Migration, ...] = (
         "add fine_imposed/fine_decided_by/fine_decided_at to commission_payments",
         _apply_commission_fine_columns,
     ),
+    Migration(11, "add employee_records table for the HR roster", _apply_employee_records_table),
 )
 
 

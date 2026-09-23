@@ -60,6 +60,12 @@ DEFAULT_WEEKLY_COMMISSION_CENTS = 1_500_000  # $15,000
 # automatically, rather than showing as an outstanding debt to collect.
 COMMISSION_EXEMPT_ROLES: tuple[str, ...] = ("Manager", "Boss", "Sarkaar")
 
+# An employee_records row's status -- "Active" is everyone currently on
+# staff; the rest are the distinct ways someone stops being on staff, kept
+# separate (not merged into one "inactive" bucket) because the reason and
+# record-keeping expectations differ for each.
+EMPLOYEE_STATUSES: tuple[str, ...] = ("Active", "Left", "Resigned", "Fired", "Terminated")
+
 
 class ReceiptStore:
     """Persistence boundary; callers provide already parsed and calculated data."""
@@ -1694,6 +1700,165 @@ class ReceiptStore:
                     "commission_id": commission_id,
                     "discord_id": row["discord_id"],
                     "amount_due_cents": row["amount_due_cents"],
+                },
+                created_at=now,
+            )
+
+    def create_employee_record(
+        self,
+        *,
+        character_name: str,
+        character_id: str,
+        phone_number: str = "",
+        rockstar_license: str = "",
+        discord_id: str = "",
+        date_joined: str,
+        actor_id: str,
+    ) -> int:
+        character_name = character_name.strip()
+        character_id = character_id.strip()
+        if not character_name:
+            raise ValueError("Character name is required")
+        if not character_id:
+            raise ValueError("Character ID is required")
+        now = datetime.now().astimezone().isoformat()
+        with self._transaction() as connection:
+            cursor = connection.execute(
+                """
+                INSERT INTO employee_records (
+                    character_name, character_id, phone_number, rockstar_license,
+                    discord_id, status, date_joined, noc_cleared,
+                    created_by, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, 'Active', ?, 0, ?, ?, ?)
+                """,
+                (
+                    character_name,
+                    character_id,
+                    phone_number.strip(),
+                    rockstar_license.strip(),
+                    discord_id.strip(),
+                    date_joined,
+                    actor_id,
+                    now,
+                    now,
+                ),
+            )
+            record_id = int(cursor.lastrowid)
+            self._audit(
+                connection,
+                event_type="employee_record_created",
+                actor_id=actor_id,
+                receipt_id=None,
+                period_id=None,
+                details={
+                    "employee_record_id": record_id,
+                    "character_name": character_name,
+                    "character_id": character_id,
+                },
+                created_at=now,
+            )
+            return record_id
+
+    def list_employee_records(
+        self, *, search: str | None = None, status: str | None = None
+    ) -> list[sqlite3.Row]:
+        clauses: list[str] = []
+        params: list[str] = []
+        if search:
+            like = f"%{search.strip()}%"
+            clauses.append(
+                "(character_name LIKE ? OR character_id LIKE ? OR discord_id LIKE ? "
+                "OR phone_number LIKE ?)"
+            )
+            params.extend([like, like, like, like])
+        if status:
+            clauses.append("status = ?")
+            params.append(status)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        return self._connection.execute(
+            f"SELECT * FROM employee_records {where} "
+            "ORDER BY (status = 'Active') DESC, character_name COLLATE NOCASE",
+            params,
+        ).fetchall()
+
+    def get_employee_record(self, record_id: int) -> sqlite3.Row | None:
+        return self._connection.execute(
+            "SELECT * FROM employee_records WHERE id = ?", (record_id,)
+        ).fetchone()
+
+    def update_employee_record(
+        self,
+        record_id: int,
+        *,
+        status: str,
+        reason: str,
+        date_joined: str,
+        date_left: str,
+        noc_cleared: bool,
+        actor_id: str,
+    ) -> None:
+        if status not in EMPLOYEE_STATUSES:
+            raise ValueError(f"Unknown status: {status!r}")
+        now = datetime.now().astimezone().isoformat()
+        with self._transaction() as connection:
+            previous = connection.execute(
+                "SELECT * FROM employee_records WHERE id = ?", (record_id,)
+            ).fetchone()
+            if previous is None:
+                raise ValueError("Employee record not found")
+            connection.execute(
+                """
+                UPDATE employee_records
+                SET status = ?, reason = ?, date_joined = ?, date_left = ?,
+                    noc_cleared = ?, updated_by = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    status,
+                    reason.strip(),
+                    date_joined.strip() or None,
+                    date_left.strip() or None,
+                    1 if noc_cleared else 0,
+                    actor_id,
+                    now,
+                    record_id,
+                ),
+            )
+            if previous["status"] != status:
+                self._audit(
+                    connection,
+                    event_type="employee_record_status_changed",
+                    actor_id=actor_id,
+                    receipt_id=None,
+                    period_id=None,
+                    details={
+                        "employee_record_id": record_id,
+                        "character_name": previous["character_name"],
+                        "from_status": previous["status"],
+                        "to_status": status,
+                    },
+                    created_at=now,
+                )
+
+    def delete_employee_record(self, record_id: int, *, actor_id: str) -> None:
+        now = datetime.now().astimezone().isoformat()
+        with self._transaction() as connection:
+            row = connection.execute(
+                "SELECT * FROM employee_records WHERE id = ?", (record_id,)
+            ).fetchone()
+            if row is None:
+                raise ValueError("Employee record not found")
+            connection.execute("DELETE FROM employee_records WHERE id = ?", (record_id,))
+            self._audit(
+                connection,
+                event_type="employee_record_deleted",
+                actor_id=actor_id,
+                receipt_id=None,
+                period_id=None,
+                details={
+                    "employee_record_id": record_id,
+                    "character_name": row["character_name"],
+                    "character_id": row["character_id"],
                 },
                 created_at=now,
             )
