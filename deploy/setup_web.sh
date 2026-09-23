@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Idempotent setup for the HAYES web app (Flask via gunicorn, behind nginx) on a
-# VM that may be completely fresh -- this VM runs the website only; the Discord
-# bot is hosted elsewhere and this script never touches/starts hayes-bot.
+# VM that may be completely fresh.
 #
 # Uses nginx + certbot rather than Caddy: on a VM that's already hosting another
 # site (a very real scenario -- this repo's own production VM already ran nginx
@@ -85,15 +84,8 @@ if [ ! -f /etc/hayes-bot.env ]; then
     install -o root -g "$SERVICE_USER" -m 640 /dev/null /etc/hayes-bot.env
     cat > /etc/hayes-bot.env <<ENVEOF
 # Placeholder values. sudoedit /etc/hayes-bot.env and replace before this is real.
-#
-# DISCORD_BOT_TOKEN is required by Settings() even though this VM only runs the
-# website -- the bot is hosted elsewhere. Any non-empty value works; the web app
-# never reads it.
-DISCORD_BOT_TOKEN=unused-web-only-deployment
 HAYES_DATABASE_PATH=/var/lib/hayes-bot/hayes.sqlite3
 HAYES_TIMEZONE=Asia/Kolkata
-HAYES_REGISTERED_CHANNEL_IDS=
-HAYES_RECONCILE_LIMIT=500
 HAYES_LOG_LEVEL=INFO
 
 DISCORD_CLIENT_ID=replace-with-oauth-client-id

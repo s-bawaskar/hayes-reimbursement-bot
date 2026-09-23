@@ -19,7 +19,6 @@ from hayes_bot.web.discord_oauth import (
 def settings(**overrides) -> Settings:
     """Build a Settings instance isolated from the developer's local .env file."""
     defaults = {
-        "discord_bot_token": "bot-token",
         "discord_client_id": "client-123",
         "discord_client_secret": "secret-456",
         "discord_redirect_uri": "http://localhost:5000/callback",

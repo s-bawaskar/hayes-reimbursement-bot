@@ -5,10 +5,9 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "hayes-vip-reimbursement"
 version = "0.1.0"
-description = "Auditable HAYES VIP reimbursement workflow for Discord"
+description = "Auditable HAYES VIP reimbursement and staff management web app"
 requires-python = ">=3.12"
 dependencies = [
-    "discord.py>=2.4,<3",
     "flask>=3.0,<4",
     "gunicorn>=22,<24",
     "pydantic>=2.7,<3",
@@ -22,9 +21,6 @@ dev = [
     "pytest-cov>=5,<6",
     "ruff>=0.6,<1",
 ]
-
-[project.scripts]
-hayes-bot = "hayes_bot.main:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

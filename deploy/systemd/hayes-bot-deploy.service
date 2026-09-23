@@ -1,5 +1,5 @@
 [Unit]
-Description=Check for and apply HAYES bot updates from git
+Description=Check for and apply HAYES app updates from git
 After=network-online.target
 Wants=network-online.target
 
