@@ -1731,6 +1731,49 @@ def test_list_employee_records_sorts_active_first_then_by_name(tmp_path) -> None
     store.close()
 
 
+def test_list_employee_records_sorts_boss_then_sarkaar_and_manager_then_the_rest(
+    tmp_path,
+) -> None:
+    """Employee Records has its own leadership order, distinct from Staff
+    Management's `profile_role_rank` (where Sarkaar outranks Boss): Boss
+    sorts first here, Sarkaar and Manager tie for second, and the rest keep
+    their usual seniority (Veteran above Mechanic, etc.) below that.
+    """
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+
+    def add(name: str, position: str) -> None:
+        record_id = store.create_employee_record(
+            character_name=name, character_id=name, date_joined="2026-01-01", actor_id="b"
+        )
+        store.update_employee_record(
+            record_id,
+            status="Active",
+            position=position,
+            reason="",
+            date_joined="2026-01-01",
+            date_left="",
+            noc_status="Pending",
+            actor_id="boss-1",
+        )
+
+    add("Mechanic Zed", "Mechanic")
+    add("Sarkaar Amy", "Sarkaar")
+    add("Veteran Bea", "Veteran Mechanic")
+    add("Boss Cy", "Boss")
+    add("Manager Deb", "Manager")
+
+    rows = store.list_employee_records()
+
+    assert [row["character_name"] for row in rows] == [
+        "Boss Cy",
+        "Manager Deb",
+        "Sarkaar Amy",
+        "Veteran Bea",
+        "Mechanic Zed",
+    ]
+    store.close()
+
+
 def test_list_employee_records_filters_by_search_and_status(tmp_path) -> None:
     store = ReceiptStore(tmp_path / "hayes.sqlite3")
     store.create_employee_record(

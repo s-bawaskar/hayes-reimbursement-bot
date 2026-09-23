@@ -43,6 +43,31 @@ def profile_role_rank(role: str) -> int:
     return PROFILE_ROLES.index(role) if role in PROFILE_ROLES else 0
 
 
+# Employee Records' own sort order -- deliberately different from
+# `profile_role_rank`'s Staff Management hierarchy (where Sarkaar outranks
+# Boss): here Boss sorts first on its own, Sarkaar and Manager tie for
+# second (each tuple below is a tie-group, broken only by name), and the
+# remaining positions keep their usual seniority below that.
+_EMPLOYEE_RECORD_POSITION_TIERS: tuple[tuple[str, ...], ...] = (
+    ("Boss",),
+    ("Sarkaar", "Manager"),
+    ("Veteran Mechanic",),
+    ("Expert Mechanic",),
+    ("Lead Mechanic",),
+    ("Mechanic",),
+    ("Intern Mechanic",),
+    ("",),
+)
+
+
+def _employee_record_position_rank(position: str) -> int:
+    """Sort key for a position under Employee Records' own hierarchy above."""
+    for tier_index, positions in enumerate(_EMPLOYEE_RECORD_POSITION_TIERS):
+        if position in positions:
+            return tier_index
+    return len(_EMPLOYEE_RECORD_POSITION_TIERS)
+
+
 # The fixed set of tow truck models Tow Truck Management may assign -- these are
 # the only three that actually exist, so it's a closed choice, not free text.
 TOW_TRUCK_MODELS: tuple[str, ...] = (
@@ -1824,11 +1849,20 @@ class ReceiptStore:
             clauses.append("status = ?")
             params.append(status)
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-        return self._connection.execute(
-            f"SELECT * FROM employee_records {where} "
-            "ORDER BY (status = 'Active') DESC, character_name COLLATE NOCASE",
-            params,
+        rows = self._connection.execute(
+            f"SELECT * FROM employee_records {where}", params
         ).fetchall()
+        # Active first (as before), then Employee Records' own leadership
+        # hierarchy (not the same ordering as `profile_role_rank` -- see
+        # `_employee_record_position_rank`), then alphabetical within a tier.
+        return sorted(
+            rows,
+            key=lambda row: (
+                0 if row["status"] == "Active" else 1,
+                _employee_record_position_rank(row["position"] or ""),
+                row["character_name"].lower(),
+            ),
+        )
 
     def get_employee_record(self, record_id: int) -> sqlite3.Row | None:
         return self._connection.execute(
