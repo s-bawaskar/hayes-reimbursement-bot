@@ -18,10 +18,13 @@
     Week of {{ week_start.strftime('%d %b') }} &ndash; {{ week_end.strftime('%d %b %Y') }}
     {% if is_current_week %}
       {{ tag('Current', 'steel') }}
+    {% elif is_future_week %}
+      {{ tag('Advance', 'brass') }}
     {% endif %}
   </div>
-  {% if is_current_week %}
-    <span class="cursor-not-allowed rounded-md border border-rule px-3 py-1.5 text-sm font-medium text-ink-faint dark:border-graphite-600 dark:text-graphite-400">
+  {% if is_furthest_week %}
+    <span class="cursor-not-allowed rounded-md border border-rule px-3 py-1.5 text-sm font-medium text-ink-faint dark:border-graphite-600 dark:text-graphite-400"
+          title="Only one week of advance payments can be opened at a time.">
       Next Week &rarr;
     </span>
   {% else %}

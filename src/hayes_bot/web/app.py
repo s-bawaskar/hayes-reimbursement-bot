@@ -82,12 +82,14 @@ def _commission_week_window(week_param: str | None) -> PeriodWindow:
     `week_param` is any date string (e.g. from a "prev"/"next" link's `?week=`
     query param); `period_for_timestamp` snaps it to the Monday-Sunday week
     that contains it, same as a receipt's timestamp does. Falls back to today
-    (IST) for a missing/unparseable value, and never resolves to a week later
-    than the current one -- commission dues can't exist for a week that
-    hasn't started yet.
+    (IST) for a missing/unparseable value. Allowed to go one week past the
+    current one -- some staff pay their commission in advance, so an admin
+    needs to be able to open next week's list early -- but no further than
+    that, so this can't be used to pre-generate dues for the distant future.
     """
     now_ist = datetime.now().astimezone(IST)
     current_window = period_for_timestamp(now_ist)
+    furthest_allowed = current_window.starts_on + timedelta(days=7)
     target_date: date
     if week_param:
         try:
@@ -97,8 +99,8 @@ def _commission_week_window(week_param: str | None) -> PeriodWindow:
     else:
         target_date = now_ist.date()
     window = period_for_timestamp(datetime.combine(target_date, time.min, tzinfo=IST))
-    if window.starts_on > current_window.starts_on:
-        return current_window
+    if window.starts_on > furthest_allowed:
+        return period_for_timestamp(datetime.combine(furthest_allowed, time.min, tzinfo=IST))
     return window
 
 
@@ -815,6 +817,7 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
         search = request.args.get("q", "").strip() or None
         rows = store.list_commission_payments(period_id, search=search)
         current_window = period_for_timestamp(datetime.now().astimezone(IST))
+        furthest_allowed = current_window.starts_on + timedelta(days=7)
         return render_template(
             "commissions.html",
             rows=rows,
@@ -824,6 +827,8 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
             prev_week=(window.starts_on - timedelta(days=7)).isoformat(),
             next_week=(window.starts_on + timedelta(days=7)).isoformat(),
             is_current_week=window.starts_on == current_window.starts_on,
+            is_future_week=window.starts_on > current_window.starts_on,
+            is_furthest_week=window.starts_on >= furthest_allowed,
             search=search or "",
             default_amount_cents=DEFAULT_WEEKLY_COMMISSION_CENTS,
         )
