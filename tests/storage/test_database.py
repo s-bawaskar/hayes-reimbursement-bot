@@ -853,12 +853,55 @@ def test_delete_profile_removes_a_profile_with_no_history(tmp_path) -> None:
     store.close()
 
 
-def test_delete_profile_cascades_commission_payments_and_tow_trucks(tmp_path) -> None:
+def test_delete_profile_blocks_on_an_active_tow_truck_assignment(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    store.create_profile(
+        "user-1", username="Sarkaar", ingame_name="Dmitri Sarkaar", cid="2501", status="approved"
+    )
+    store.create_tow_truck(
+        discord_id="user-1",
+        deposit_cents=15000,
+        paid=True,
+        date_assigned="2026-09-15",
+        truck_model="MLT Flatbed Tow Truck",
+        truck_number="TOW-1",
+        actor_id="boss-1",
+    )
+
+    try:
+        store.delete_profile("user-1", actor_id="boss-1")
+    except ValueError as error:
+        assert "tow truck" in str(error).lower()
+    else:
+        raise AssertionError("Expected a ValueError for an active tow truck assignment")
+    assert store.get_profile("user-1") is not None
+    store.close()
+
+
+def test_delete_profile_blocks_on_unpaid_commission_dues(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    store.create_profile(
+        "user-1", username="Sarkaar", ingame_name="Dmitri Sarkaar", cid="2501", status="approved"
+    )
+    period_id = store.create_period("2026-09-14", "2026-09-20")
+    store.ensure_commission_payments_for_period(period_id, amount_due_cents=1_500_000)
+
+    try:
+        store.delete_profile("user-1", actor_id="boss-1")
+    except ValueError as error:
+        assert "commission" in str(error).lower()
+    else:
+        raise AssertionError("Expected a ValueError for an unpaid commission due")
+    assert store.get_profile("user-1") is not None
+    store.close()
+
+
+def test_delete_profile_cascades_settled_commission_history_once_clear(tmp_path) -> None:
     """A commission due auto-generates for every approved profile just from
-    viewing Commission Management, and both it and a tow truck assignment
-    reference profiles.discord_id with a foreign key -- deleting the profile
-    without also removing them used to fail with a raw IntegrityError (a 500
-    in the web app) instead of the usual clean ValueError/success path.
+    viewing Commission Management, and it references profiles.discord_id
+    with a foreign key -- once every due is actually paid (so deletion is no
+    longer blocked), the now-settled history should cascade away cleanly
+    rather than failing with a raw IntegrityError.
     """
     store = ReceiptStore(tmp_path / "hayes.sqlite3")
     store.create_profile(
@@ -866,21 +909,13 @@ def test_delete_profile_cascades_commission_payments_and_tow_trucks(tmp_path) ->
     )
     period_id = store.create_period("2026-09-14", "2026-09-20")
     store.ensure_commission_payments_for_period(period_id, amount_due_cents=1_500_000)
-    store.create_tow_truck(
-        discord_id="user-1",
-        deposit_cents=15000,
-        paid=False,
-        date_assigned="2026-09-15",
-        truck_model="MLT Flatbed Tow Truck",
-        truck_number="TOW-1",
-        actor_id="boss-1",
-    )
+    due = store.list_commission_payments(period_id)[0]
+    store.set_commission_paid(due["id"], True, actor_id="boss-1")
 
     store.delete_profile("user-1", actor_id="boss-1")
 
     assert store.get_profile("user-1") is None
     assert store.list_commission_payments(period_id) == []
-    assert store.list_tow_trucks() == []
     store.close()
 
 

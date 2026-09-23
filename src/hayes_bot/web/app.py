@@ -623,17 +623,27 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
         rows = []
         for profile in profiles:
             can_edit = is_root or actor_rank > profile_role_rank(profile["role"])
+            # Deletion is permanent and irreversible (unlike Disable), so it's
+            # reserved for the hardcoded Sarkaar admin only -- not the general
+            # Manager/Boss hierarchy that can_edit follows -- and never
+            # applies to the admin's own row or one with receipt history.
+            delete_eligible = (
+                is_root
+                and not is_admin(settings, profile["discord_id"])
+                and not store.has_receipt_history(profile["discord_id"])
+            )
+            delete_blockers = []
+            if delete_eligible:
+                if store.has_active_tow_truck(profile["discord_id"]):
+                    delete_blockers.append("still has a tow truck assigned")
+                if store.has_unpaid_commission_dues(profile["discord_id"]):
+                    delete_blockers.append("has unpaid commission dues or an unresolved fine")
             rows.append(
                 {
                     "profile": profile,
                     "can_edit": can_edit,
-                    # Deletion is permanent and irreversible (unlike Disable),
-                    # so it's reserved for the hardcoded Sarkaar admin only --
-                    # not the general Manager/Boss hierarchy that can_edit
-                    # follows -- and never applies to the admin's own row.
-                    "can_delete": is_root
-                    and not is_admin(settings, profile["discord_id"])
-                    and not store.has_receipt_history(profile["discord_id"]),
+                    "can_delete": delete_eligible and not delete_blockers,
+                    "delete_blocked_reason": " and ".join(delete_blockers),
                 }
             )
         all_profiles = store.list_profiles()

@@ -358,6 +358,24 @@ class ReceiptStore:
         ).fetchone()
         return bool(row["has_history"])
 
+    def has_active_tow_truck(self, discord_id: str) -> bool:
+        """Whether `discord_id` still has a truck assignment on file at all --
+        there's no separate "returned" flag; the assignment simply gets
+        deleted in Tow Truck Management once the truck is back."""
+        row = self._connection.execute(
+            "SELECT EXISTS(SELECT 1 FROM tow_trucks WHERE discord_id = ?) AS has_truck",
+            (discord_id,),
+        ).fetchone()
+        return bool(row["has_truck"])
+
+    def has_unpaid_commission_dues(self, discord_id: str) -> bool:
+        row = self._connection.execute(
+            "SELECT EXISTS(SELECT 1 FROM commission_payments WHERE discord_id = ? AND paid = 0) "
+            "AS has_unpaid",
+            (discord_id,),
+        ).fetchone()
+        return bool(row["has_unpaid"])
+
     def delete_profile(self, discord_id: str, *, actor_id: str) -> None:
         """Permanently remove a profile that has no receipt (and so no payout)
         history.
@@ -370,14 +388,16 @@ class ReceiptStore:
         their past receipts/payouts resolving to a real name instead of just
         a bare Discord ID.
 
-        Tow truck assignments and commission dues are cascade-deleted here
-        rather than blocking deletion like receipts do -- unlike a receipt,
-        they aren't a financial record worth preserving under a disabled
-        account, and commission dues in particular auto-generate for every
-        approved profile just from viewing Commission Management, so treating
-        them like receipt history would make almost every profile
-        undeletable. Both reference `profiles.discord_id` with a foreign key,
-        so leaving them in place would also fail the delete outright.
+        Also blocks on an active tow truck assignment or any unpaid
+        commission due, for the same reason as receipt history: deleting the
+        profile would silently take that unresolved state with it (was the
+        truck actually returned? was the fine actually paid?), which is
+        exactly the kind of thing meant to be settled first, not erased.
+        Once genuinely clear, any remaining (fully paid) commission history
+        is cascade-deleted rather than blocking forever -- unlike a receipt,
+        a settled commission due isn't a record worth preserving, and it
+        references `profiles.discord_id` with a foreign key, so leaving it in
+        place would fail the delete outright.
         """
         now = datetime.now().astimezone().isoformat()
         with self._transaction() as connection:
@@ -394,6 +414,17 @@ class ReceiptStore:
                 raise ValueError(
                     "This profile has receipt or payout history and can't be "
                     "deleted -- disable it instead."
+                )
+            if self.has_active_tow_truck(discord_id):
+                raise ValueError(
+                    "This profile still has a tow truck assigned -- confirm it's been "
+                    "returned and remove the assignment in Tow Truck Management before "
+                    "deleting this profile."
+                )
+            if self.has_unpaid_commission_dues(discord_id):
+                raise ValueError(
+                    "This profile has unpaid commission dues (or an unresolved fine) -- "
+                    "settle them in Commission Management before deleting this profile."
                 )
             connection.execute(
                 "DELETE FROM commission_payments WHERE discord_id = ?", (discord_id,)
