@@ -8,20 +8,87 @@
   <script>
     (function () {
       try {
-        var stored = localStorage.getItem("hayes-theme");
-        var prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
-        if (stored === "dark" || (!stored && prefersDark)) {
+        // Light is the deliberate default for this tool -- an audit/ledger
+        // surface reads better on paper than glass. Only an explicit prior
+        // choice (the theme toggle) switches it; system dark-mode preference
+        // is not treated as a vote for dark here.
+        if (localStorage.getItem("hayes-theme") === "dark") {
           document.documentElement.classList.add("dark");
         }
       } catch (e) {}
     })();
   </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
     tailwind.config = {
       darkMode: "class",
       theme: {
         extend: {
+          fontFamily: {
+            display: ['"Fraunces"', "serif"],
+            sans: ['"IBM Plex Sans"', "sans-serif"],
+            mono: ['"IBM Plex Mono"', "monospace"],
+          },
+          colors: {
+            paper: { DEFAULT: "#F3EFE6", raised: "#FBF8F1" },
+            ink: { DEFAULT: "#1C1B19", muted: "#5B5648", faint: "#8C8574" },
+            night: { DEFAULT: "#EDEAE2", muted: "#A9A398" },
+            rule: { DEFAULT: "#D9D2C0", strong: "#B7AD93" },
+            graphite: {
+              900: "#1A1D1F",
+              800: "#20262A",
+              700: "#282F33",
+              600: "#333B40",
+              500: "#3F484D",
+              400: "#565F64",
+              300: "#7A8388",
+            },
+            steel: {
+              50: "#EEF3F4",
+              100: "#DCE7E9",
+              200: "#B9CFD3",
+              300: "#93B4BA",
+              400: "#6D96A0",
+              500: "#4F7885",
+              600: "#3B5F6C",
+              700: "#2E4B56",
+              800: "#233A43",
+              900: "#1A2C33",
+            },
+            brass: {
+              100: "#F3E6C8",
+              300: "#D9AE5C",
+              600: "#A8752E",
+              800: "#7A5620",
+            },
+            safety: {
+              100: "#DCEEE0",
+              200: "#B9DDC4",
+              300: "#8FC7A4",
+              600: "#2F6F4E",
+              800: "#1F4A34",
+              900: "#173829",
+            },
+            caution: {
+              100: "#F5E8CE",
+              200: "#E9CC8E",
+              300: "#DDB55F",
+              600: "#9A6B12",
+              800: "#6B4A0D",
+              900: "#3A2B0E",
+            },
+            hazard: {
+              100: "#F5E1DF",
+              200: "#E9B3AE",
+              300: "#E0958D",
+              600: "#9B2C2C",
+              800: "#6E1F1F",
+              900: "#3A1E1E",
+            },
+          },
           keyframes: {
             fadeIn: {
               "0%": { opacity: "0", transform: "translateY(6px)" },
@@ -31,32 +98,51 @@
               "0%": { opacity: "0", transform: "scale(0.95)" },
               "100%": { opacity: "1", transform: "scale(1)" },
             },
+            // The one deliberate motion moment: a receipt's verdict "stamps"
+            // onto the page like ink hitting a work order, instead of
+            // fading or sliding in. Used exactly once, on submission_result.html.
+            stamp: {
+              "0%": { opacity: "0", transform: "scale(1.5) rotate(-10deg)" },
+              "55%": { opacity: "1", transform: "scale(0.94) rotate(3deg)" },
+              "80%": { transform: "scale(1.03) rotate(-1deg)" },
+              // Settles on a slight permanent tilt, not dead-level -- reads as
+              // "stamped by hand" even after the motion finishes.
+              "100%": { opacity: "1", transform: "scale(1) rotate(-2deg)" },
+            },
           },
           animation: {
             "fade-in": "fadeIn 0.3s ease-out",
             "modal-in": "modalIn 0.15s ease-out",
+            stamp: "stamp 0.6s cubic-bezier(0.22, 1, 0.36, 1) both",
           },
         },
       },
     };
   </script>
+  <style>
+    @media (prefers-reduced-motion: reduce) {
+      .animate-stamp, .animate-fade-in, .animate-modal-in {
+        animation: none !important;
+      }
+    }
+  </style>
 </head>
-<body class="h-full bg-slate-50 text-slate-900 antialiased transition-colors duration-200 dark:bg-slate-950 dark:text-slate-100">
+<body class="h-full bg-paper font-sans text-ink antialiased transition-colors duration-200 dark:bg-graphite-900 dark:text-night">
   <div class="flex h-full">
     {% if current_user %}
-    <div id="sidebar-overlay" class="fixed inset-0 z-40 hidden bg-slate-900/50 lg:hidden"></div>
+    <div id="sidebar-overlay" class="fixed inset-0 z-40 hidden bg-black/50 lg:hidden"></div>
     <aside id="sidebar"
-           class="fixed inset-y-0 left-0 z-50 flex w-64 -translate-x-full transform flex-col bg-slate-900 text-slate-100 transition-transform duration-200 ease-in-out lg:static lg:translate-x-0">
-      <div class="flex h-16 shrink-0 items-center justify-between gap-2 border-b border-slate-800 px-5">
+           class="fixed inset-y-0 left-0 z-50 flex w-64 -translate-x-full transform flex-col bg-graphite-800 text-night transition-transform duration-200 ease-in-out lg:static lg:translate-x-0">
+      <div class="flex h-16 shrink-0 items-center justify-between gap-2 border-b border-graphite-600 px-5">
         <a href="{{ url_for('index') }}" class="flex items-center gap-2.5">
-          <div class="flex h-9 w-9 items-center justify-center rounded-lg bg-gradient-to-br from-indigo-500 to-indigo-700 text-sm font-bold text-white shadow-sm">H</div>
+          <div class="flex h-9 w-9 items-center justify-center rounded bg-steel-600 font-display text-sm font-semibold text-paper-raised">H</div>
           <div>
-            <div class="text-sm font-bold leading-tight text-white">HAYES VIP</div>
-            <div class="text-xs font-semibold uppercase leading-tight tracking-wide text-slate-400">Reimbursement</div>
+            <div class="font-display text-sm font-semibold leading-tight text-night">HAYES VIP</div>
+            <div class="text-[11px] font-medium uppercase leading-tight tracking-[0.12em] text-graphite-300">Reimbursement</div>
           </div>
         </a>
         <button type="button" id="sidebar-close"
-                class="rounded-md p-1 text-slate-400 transition-colors hover:bg-slate-800 hover:text-white lg:hidden">
+                class="rounded p-1 text-graphite-300 transition-colors hover:bg-graphite-700 hover:text-night lg:hidden">
           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="h-5 w-5">
             <path d="M6.28 5.22a.75.75 0 00-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 101.06 1.06L10 11.06l3.72 3.72a.75.75 0 101.06-1.06L11.06 10l3.72-3.72a.75.75 0 00-1.06-1.06L10 8.94 6.28 5.22z" />
           </svg>
@@ -64,14 +150,14 @@
       </div>
       <nav class="flex-1 space-y-1 px-3 py-4">
         <a href="{{ url_for('submit_form') }}"
-           class="flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors {{ 'bg-indigo-600 text-white shadow-sm' if request.endpoint in ('submit_form', 'submit_receipt') else 'text-slate-300 hover:bg-slate-800 hover:text-white' }}">
+           class="flex items-center gap-3 rounded px-3 py-2 text-sm font-medium transition-colors {{ 'bg-steel-700 text-paper-raised' if request.endpoint in ('submit_form', 'submit_receipt') else 'text-graphite-300 hover:bg-graphite-700 hover:text-night' }}">
           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" class="h-5 w-5 shrink-0">
             <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
           </svg>
           Submit Receipt
         </a>
         <a href="{{ url_for('my_submissions') }}"
-           class="flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors {{ 'bg-indigo-600 text-white shadow-sm' if request.endpoint == 'my_submissions' else 'text-slate-300 hover:bg-slate-800 hover:text-white' }}">
+           class="flex items-center gap-3 rounded px-3 py-2 text-sm font-medium transition-colors {{ 'bg-steel-700 text-paper-raised' if request.endpoint == 'my_submissions' else 'text-graphite-300 hover:bg-graphite-700 hover:text-night' }}">
           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" class="h-5 w-5 shrink-0">
             <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4.5h6m-9 4.5h12a2.25 2.25 0 002.25-2.25V6.75A2.25 2.25 0 0018 4.5h-3.379a1.5 1.5 0 01-1.06-.44l-.622-.62A1.5 1.5 0 0011.879 3H9.121a1.5 1.5 0 00-1.06.44l-.622.62a1.5 1.5 0 01-1.06.44H4.5a2.25 2.25 0 00-2.25 2.25v10.5A2.25 2.25 0 004.5 21z" />
           </svg>
@@ -79,7 +165,7 @@
         </a>
         {% if can_manage_staff %}
         <a href="{{ url_for('admin_dashboard') }}"
-           class="flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors {{ 'bg-indigo-600 text-white shadow-sm' if request.endpoint in ('admin_dashboard', 'admin_submitter') else 'text-slate-300 hover:bg-slate-800 hover:text-white' }}">
+           class="flex items-center gap-3 rounded px-3 py-2 text-sm font-medium transition-colors {{ 'bg-steel-700 text-paper-raised' if request.endpoint in ('admin_dashboard', 'admin_submitter') else 'text-graphite-300 hover:bg-graphite-700 hover:text-night' }}">
           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" class="h-5 w-5 shrink-0">
             <path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75L11.25 15 15 9.75m-3-7.036A11.959 11.959 0 013.598 6 11.99 11.99 0 003 9.749c0 5.592 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.286z" />
           </svg>
@@ -88,24 +174,24 @@
         {% endif %}
         {% if can_manage_staff or is_admin_user %}
         <div class="pt-4">
-          <div class="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500">Management</div>
+          <div class="px-3 pb-1 font-mono text-[10px] font-medium uppercase tracking-[0.15em] text-graphite-400">Management</div>
           {% if can_manage_staff %}
           <a href="{{ url_for('staff_management') }}"
-             class="flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors {{ 'bg-indigo-600 text-white shadow-sm' if request.endpoint == 'staff_management' else 'text-slate-300 hover:bg-slate-800 hover:text-white' }}">
+             class="flex items-center gap-3 rounded px-3 py-2 text-sm font-medium transition-colors {{ 'bg-steel-700 text-paper-raised' if request.endpoint == 'staff_management' else 'text-graphite-300 hover:bg-graphite-700 hover:text-night' }}">
             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" class="h-5 w-5 shrink-0">
               <path stroke-linecap="round" stroke-linejoin="round" d="M18 18.72a9.094 9.094 0 003.741-.479 3 3 0 00-4.682-2.72m.94 3.198l.001.031c0 .225-.012.447-.037.666A11.944 11.944 0 0112 21c-2.17 0-4.207-.576-5.963-1.584A6.062 6.062 0 016 18.719m12 0a5.971 5.971 0 00-.941-3.197m0 0A5.995 5.995 0 0012 12.75a5.995 5.995 0 00-5.058 2.772m0 0a3 3 0 00-4.681 2.72 8.986 8.986 0 003.74.477m.94-3.197a5.971 5.971 0 00-.94 3.197M15 6.75a3 3 0 11-6 0 3 3 0 016 0zm6 3a2.25 2.25 0 11-4.5 0 2.25 2.25 0 014.5 0zm-13.5 0a2.25 2.25 0 11-4.5 0 2.25 2.25 0 014.5 0z" />
             </svg>
             Staff
           </a>
           <a href="{{ url_for('tow_truck_management') }}"
-             class="flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors {{ 'bg-indigo-600 text-white shadow-sm' if request.endpoint == 'tow_truck_management' else 'text-slate-300 hover:bg-slate-800 hover:text-white' }}">
+             class="flex items-center gap-3 rounded px-3 py-2 text-sm font-medium transition-colors {{ 'bg-steel-700 text-paper-raised' if request.endpoint == 'tow_truck_management' else 'text-graphite-300 hover:bg-graphite-700 hover:text-night' }}">
             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" class="h-5 w-5 shrink-0">
               <path stroke-linecap="round" stroke-linejoin="round" d="M8.25 18.75a1.5 1.5 0 01-3 0m3 0a1.5 1.5 0 00-3 0m3 0h6m-9 0H3.375a1.125 1.125 0 01-1.125-1.125V14.25m17.25 4.5a1.5 1.5 0 01-3 0m3 0a1.5 1.5 0 00-3 0m3 0h1.125c.621 0 1.129-.504 1.09-1.124a17.902 17.902 0 00-3.213-9.193 2.056 2.056 0 00-1.58-.86H14.25M16.5 18.75h-2.25m0-11.177v-.958c0-.568-.422-1.048-.987-1.106a48.554 48.554 0 00-10.026 0 1.106 1.106 0 00-.987 1.106v7.635m12-6.677v6.677m0 0h-12" />
             </svg>
             Tow Trucks
           </a>
           <a href="{{ url_for('commission_management') }}"
-             class="flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors {{ 'bg-indigo-600 text-white shadow-sm' if request.endpoint == 'commission_management' else 'text-slate-300 hover:bg-slate-800 hover:text-white' }}">
+             class="flex items-center gap-3 rounded px-3 py-2 text-sm font-medium transition-colors {{ 'bg-steel-700 text-paper-raised' if request.endpoint == 'commission_management' else 'text-graphite-300 hover:bg-graphite-700 hover:text-night' }}">
             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" class="h-5 w-5 shrink-0">
               <path stroke-linecap="round" stroke-linejoin="round" d="M12 6v12m-3-2.818l.879.659c1.171.879 3.07.879 4.242 0 1.172-.879 1.172-2.303 0-3.182C13.536 12.219 12.768 12 12 12c-.725 0-1.45-.22-2.003-.659-1.106-.879-1.106-2.303 0-3.182s2.9-.879 4.006 0l.415.33M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
             </svg>
@@ -116,9 +202,9 @@
         {% endif %}
       </nav>
       {% if is_admin_user %}
-      <div class="border-t border-slate-800 px-3 py-3">
+      <div class="border-t border-graphite-600 px-3 py-3">
         <a href="{{ url_for('audit_logs') }}"
-           class="flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors {{ 'bg-indigo-600 text-white shadow-sm' if request.endpoint == 'audit_logs' else 'text-slate-300 hover:bg-slate-800 hover:text-white' }}">
+           class="flex items-center gap-3 rounded px-3 py-2 text-sm font-medium transition-colors {{ 'bg-steel-700 text-paper-raised' if request.endpoint == 'audit_logs' else 'text-graphite-300 hover:bg-graphite-700 hover:text-night' }}">
           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" class="h-5 w-5 shrink-0">
             <path stroke-linecap="round" stroke-linejoin="round" d="M12 6.75a5.25 5.25 0 016.775-5.025.75.75 0 01.313 1.248l-3.32 3.319c.063.475.276.934.641 1.299.365.365.824.578 1.3.641l3.318-3.319a.75.75 0 011.248.313 5.25 5.25 0 01-5.472 6.756c-1.018-.086-1.87.1-2.309.634L7.344 21.3A3.298 3.298 0 112.7 16.657l8.684-7.151c.533-.44.72-1.291.634-2.309a5.342 5.342 0 01-.014-.447z" />
           </svg>
@@ -126,34 +212,34 @@
         </a>
       </div>
       {% endif %}
-      <div class="border-t border-slate-800 px-5 py-4">
+      <div class="border-t border-graphite-600 px-5 py-4">
         <a href="https://discord.com/users/706477292737527829" target="_blank" rel="noopener noreferrer"
-           class="group flex items-center justify-center gap-1.5 rounded-full border border-slate-800 bg-slate-800/50 px-3 py-1.5 text-xs font-medium text-slate-400 transition-all hover:-translate-y-0.5 hover:border-indigo-500/50 hover:bg-slate-800 hover:text-slate-200 hover:shadow-md hover:shadow-indigo-500/10">
-          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="h-3.5 w-3.5 text-indigo-400 transition-colors group-hover:text-indigo-300">
+           class="group flex items-center justify-center gap-1.5 rounded-full border border-graphite-600 bg-graphite-700/50 px-3 py-1.5 text-xs font-medium text-graphite-300 transition-colors hover:border-steel-500 hover:bg-graphite-700 hover:text-night">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="h-3.5 w-3.5 text-steel-400 transition-colors group-hover:text-steel-300">
             <path d="M20.317 4.37a19.79 19.79 0 00-4.885-1.515.074.074 0 00-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 00-5.487 0 12.64 12.64 0 00-.617-1.25.077.077 0 00-.079-.037A19.736 19.736 0 003.677 4.37a.07.07 0 00-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 00.031.057 19.9 19.9 0 005.993 3.03.078.078 0 00.084-.028 14.09 14.09 0 001.226-1.994.076.076 0 00-.041-.106 13.107 13.107 0 01-1.872-.892.077.077 0 01-.008-.128 10.2 10.2 0 00.372-.292.074.074 0 01.077-.01c3.928 1.793 8.18 1.793 12.062 0a.074.074 0 01.078.009c.12.098.246.198.373.292a.077.077 0 01-.006.127 12.299 12.299 0 01-1.873.892.076.076 0 00-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 00.084.028 19.839 19.839 0 006.002-3.03.077.077 0 00.032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 00-.031-.03zM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.947 2.418-2.157 2.418z" />
           </svg>
-          Made by <span class="font-semibold text-indigo-400 group-hover:text-indigo-300">SARKAAR</span>
+          Made by <span class="font-semibold text-steel-300 group-hover:text-steel-200">SARKAAR</span>
         </a>
       </div>
     </aside>
     {% endif %}
 
     <div class="flex min-h-full flex-1 flex-col">
-      <header class="flex h-16 shrink-0 items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 transition-colors duration-200 dark:border-slate-800 dark:bg-slate-900 sm:px-6 lg:px-8">
+      <header class="flex h-16 shrink-0 items-center justify-between gap-3 border-b border-rule bg-paper-raised px-4 transition-colors duration-200 dark:border-graphite-600 dark:bg-graphite-800 sm:px-6 lg:px-8">
         {% if current_user %}
           <button type="button" id="sidebar-open"
-                  class="rounded-md p-1.5 text-slate-500 transition-colors hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800 lg:hidden">
+                  class="rounded p-1.5 text-ink-muted transition-colors hover:bg-paper dark:text-night-muted dark:hover:bg-graphite-700 lg:hidden">
             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="h-5 w-5">
               <path fill-rule="evenodd" d="M2 4.75A.75.75 0 012.75 4h14.5a.75.75 0 010 1.5H2.75A.75.75 0 012 4.75zM2 10a.75.75 0 01.75-.75h14.5a.75.75 0 010 1.5H2.75A.75.75 0 012 10zm0 5.25a.75.75 0 01.75-.75h14.5a.75.75 0 010 1.5H2.75a.75.75 0 01-.75-.75z" clip-rule="evenodd" />
             </svg>
           </button>
-          <a href="{{ url_for('index') }}" class="text-base font-bold text-indigo-600 dark:text-indigo-400 lg:hidden">
+          <a href="{{ url_for('index') }}" class="font-display text-base font-semibold text-steel-700 dark:text-steel-300 lg:hidden">
             HAYES VIP
           </a>
           <span class="hidden lg:block"></span>
           <div class="ml-auto flex items-center gap-2">
             <button type="button" id="theme-toggle" aria-label="Toggle dark mode"
-                    class="rounded-md p-2 text-slate-500 transition-colors hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800">
+                    class="rounded p-2 text-ink-muted transition-colors hover:bg-paper dark:text-night-muted dark:hover:bg-graphite-700">
               <svg id="theme-icon-sun" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="hidden h-5 w-5">
                 <path d="M10 2a.75.75 0 01.75.75v1.5a.75.75 0 01-1.5 0v-1.5A.75.75 0 0110 2zM10 15a.75.75 0 01.75.75v1.5a.75.75 0 01-1.5 0v-1.5A.75.75 0 0110 15zM10 7a3 3 0 100 6 3 3 0 000-6zM15.657 5.404a.75.75 0 10-1.06-1.06l-1.061 1.06a.75.75 0 001.06 1.06l1.06-1.06zM6.464 14.596a.75.75 0 10-1.06-1.06l-1.06 1.06a.75.75 0 001.06 1.06l1.06-1.06zM18 10a.75.75 0 01-.75.75h-1.5a.75.75 0 010-1.5h1.5A.75.75 0 0118 10zM5 10a.75.75 0 01-.75.75h-1.5a.75.75 0 010-1.5h1.5A.75.75 0 015 10zM15.657 14.596a.75.75 0 001.06-1.06l-1.06-1.06a.75.75 0 10-1.06 1.06l1.06 1.06zM6.464 5.404a.75.75 0 001.06-1.06l-1.06-1.06a.75.75 0 10-1.061 1.06l1.06 1.06z" />
               </svg>
@@ -164,31 +250,31 @@
             <div class="relative" id="profile-menu-wrapper">
               <button type="button" id="profile-menu-button" aria-expanded="false" aria-haspopup="true"
                       onclick="var m=document.getElementById('profile-menu'); var willShow=m.classList.contains('hidden'); m.classList.toggle('hidden'); this.setAttribute('aria-expanded', willShow ? 'true' : 'false');"
-                      class="flex items-center gap-2 rounded-md py-1 pl-1 pr-2 transition-colors hover:bg-slate-100 dark:hover:bg-slate-800">
-                <img src="{{ avatar_url }}" alt="" class="h-8 w-8 rounded-full ring-2 ring-transparent transition-all hover:ring-indigo-400">
+                      class="flex items-center gap-2 rounded py-1 pl-1 pr-2 transition-colors hover:bg-paper dark:hover:bg-graphite-700">
+                <img src="{{ avatar_url }}" alt="" class="h-8 w-8 rounded-full ring-2 ring-transparent transition-all hover:ring-steel-400">
                 <span class="hidden sm:block text-left">
-                  <span class="block text-sm font-medium leading-tight text-slate-900 dark:text-slate-100">{{ display_name }}</span>
+                  <span class="block text-sm font-medium leading-tight text-ink dark:text-night">{{ display_name }}</span>
                   {% if profile_role_label %}
-                    <span class="block text-xs font-semibold uppercase leading-tight tracking-wide text-indigo-600 dark:text-indigo-400">{{ profile_role_label }}</span>
+                    <span class="block text-xs font-semibold uppercase leading-tight tracking-wide text-steel-700 dark:text-steel-300">{{ profile_role_label }}</span>
                   {% endif %}
                 </span>
-                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="h-4 w-4 text-slate-400">
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="h-4 w-4 text-ink-faint">
                   <path fill-rule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clip-rule="evenodd" />
                 </svg>
               </button>
-              <div id="profile-menu" class="hidden absolute right-0 z-20 mt-2 w-56 origin-top-right animate-modal-in rounded-md border border-slate-200 bg-white py-2 shadow-lg dark:border-slate-700 dark:bg-slate-800">
+              <div id="profile-menu" class="hidden absolute right-0 z-20 mt-2 w-56 origin-top-right animate-modal-in rounded-md border border-rule bg-paper-raised py-2 shadow-lg dark:border-graphite-600 dark:bg-graphite-800">
                 <div class="flex items-center gap-3 px-4 py-2">
                   <img src="{{ avatar_url }}" alt="" class="h-9 w-9 rounded-full">
                   <div>
-                    <div class="text-sm font-medium text-slate-900 dark:text-slate-100">{{ display_name }}</div>
+                    <div class="text-sm font-medium text-ink dark:text-night">{{ display_name }}</div>
                     {% if profile_role_label %}
-                      <div class="text-xs font-semibold uppercase tracking-wide text-indigo-600 dark:text-indigo-400">{{ profile_role_label }}</div>
+                      <div class="text-xs font-semibold uppercase tracking-wide text-steel-700 dark:text-steel-300">{{ profile_role_label }}</div>
                     {% endif %}
                   </div>
                 </div>
-                <div class="my-1 border-t border-slate-200 dark:border-slate-700"></div>
+                <div class="my-1 border-t border-rule dark:border-graphite-600"></div>
                 <a href="{{ url_for('logout') }}"
-                   class="flex items-center gap-2 px-4 py-2 text-sm text-red-600 transition-colors hover:bg-slate-50 dark:text-red-400 dark:hover:bg-slate-700">
+                   class="flex items-center gap-2 px-4 py-2 text-sm text-hazard-600 transition-colors hover:bg-paper dark:text-hazard-300 dark:hover:bg-graphite-700">
                   <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="h-4 w-4">
                     <path fill-rule="evenodd" d="M3 4.25A2.25 2.25 0 015.25 2h5.5A2.25 2.25 0 0113 4.25v2a.75.75 0 01-1.5 0v-2a.75.75 0 00-.75-.75h-5.5a.75.75 0 00-.75.75v11.5c0 .414.336.75.75.75h5.5a.75.75 0 00.75-.75v-2a.75.75 0 011.5 0v2A2.25 2.25 0 0110.75 18h-5.5A2.25 2.25 0 013 15.75V4.25z" clip-rule="evenodd" />
                     <path fill-rule="evenodd" d="M6 10a.75.75 0 01.75-.75h9.546l-1.048-.943a.75.75 0 111.004-1.114l2.5 2.25a.75.75 0 010 1.114l-2.5 2.25a.75.75 0 11-1.004-1.114l1.048-.943H6.75A.75.75 0 016 10z" clip-rule="evenodd" />
@@ -199,12 +285,12 @@
             </div>
           </div>
         {% else %}
-          <a href="{{ url_for('index') }}" class="text-base font-bold text-indigo-600 dark:text-indigo-400">
+          <a href="{{ url_for('index') }}" class="font-display text-base font-semibold text-steel-700 dark:text-steel-300">
             HAYES VIP Reimbursement
           </a>
           <div class="ml-auto flex items-center gap-2">
             <button type="button" id="theme-toggle" aria-label="Toggle dark mode"
-                    class="rounded-md p-2 text-slate-500 transition-colors hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800">
+                    class="rounded p-2 text-ink-muted transition-colors hover:bg-paper dark:text-night-muted dark:hover:bg-graphite-700">
               <svg id="theme-icon-sun" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="hidden h-5 w-5">
                 <path d="M10 2a.75.75 0 01.75.75v1.5a.75.75 0 01-1.5 0v-1.5A.75.75 0 0110 2zM10 15a.75.75 0 01.75.75v1.5a.75.75 0 01-1.5 0v-1.5A.75.75 0 0110 15zM10 7a3 3 0 100 6 3 3 0 000-6zM15.657 5.404a.75.75 0 10-1.06-1.06l-1.061 1.06a.75.75 0 001.06 1.06l1.06-1.06zM6.464 14.596a.75.75 0 10-1.06-1.06l-1.06 1.06a.75.75 0 001.06 1.06l1.06-1.06zM18 10a.75.75 0 01-.75.75h-1.5a.75.75 0 010-1.5h1.5A.75.75 0 0118 10zM5 10a.75.75 0 01-.75.75h-1.5a.75.75 0 010-1.5h1.5A.75.75 0 015 10zM15.657 14.596a.75.75 0 001.06-1.06l-1.06-1.06a.75.75 0 10-1.06 1.06l1.06 1.06zM6.464 5.404a.75.75 0 001.06-1.06l-1.06-1.06a.75.75 0 10-1.061 1.06l1.06 1.06z" />
               </svg>
@@ -213,7 +299,7 @@
               </svg>
             </button>
             <a href="{{ url_for('login') }}"
-               class="inline-flex items-center gap-2 rounded-md bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-indigo-500">
+               class="inline-flex items-center gap-2 rounded-md bg-steel-600 px-4 py-2 text-sm font-semibold text-paper-raised shadow-sm transition-colors hover:bg-steel-700">
               Log In with Discord
             </a>
           </div>
@@ -224,7 +310,7 @@
         {% if messages %}
           <div class="w-full px-4 pt-4 sm:px-6 lg:px-8">
             {% for message in messages %}
-              <div class="mb-2 animate-fade-in rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">
+              <div class="mb-2 animate-fade-in rounded-md border border-safety-300 bg-safety-100 px-4 py-3 text-sm text-safety-800 dark:border-safety-800 dark:bg-safety-900/40 dark:text-safety-200">
                 {{ message }}
               </div>
             {% endfor %}
@@ -233,7 +319,7 @@
       {% endwith %}
 
       <main class="flex-1">
-        <div class="mx-auto w-full max-w-5xl animate-fade-in px-4 py-8 sm:px-6 lg:px-8">
+        <div class="mx-auto w-full max-w-5xl px-4 py-8 sm:px-6 lg:px-8">
           {% block content %}{% endblock %}
         </div>
       </main>

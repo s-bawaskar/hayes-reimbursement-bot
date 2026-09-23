@@ -1,15 +1,48 @@
+{#
+  One shared "stamp tag" primitive for every status shown anywhere in the app
+  (receipt status, staff status, tow truck / commission paid state, position).
+  A rectangular chip with a colored dot, not a rounded pill -- reads like a
+  tag on a physical work order rather than a generic SaaS badge.
+#}
+{% macro tag(label, tone='neutral') %}
+  {%- set tones = {
+    'green':   'border-safety-300 bg-safety-100 text-safety-800 dark:border-safety-800 dark:bg-safety-900/40 dark:text-safety-200',
+    'caution': 'border-caution-300 bg-caution-100 text-caution-800 dark:border-caution-800 dark:bg-caution-900/40 dark:text-caution-200',
+    'hazard':  'border-hazard-300 bg-hazard-100 text-hazard-800 dark:border-hazard-800 dark:bg-hazard-900/40 dark:text-hazard-200',
+    'steel':   'border-steel-300 bg-steel-100 text-steel-800 dark:border-steel-700 dark:bg-steel-900/40 dark:text-steel-200',
+    'brass':   'border-brass-300 bg-brass-100 text-brass-800 dark:border-brass-600 dark:bg-brass-800/30 dark:text-brass-300',
+    'neutral': 'border-rule bg-paper text-ink-muted dark:border-graphite-600 dark:bg-graphite-700 dark:text-night-muted',
+  } -%}
+  {%- set dots = {
+    'green': 'bg-safety-600 dark:bg-safety-300',
+    'caution': 'bg-caution-600 dark:bg-caution-300',
+    'hazard': 'bg-hazard-600 dark:bg-hazard-300',
+    'steel': 'bg-steel-600 dark:bg-steel-300',
+    'brass': 'bg-brass-600 dark:bg-brass-300',
+    'neutral': 'bg-ink-faint dark:bg-night-muted',
+  } -%}
+  <span class="inline-flex items-center gap-1.5 rounded border px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide {{ tones[tone] }}">
+    <span class="h-1.5 w-1.5 shrink-0 rounded-full {{ dots[tone] }}"></span>{{ label }}
+  </span>
+{% endmacro %}
+
 {% macro status_badge(status) %}
   {%- if status == 'approved' -%}
-    <span class="inline-flex items-center rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-medium text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">Approved</span>
+    {{ tag('Approved', 'green') }}
   {%- elif status == 'approval_pending' -%}
-    <span class="inline-flex items-center rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-950 dark:text-amber-300">Pending</span>
+    {{ tag('Pending', 'caution') }}
   {%- elif status == 'review_required' -%}
-    <span class="inline-flex items-center rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-950 dark:text-amber-300">Review Required</span>
+    {{ tag('Review Required', 'caution') }}
   {%- elif status == 'rejected' -%}
-    <span class="inline-flex items-center rounded-full bg-red-100 px-2.5 py-0.5 text-xs font-medium text-red-800 dark:bg-red-950 dark:text-red-300">Rejected</span>
+    {{ tag('Rejected', 'hazard') }}
   {%- elif status == 'ineligible_percentage' -%}
-    <span class="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">Not Eligible</span>
+    {{ tag('Not Eligible', 'neutral') }}
+  {%- elif status == 'pending' -%}
+    {# A staff profile's own 'pending', distinct from a receipt's 'approval_pending' -- same caution treatment for one consistent system. #}
+    {{ tag('Pending', 'caution') }}
+  {%- elif status == 'disabled' -%}
+    {{ tag('Disabled', 'hazard') }}
   {%- else -%}
-    <span class="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">{{ status }}</span>
+    {{ tag(status, 'neutral') }}
   {%- endif -%}
 {% endmacro %}
