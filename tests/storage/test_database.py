@@ -853,6 +853,37 @@ def test_delete_profile_removes_a_profile_with_no_history(tmp_path) -> None:
     store.close()
 
 
+def test_delete_profile_cascades_commission_payments_and_tow_trucks(tmp_path) -> None:
+    """A commission due auto-generates for every approved profile just from
+    viewing Commission Management, and both it and a tow truck assignment
+    reference profiles.discord_id with a foreign key -- deleting the profile
+    without also removing them used to fail with a raw IntegrityError (a 500
+    in the web app) instead of the usual clean ValueError/success path.
+    """
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    store.create_profile(
+        "user-1", username="Sarkaar", ingame_name="Dmitri Sarkaar", cid="2501", status="approved"
+    )
+    period_id = store.create_period("2026-09-14", "2026-09-20")
+    store.ensure_commission_payments_for_period(period_id, amount_due_cents=1_500_000)
+    store.create_tow_truck(
+        discord_id="user-1",
+        deposit_cents=15000,
+        paid=False,
+        date_assigned="2026-09-15",
+        truck_model="MLT Flatbed Tow Truck",
+        truck_number="TOW-1",
+        actor_id="boss-1",
+    )
+
+    store.delete_profile("user-1", actor_id="boss-1")
+
+    assert store.get_profile("user-1") is None
+    assert store.list_commission_payments(period_id) == []
+    assert store.list_tow_trucks() == []
+    store.close()
+
+
 def test_delete_profile_rejects_a_profile_with_receipt_history(tmp_path) -> None:
     store = ReceiptStore(tmp_path / "hayes.sqlite3")
     store.create_profile(

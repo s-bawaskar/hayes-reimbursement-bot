@@ -369,6 +369,15 @@ class ReceiptStore:
         (disable) is the right tool once someone has history, since it keeps
         their past receipts/payouts resolving to a real name instead of just
         a bare Discord ID.
+
+        Tow truck assignments and commission dues are cascade-deleted here
+        rather than blocking deletion like receipts do -- unlike a receipt,
+        they aren't a financial record worth preserving under a disabled
+        account, and commission dues in particular auto-generate for every
+        approved profile just from viewing Commission Management, so treating
+        them like receipt history would make almost every profile
+        undeletable. Both reference `profiles.discord_id` with a foreign key,
+        so leaving them in place would also fail the delete outright.
         """
         now = datetime.now().astimezone().isoformat()
         with self._transaction() as connection:
@@ -386,6 +395,10 @@ class ReceiptStore:
                     "This profile has receipt or payout history and can't be "
                     "deleted -- disable it instead."
                 )
+            connection.execute(
+                "DELETE FROM commission_payments WHERE discord_id = ?", (discord_id,)
+            )
+            connection.execute("DELETE FROM tow_trucks WHERE discord_id = ?", (discord_id,))
             connection.execute("DELETE FROM profiles WHERE discord_id = ?", (discord_id,))
             self._audit(
                 connection,
