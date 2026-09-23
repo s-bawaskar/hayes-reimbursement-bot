@@ -2,29 +2,29 @@
 {% block title %}Submit Receipt — HAYES VIP{% endblock %}
 {% block content %}
 <div class="mx-auto max-w-2xl">
-  <h1 class="text-2xl font-bold text-slate-900 dark:text-white">Submit a Receipt</h1>
-  <p class="mt-1 text-sm text-slate-500 dark:text-slate-400">
+  <h1 class="font-display text-2xl font-semibold tracking-tight text-ink dark:text-night">Submit a Receipt</h1>
+  <p class="mt-1 text-sm text-ink-muted dark:text-night-muted">
     Paste the repair receipt text below. The reimbursement percentage and repair
     lines are calculated automatically from it, and it's linked to your profile
     ({{ display_name }}) automatically.
   </p>
 
   {% if error %}
-    <div class="mt-6 animate-fade-in rounded-md border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 dark:border-red-800 dark:bg-red-950 dark:text-red-300">
+    <div class="mt-6 rounded-md border border-hazard-300 bg-hazard-100 px-4 py-3 text-sm text-hazard-800 dark:border-hazard-800 dark:bg-hazard-900/40 dark:text-hazard-200">
       {{ error }}
     </div>
   {% endif %}
 
   <form method="post" action="{{ url_for('submit_receipt') }}" class="mt-6 space-y-6" id="submit-form">
-    <div class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm transition-colors dark:border-slate-800 dark:bg-slate-900">
-      <label for="content" class="block text-sm font-medium text-slate-700 dark:text-slate-300">Receipt text</label>
+    <div class="rounded-lg border border-rule bg-paper-raised p-5 shadow-sm transition-colors dark:border-graphite-600 dark:bg-graphite-800">
+      <label for="content" class="block text-sm font-medium text-ink-muted dark:text-night-muted">Receipt text</label>
       <textarea id="content" name="content" rows="8" placeholder="Repairs: Door x1&#10;Discount: -100%"
-                class="mt-1 block w-full resize-none rounded-md border border-slate-300 p-3 font-mono text-sm text-slate-900 shadow-sm transition-colors focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100 dark:placeholder-slate-600 dark:focus:border-indigo-500">{{ content or '' }}</textarea>
+                class="mt-1 block w-full resize-none rounded-md border border-rule p-3 font-mono text-sm text-ink shadow-sm transition-colors focus:border-steel-500 focus:outline-none focus:ring-2 focus:ring-steel-500/30 dark:border-graphite-600 dark:bg-graphite-900 dark:text-night dark:placeholder-graphite-400 dark:focus:border-steel-400">{{ content or '' }}</textarea>
     </div>
 
     <div>
       <button type="submit" id="submit-button"
-              class="w-full sm:w-auto rounded-md bg-indigo-600 px-6 py-2.5 text-sm font-semibold text-white shadow-sm transition-all hover:-translate-y-0.5 hover:bg-indigo-500 hover:shadow-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600">
+              class="w-full sm:w-auto rounded-md bg-steel-600 px-6 py-2.5 text-sm font-semibold text-paper-raised shadow-sm transition-colors hover:bg-steel-700">
         Submit Receipt
       </button>
     </div>

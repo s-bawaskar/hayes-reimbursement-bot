@@ -1,67 +1,69 @@
 {% extends "base.html" %}
-{% from "_macros.html" import status_badge %}
+{% from "_macros.html" import status_badge, tag %}
 {% block title %}{{ label }} — Admin Dashboard — HAYES VIP{% endblock %}
 {% block content %}
-<a href="{{ url_for('admin_dashboard') }}" class="text-sm font-medium text-indigo-600 transition-colors hover:text-indigo-500 dark:text-indigo-400">
+<a href="{{ url_for('admin_dashboard') }}" class="text-sm font-medium text-steel-700 transition-colors hover:text-steel-600 dark:text-steel-300 dark:hover:text-steel-200">
   &larr; All Submitters
 </a>
-<h1 class="mt-2 text-2xl font-bold text-slate-900 dark:text-white">{{ label }}</h1>
+<h1 class="mt-2 font-display text-2xl font-semibold tracking-tight text-ink dark:text-night">{{ label }}</h1>
 
 <div class="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2">
-  <div class="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+  <div class="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-rule bg-paper-raised p-5 shadow-sm dark:border-graphite-600 dark:bg-graphite-800">
     <div>
-      <div class="text-sm font-medium text-slate-500 dark:text-slate-400">Outstanding</div>
-      <div class="mt-1 text-3xl font-bold text-slate-900 dark:text-white">${{ '%.2f' % (unpaid_cents / 100) }}</div>
+      <div class="text-sm font-medium text-ink-muted dark:text-night-muted">Outstanding</div>
+      <div class="mt-1 font-mono text-3xl font-semibold text-ink dark:text-night">${{ '%.2f' % (unpaid_cents / 100) }}</div>
     </div>
     {% if unpaid_cents > 0 %}
     <button type="button" id="payout-open"
-            class="rounded-md bg-emerald-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition-all hover:-translate-y-0.5 hover:bg-emerald-500 hover:shadow-md">
+            class="rounded-md bg-safety-600 px-4 py-2 text-sm font-semibold text-paper-raised shadow-sm transition-colors hover:bg-safety-800">
       Mark as Paid
     </button>
     {% endif %}
   </div>
-  <div class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-    <div class="text-sm font-medium text-slate-500 dark:text-slate-400">Total Reimbursed</div>
-    <div class="mt-1 text-3xl font-bold text-emerald-600 dark:text-emerald-400">${{ '%.2f' % (paid_cents / 100) }}</div>
+  <div class="rounded-lg border border-rule bg-paper-raised p-5 shadow-sm dark:border-graphite-600 dark:bg-graphite-800">
+    <div class="text-sm font-medium text-ink-muted dark:text-night-muted">Total Reimbursed</div>
+    <div class="mt-1 font-mono text-3xl font-semibold text-safety-700 dark:text-safety-300">${{ '%.2f' % (paid_cents / 100) }}</div>
   </div>
 </div>
 
 {% if unpaid_rows or paid_rows %}
-<div class="mt-6 flex gap-1 border-b border-slate-200 dark:border-slate-800">
+<div class="mt-6 flex gap-1 border-b border-rule dark:border-graphite-600">
   <button type="button" id="tab-unpaid-open"
-          class="submissions-tab border-b-2 border-indigo-600 px-3 py-2 text-sm font-semibold text-indigo-600 dark:border-indigo-400 dark:text-indigo-400">
+          class="submissions-tab border-b-2 border-steel-600 px-3 py-2 text-sm font-semibold text-steel-700 dark:border-steel-400 dark:text-steel-300">
     Unpaid ({{ unpaid_rows|length }})
   </button>
   <button type="button" id="tab-paid-open"
-          class="submissions-tab border-b-2 border-transparent px-3 py-2 text-sm font-medium text-slate-500 transition-colors hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200">
+          class="submissions-tab border-b-2 border-transparent px-3 py-2 text-sm font-medium text-ink-muted transition-colors hover:text-ink dark:text-night-muted dark:hover:text-night">
     Paid ({{ paid_rows|length }})
   </button>
 </div>
 
 {% macro receipts_table(rows) %}
 {% if rows %}
-<div class="mt-4 overflow-x-auto rounded-lg border border-slate-200 shadow-sm dark:border-slate-800">
-  <table class="min-w-full divide-y divide-slate-200 dark:divide-slate-800">
-    <thead class="bg-slate-50 dark:bg-slate-800/50">
+<div class="mt-4 overflow-x-auto rounded-lg border border-rule shadow-sm dark:border-graphite-600">
+  <table class="min-w-full divide-y divide-rule dark:divide-graphite-600">
+    <thead class="bg-paper dark:bg-graphite-700/50">
       <tr>
-        <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Submitter</th>
-        <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Status</th>
-        <th class="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Amount</th>
-        <th class="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Action</th>
+        <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Submitter</th>
+        <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Status</th>
+        <th class="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Amount</th>
+        <th class="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Action</th>
         <th class="px-4 py-3"></th>
       </tr>
     </thead>
-    <tbody class="divide-y divide-slate-200 bg-white dark:divide-slate-800 dark:bg-slate-900">
+    <tbody class="divide-y divide-rule bg-paper-raised dark:divide-graphite-600 dark:bg-graphite-800">
       {% for row in rows %}
-      <tr class="transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/50">
-        <td class="px-4 py-3 align-middle text-sm text-slate-700 dark:text-slate-300">{{ label }}</td>
+      <tr class="transition-colors hover:bg-paper dark:hover:bg-graphite-700/50">
+        <td class="px-4 py-3 align-middle text-sm text-ink dark:text-night">{{ label }}</td>
         <td class="px-4 py-3 align-middle text-sm">
-          {{ status_badge(row['status']) }}
-          {% if row['paid'] %}
-            <span class="ml-1 inline-flex items-center rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">Paid</span>
-          {% endif %}
+          <div class="flex flex-wrap items-center gap-1.5">
+            {{ status_badge(row['status']) }}
+            {% if row['paid'] %}
+              {{ tag('Paid', 'steel') }}
+            {% endif %}
+          </div>
         </td>
-        <td class="px-4 py-3 align-middle text-right text-sm font-medium text-slate-900 dark:text-white">
+        <td class="px-4 py-3 align-middle text-right font-mono text-sm font-medium text-ink dark:text-night">
           ${{ '%.2f' % (row['contribution_cents'] / 100) }}
         </td>
         <td class="px-4 py-3 align-middle text-right text-sm">
@@ -69,20 +71,20 @@
           <form method="post" action="{{ url_for('admin_reject', receipt_id=row['id']) }}"
                 class="reject-form flex items-center justify-end gap-2">
             <input type="text" name="reason" placeholder="Reason" required autocomplete="off"
-                   class="w-28 rounded-md border border-slate-300 px-2 py-1.5 text-xs shadow-sm transition-colors focus:border-red-500 focus:outline-none focus:ring-1 focus:ring-red-500/40 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder-slate-500 dark:focus:border-red-500 sm:w-40">
+                   class="w-28 rounded-md border border-rule px-2 py-1.5 text-xs shadow-sm transition-colors focus:border-hazard-500 focus:outline-none focus:ring-1 focus:ring-hazard-500/40 dark:border-graphite-600 dark:bg-graphite-900 dark:text-night dark:placeholder-graphite-400 dark:focus:border-hazard-400 sm:w-40">
             <button type="submit"
-                    class="rounded-md bg-red-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-red-500">
+                    class="rounded-md bg-hazard-600 px-3 py-1.5 text-xs font-semibold text-paper-raised shadow-sm transition-colors hover:bg-hazard-800">
               Reject
             </button>
           </form>
           {% else %}
-          <span class="text-slate-400 dark:text-slate-600">&mdash;</span>
+          <span class="text-ink-faint dark:text-graphite-400">&mdash;</span>
           {% endif %}
         </td>
         <td class="px-4 py-3 align-middle text-right">
           <button type="button" aria-expanded="false" aria-controls="receipt-detail-{{ row['id'] }}"
                   onclick="var d=document.getElementById('receipt-detail-{{ row['id'] }}'); var nowHidden=d.classList.toggle('hidden'); this.setAttribute('aria-expanded', nowHidden ? 'false' : 'true'); this.classList.toggle('rotate-90', !nowHidden);"
-                  class="inline-flex items-center justify-center rounded-md p-1.5 text-slate-400 transition-transform hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-300">
+                  class="inline-flex items-center justify-center rounded p-1.5 text-ink-faint transition-transform hover:bg-paper hover:text-ink-muted dark:hover:bg-graphite-700 dark:hover:text-night-muted">
             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="h-4 w-4">
               <path fill-rule="evenodd" d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z" clip-rule="evenodd" />
             </svg>
@@ -90,22 +92,22 @@
         </td>
       </tr>
       <tr id="receipt-detail-{{ row['id'] }}" class="hidden">
-        <td colspan="5" class="bg-slate-50 px-4 py-4 dark:bg-slate-800/50">
-          <div class="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Submitted</div>
-          <div class="mt-1 text-sm text-slate-700 dark:text-slate-300">{{ row['submitted_at'] | ist }}</div>
+        <td colspan="5" class="bg-paper px-4 py-4 dark:bg-graphite-700/30">
+          <div class="text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Submitted</div>
+          <div class="mt-1 font-mono text-sm text-ink dark:text-night">{{ row['submitted_at'] | ist }}</div>
 
           {% if row['status'] == 'rejected' %}
-            <div class="mt-3 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Rejected By</div>
-            <div class="mt-1 text-sm text-slate-700 dark:text-slate-300">{{ row['rejected_by'] }}</div>
-            <div class="mt-3 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Reason</div>
-            <div class="mt-1 text-sm text-slate-700 dark:text-slate-300">{{ row['reject_reason'] }}</div>
+            <div class="mt-3 text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Rejected By</div>
+            <div class="mt-1 text-sm text-ink dark:text-night">{{ row['rejected_by'] }}</div>
+            <div class="mt-3 text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Reason</div>
+            <div class="mt-1 text-sm text-ink dark:text-night">{{ row['reject_reason'] }}</div>
           {% elif row['status'] == 'approved' %}
-            <div class="mt-3 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Approved By</div>
-            <div class="mt-1 text-sm text-slate-700 dark:text-slate-300">Automatically approved (100% eligible)</div>
+            <div class="mt-3 text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Approved By</div>
+            <div class="mt-1 text-sm text-ink dark:text-night">Automatically approved (100% eligible)</div>
           {% endif %}
 
-          <div class="mt-3 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Receipt Text</div>
-          <pre class="mt-1 whitespace-pre-wrap break-words rounded-md border border-slate-200 bg-white p-3 font-mono text-xs text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">{{ row['content'] }}</pre>
+          <div class="mt-3 text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Receipt Text</div>
+          <pre class="mt-1 whitespace-pre-wrap break-words rounded-md border border-rule bg-paper-raised p-3 font-mono text-xs text-ink dark:border-graphite-600 dark:bg-graphite-900 dark:text-night">{{ row['content'] }}</pre>
         </td>
       </tr>
       {% endfor %}
@@ -113,7 +115,7 @@
   </table>
 </div>
 {% else %}
-<div class="mt-4 rounded-lg border border-dashed border-slate-300 p-8 text-center text-slate-500 dark:border-slate-700 dark:text-slate-400">
+<div class="mt-4 rounded-lg border border-dashed border-rule p-8 text-center text-ink-muted dark:border-graphite-600 dark:text-night-muted">
   Nothing here yet.
 </div>
 {% endif %}
@@ -134,14 +136,14 @@
     if (!unpaidTab || !paidTab) {
       return;
     }
-    var activeClasses = ["border-indigo-600", "text-indigo-600", "dark:border-indigo-400", "dark:text-indigo-400"];
-    var inactiveClasses = ["border-transparent", "text-slate-500", "dark:text-slate-400"];
+    var activeClasses = ["border-steel-600", "text-steel-700", "dark:border-steel-400", "dark:text-steel-300"];
+    var inactiveClasses = ["border-transparent", "text-ink-muted", "dark:text-night-muted"];
 
     function activate(tab, panel, otherTab, otherPanel) {
       panel.classList.remove("hidden");
       otherPanel.classList.add("hidden");
       tab.classList.add.apply(tab.classList, activeClasses);
-      tab.classList.remove("border-transparent", "text-slate-500", "font-medium", "dark:text-slate-400");
+      tab.classList.remove("border-transparent", "text-ink-muted", "font-medium", "dark:text-night-muted");
       tab.classList.add("font-semibold");
       otherTab.classList.remove.apply(otherTab.classList, activeClasses);
       otherTab.classList.remove("font-semibold");
@@ -156,37 +158,37 @@
   })();
 </script>
 {% else %}
-<div class="mt-6 rounded-lg border border-dashed border-slate-300 p-8 text-center text-slate-500 dark:border-slate-700 dark:text-slate-400">
+<div class="mt-6 rounded-lg border border-dashed border-rule p-8 text-center text-ink-muted dark:border-graphite-600 dark:text-night-muted">
   No receipts from this submitter yet.
 </div>
 {% endif %}
 
 {% if payouts %}
 <div class="mt-8">
-  <h2 class="text-sm font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Payout History</h2>
-  <div class="mt-2 overflow-x-auto rounded-lg border border-slate-200 shadow-sm dark:border-slate-800">
-    <table class="min-w-full divide-y divide-slate-200 dark:divide-slate-800">
-      <thead class="bg-slate-50 dark:bg-slate-800/50">
+  <h2 class="font-display text-sm font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Payout History</h2>
+  <div class="mt-2 overflow-x-auto rounded-lg border border-rule shadow-sm dark:border-graphite-600">
+    <table class="min-w-full divide-y divide-rule dark:divide-graphite-600">
+      <thead class="bg-paper dark:bg-graphite-700/50">
         <tr>
-          <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Paid</th>
-          <th class="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Amount</th>
-          <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Paid By</th>
-          <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Note</th>
+          <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Paid</th>
+          <th class="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Amount</th>
+          <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Paid By</th>
+          <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Note</th>
           <th class="px-4 py-3"></th>
         </tr>
       </thead>
-      <tbody class="divide-y divide-slate-200 bg-white dark:divide-slate-800 dark:bg-slate-900">
+      <tbody class="divide-y divide-rule bg-paper-raised dark:divide-graphite-600 dark:bg-graphite-800">
         {% for payout in payouts %}
-        <tr class="transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/50">
-          <td class="px-4 py-3 align-middle text-sm text-slate-600 dark:text-slate-400">{{ payout['paid_at'] | ist }}</td>
-          <td class="px-4 py-3 align-middle text-right text-sm font-medium text-slate-900 dark:text-white">
+        <tr class="transition-colors hover:bg-paper dark:hover:bg-graphite-700/50">
+          <td class="whitespace-nowrap px-4 py-3 align-middle font-mono text-sm text-ink-muted dark:text-night-muted">{{ payout['paid_at'] | ist }}</td>
+          <td class="px-4 py-3 align-middle text-right font-mono text-sm font-medium text-ink dark:text-night">
             ${{ '%.2f' % (payout['total_cents'] / 100) }}
           </td>
-          <td class="px-4 py-3 align-middle text-sm text-slate-700 dark:text-slate-300">{{ payout['paid_by'] }}</td>
-          <td class="px-4 py-3 align-middle text-sm text-slate-500 dark:text-slate-400">{{ payout['note'] or '—' }}</td>
+          <td class="px-4 py-3 align-middle text-sm text-ink dark:text-night">{{ payout['paid_by'] }}</td>
+          <td class="px-4 py-3 align-middle text-sm text-ink-muted dark:text-night-muted">{{ payout['note'] or '—' }}</td>
           <td class="px-4 py-3 align-middle text-right">
             {% if payout['can_undo'] %}
-            <button type="button" class="undo-payout-open text-xs font-medium text-red-600 transition-colors hover:text-red-500 dark:text-red-400"
+            <button type="button" class="undo-payout-open text-xs font-medium text-hazard-600 transition-colors hover:text-hazard-800 dark:text-hazard-300 dark:hover:text-hazard-200"
                     data-undo-url="{{ url_for('admin_submitter_payout_undo', discord_id=discord_id, payout_id=payout['id']) }}">
               Undo
             </button>
@@ -199,19 +201,19 @@
   </div>
 </div>
 
-<div id="undo-payout-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 px-4">
-  <div class="w-full max-w-sm animate-modal-in rounded-lg bg-white p-6 shadow-xl dark:bg-slate-800">
-    <h2 class="text-base font-semibold text-slate-900 dark:text-white">Undo this payout?</h2>
-    <p class="mt-1 text-sm text-slate-500 dark:text-slate-400">
+<div id="undo-payout-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/50 px-4">
+  <div class="w-full max-w-sm animate-modal-in rounded-lg bg-paper-raised p-6 shadow-xl dark:bg-graphite-800">
+    <h2 class="font-display text-base font-semibold text-ink dark:text-night">Undo this payout?</h2>
+    <p class="mt-1 text-sm text-ink-muted dark:text-night-muted">
       Its receipts go back to unpaid. Only available within 24 hours of recording it.
     </p>
     <form id="undo-payout-form" method="post" action="" class="mt-5 flex justify-end gap-2">
       <button type="button" id="undo-payout-modal-cancel"
-              class="rounded-md bg-white px-3 py-2 text-sm font-semibold text-slate-900 shadow-sm ring-1 ring-inset ring-slate-300 transition-colors hover:bg-slate-50 dark:bg-slate-700 dark:text-white dark:ring-slate-600 dark:hover:bg-slate-600">
+              class="rounded-md border border-rule bg-paper-raised px-3 py-2 text-sm font-semibold text-ink shadow-sm transition-colors hover:bg-paper dark:border-graphite-600 dark:bg-graphite-700 dark:text-night dark:hover:bg-graphite-600">
         Cancel
       </button>
       <button type="submit"
-              class="rounded-md bg-red-600 px-3 py-2 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-red-500">
+              class="rounded-md bg-hazard-600 px-3 py-2 text-sm font-semibold text-paper-raised shadow-sm transition-colors hover:bg-hazard-800">
         Undo Payout
       </button>
     </form>
@@ -249,23 +251,23 @@
 </script>
 {% endif %}
 
-<div id="payout-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 px-4">
-  <div class="w-full max-w-sm animate-modal-in rounded-lg bg-white p-6 shadow-xl dark:bg-slate-800">
-    <h2 class="text-base font-semibold text-slate-900 dark:text-white">Mark ${{ '%.2f' % (unpaid_cents / 100) }} as paid?</h2>
-    <p class="mt-1 text-sm text-slate-500 dark:text-slate-400">
+<div id="payout-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/50 px-4">
+  <div class="w-full max-w-sm animate-modal-in rounded-lg bg-paper-raised p-6 shadow-xl dark:bg-graphite-800">
+    <h2 class="font-display text-base font-semibold text-ink dark:text-night">Mark ${{ '%.2f' % (unpaid_cents / 100) }} as paid?</h2>
+    <p class="mt-1 text-sm text-ink-muted dark:text-night-muted">
       This covers every approved receipt not yet marked paid for {{ label }}.
     </p>
     <form method="post" action="{{ url_for('admin_submitter_payout', discord_id=discord_id) }}" class="mt-4">
-      <label for="payout-note" class="block text-sm font-medium text-slate-700 dark:text-slate-300">Note (optional)</label>
+      <label for="payout-note" class="block text-sm font-medium text-ink-muted dark:text-night-muted">Note (optional)</label>
       <input type="text" name="note" id="payout-note" placeholder="e.g. cash, bank transfer"
-             class="mt-1 block w-full rounded-md border border-slate-300 px-3 py-2 text-sm shadow-sm transition-colors focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/40 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder-slate-500 dark:focus:border-emerald-500">
+             class="mt-1 block w-full rounded-md border border-rule px-3 py-2 text-sm shadow-sm transition-colors focus:border-safety-600 focus:outline-none focus:ring-2 focus:ring-safety-600/30 dark:border-graphite-600 dark:bg-graphite-900 dark:text-night dark:placeholder-graphite-400 dark:focus:border-safety-400">
       <div class="mt-5 flex justify-end gap-2">
         <button type="button" id="payout-modal-cancel"
-                class="rounded-md bg-white px-3 py-2 text-sm font-semibold text-slate-900 shadow-sm ring-1 ring-inset ring-slate-300 transition-colors hover:bg-slate-50 dark:bg-slate-700 dark:text-white dark:ring-slate-600 dark:hover:bg-slate-600">
+                class="rounded-md border border-rule bg-paper-raised px-3 py-2 text-sm font-semibold text-ink shadow-sm transition-colors hover:bg-paper dark:border-graphite-600 dark:bg-graphite-700 dark:text-night dark:hover:bg-graphite-600">
           Cancel
         </button>
         <button type="submit"
-                class="rounded-md bg-emerald-600 px-3 py-2 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-emerald-500">
+                class="rounded-md bg-safety-600 px-3 py-2 text-sm font-semibold text-paper-raised shadow-sm transition-colors hover:bg-safety-800">
           Confirm Payout
         </button>
       </div>
@@ -298,17 +300,17 @@
   })();
 </script>
 
-<div id="reject-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 px-4">
-  <div class="w-full max-w-sm animate-modal-in rounded-lg bg-white p-6 shadow-xl dark:bg-slate-800">
-    <h2 class="text-base font-semibold text-slate-900 dark:text-white">Reject this receipt?</h2>
-    <p class="mt-1 text-sm text-slate-500 dark:text-slate-400">This reverses its contribution. It can't be undone from here.</p>
+<div id="reject-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/50 px-4">
+  <div class="w-full max-w-sm animate-modal-in rounded-lg bg-paper-raised p-6 shadow-xl dark:bg-graphite-800">
+    <h2 class="font-display text-base font-semibold text-ink dark:text-night">Reject this receipt?</h2>
+    <p class="mt-1 text-sm text-ink-muted dark:text-night-muted">This reverses its contribution. It can't be undone from here.</p>
     <div class="mt-5 flex justify-end gap-2">
       <button type="button" id="reject-modal-cancel"
-              class="rounded-md bg-white px-3 py-2 text-sm font-semibold text-slate-900 shadow-sm ring-1 ring-inset ring-slate-300 transition-colors hover:bg-slate-50 dark:bg-slate-700 dark:text-white dark:ring-slate-600 dark:hover:bg-slate-600">
+              class="rounded-md border border-rule bg-paper-raised px-3 py-2 text-sm font-semibold text-ink shadow-sm transition-colors hover:bg-paper dark:border-graphite-600 dark:bg-graphite-700 dark:text-night dark:hover:bg-graphite-600">
         Cancel
       </button>
       <button type="button" id="reject-modal-confirm"
-              class="rounded-md bg-red-600 px-3 py-2 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-red-500">
+              class="rounded-md bg-hazard-600 px-3 py-2 text-sm font-semibold text-paper-raised shadow-sm transition-colors hover:bg-hazard-800">
         Reject
       </button>
     </div>

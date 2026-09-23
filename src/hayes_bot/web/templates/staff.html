@@ -1,71 +1,71 @@
 {% extends "base.html" %}
-{% from "_macros.html" import status_badge %}
+{% from "_macros.html" import status_badge, tag %}
 {% block title %}Staff Management — HAYES VIP{% endblock %}
 {% block content %}
-<h1 class="text-2xl font-bold text-slate-900 dark:text-white">Staff Management</h1>
-<p class="mt-1 text-sm text-slate-500 dark:text-slate-400">Approve new sign-ups, disable access, and set roles.</p>
+<h1 class="font-display text-2xl font-semibold tracking-tight text-ink dark:text-night">Staff Management</h1>
+<p class="mt-1 text-sm text-ink-muted dark:text-night-muted">Approve new sign-ups, disable access, and set roles.</p>
 
 <div class="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-3">
-  <div class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm transition-all hover:-translate-y-0.5 hover:shadow-md dark:border-slate-800 dark:bg-slate-900">
-    <div class="text-sm font-medium text-slate-500 dark:text-slate-400">Total Staff</div>
-    <div class="mt-1 text-3xl font-bold text-slate-900 dark:text-white">{{ counts['total'] }}</div>
+  <div class="rounded-lg border border-rule bg-paper-raised p-5 shadow-sm dark:border-graphite-600 dark:bg-graphite-800">
+    <div class="text-sm font-medium text-ink-muted dark:text-night-muted">Total Staff</div>
+    <div class="mt-1 font-mono text-3xl font-semibold text-ink dark:text-night">{{ counts['total'] }}</div>
   </div>
-  <div class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm transition-all hover:-translate-y-0.5 hover:shadow-md dark:border-slate-800 dark:bg-slate-900">
-    <div class="text-sm font-medium text-slate-500 dark:text-slate-400">Approved</div>
-    <div class="mt-1 text-3xl font-bold text-emerald-600 dark:text-emerald-400">{{ counts['approved'] }}</div>
+  <div class="rounded-lg border border-rule bg-paper-raised p-5 shadow-sm dark:border-graphite-600 dark:bg-graphite-800">
+    <div class="text-sm font-medium text-ink-muted dark:text-night-muted">Approved</div>
+    <div class="mt-1 font-mono text-3xl font-semibold text-safety-700 dark:text-safety-300">{{ counts['approved'] }}</div>
   </div>
-  <div class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm transition-all hover:-translate-y-0.5 hover:shadow-md dark:border-slate-800 dark:bg-slate-900">
-    <div class="text-sm font-medium text-slate-500 dark:text-slate-400">Pending</div>
-    <div class="mt-1 text-3xl font-bold text-amber-600 dark:text-amber-400">{{ counts['pending'] }}</div>
+  <div class="rounded-lg border border-rule bg-paper-raised p-5 shadow-sm dark:border-graphite-600 dark:bg-graphite-800">
+    <div class="text-sm font-medium text-ink-muted dark:text-night-muted">Pending</div>
+    <div class="mt-1 font-mono text-3xl font-semibold text-caution-800 dark:text-caution-300">{{ counts['pending'] }}</div>
   </div>
 </div>
 
 <form method="get" action="{{ url_for('staff_management') }}"
       class="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center">
   <input type="text" name="q" value="{{ search }}" placeholder="Search name, character, CID, or Discord ID"
-         class="block w-full rounded-md border border-slate-300 px-3 py-2 shadow-sm transition-colors focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder-slate-500 dark:focus:border-indigo-500 sm:text-sm sm:max-w-sm">
+         class="block w-full rounded-md border border-rule px-3 py-2 shadow-sm transition-colors focus:border-steel-500 focus:outline-none focus:ring-2 focus:ring-steel-500/30 dark:border-graphite-600 dark:bg-graphite-900 dark:text-night dark:placeholder-graphite-400 dark:focus:border-steel-400 sm:text-sm sm:max-w-sm">
   <select name="status" onchange="this.form.submit()"
-          class="block w-full rounded-md border border-slate-300 py-2 pl-3 pr-10 shadow-sm transition-colors focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:focus:border-indigo-500 sm:text-sm sm:w-48">
+          class="block w-full rounded-md border border-rule py-2 pl-3 pr-10 shadow-sm transition-colors focus:border-steel-500 focus:outline-none focus:ring-2 focus:ring-steel-500/30 dark:border-graphite-600 dark:bg-graphite-900 dark:text-night dark:focus:border-steel-400 sm:text-sm sm:w-48">
     <option value="" {{ "selected" if not status_filter else "" }}>All Status</option>
     <option value="pending" {{ "selected" if status_filter == "pending" else "" }}>Pending</option>
     <option value="approved" {{ "selected" if status_filter == "approved" else "" }}>Approved</option>
     <option value="disabled" {{ "selected" if status_filter == "disabled" else "" }}>Disabled</option>
   </select>
   <button type="submit"
-          class="rounded-md bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-indigo-500">
+          class="rounded-md bg-steel-600 px-4 py-2 text-sm font-semibold text-paper-raised shadow-sm transition-colors hover:bg-steel-700">
     Search
   </button>
 </form>
 
 {% if rows %}
-<div class="mt-6 overflow-x-auto rounded-lg border border-slate-200 shadow-sm dark:border-slate-800">
-  <table class="min-w-full divide-y divide-slate-200 dark:divide-slate-800">
-    <thead class="bg-slate-50 dark:bg-slate-800/50">
+<div class="mt-6 overflow-x-auto rounded-lg border border-rule shadow-sm dark:border-graphite-600">
+  <table class="min-w-full divide-y divide-rule dark:divide-graphite-600">
+    <thead class="bg-paper dark:bg-graphite-700/50">
       <tr>
-        <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">User</th>
-        <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Character</th>
-        <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">CID</th>
-        <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Role</th>
-        <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Status</th>
-        <th class="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Actions</th>
+        <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">User</th>
+        <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Character</th>
+        <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">CID</th>
+        <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Role</th>
+        <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Status</th>
+        <th class="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Actions</th>
       </tr>
     </thead>
-    <tbody class="divide-y divide-slate-200 bg-white dark:divide-slate-800 dark:bg-slate-900">
+    <tbody class="divide-y divide-rule bg-paper-raised dark:divide-graphite-600 dark:bg-graphite-800">
       {% for row in rows %}
       {% set profile = row['profile'] %}
-      <tr class="transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/50">
+      <tr class="transition-colors hover:bg-paper dark:hover:bg-graphite-700/50">
         <td class="px-4 py-3 align-middle text-sm">
-          <div class="font-medium text-slate-900 dark:text-white">{{ profile['ingame_name'] }}</div>
-          <div class="text-xs text-slate-400 dark:text-slate-500">{{ profile['username'] }} &middot; {{ profile['discord_id'] }}</div>
+          <div class="font-medium text-ink dark:text-night">{{ profile['ingame_name'] }}</div>
+          <div class="font-mono text-xs text-ink-faint dark:text-graphite-400">{{ profile['username'] }} &middot; {{ profile['discord_id'] }}</div>
         </td>
-        <td class="px-4 py-3 align-middle text-sm text-slate-700 dark:text-slate-300">{{ profile['ingame_name'] }}</td>
-        <td class="px-4 py-3 align-middle text-sm text-slate-700 dark:text-slate-300">{{ profile['cid'] }}</td>
+        <td class="px-4 py-3 align-middle text-sm text-ink dark:text-night">{{ profile['ingame_name'] }}</td>
+        <td class="px-4 py-3 align-middle font-mono text-sm text-ink dark:text-night">{{ profile['cid'] }}</td>
         <td class="px-4 py-3 align-middle text-sm">
           {% if row['can_edit'] %}
             <form method="post" action="{{ url_for('staff_update', discord_id=profile['discord_id']) }}"
                   id="row-form-{{ loop.index }}">
               <select name="role"
-                      class="block w-40 rounded-md border border-slate-300 py-1.5 pl-3 pr-9 shadow-sm transition-colors focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:focus:border-indigo-500 sm:text-sm">
+                      class="block w-40 rounded-md border border-rule py-1.5 pl-3 pr-9 shadow-sm transition-colors focus:border-steel-500 focus:outline-none focus:ring-2 focus:ring-steel-500/30 dark:border-graphite-600 dark:bg-graphite-900 dark:text-night dark:focus:border-steel-400 sm:text-sm">
                 {% for choice in role_choices %}
                   <option value="{{ choice }}" {{ "selected" if profile['role'] == choice else "" }}>
                     {{ choice if choice else "-- none --" }}
@@ -74,9 +74,7 @@
               </select>
             </form>
           {% else %}
-            <span class="inline-flex items-center rounded-full bg-indigo-100 px-2.5 py-1 text-xs font-semibold text-indigo-800 dark:bg-indigo-950 dark:text-indigo-300">
-              {{ profile['role'] if profile['role'] else "-- none --" }}
-            </span>
+            {{ tag(profile['role'] if profile['role'] else "-- none --", 'steel') }}
           {% endif %}
         </td>
         <td class="px-4 py-3 align-middle text-sm">{{ status_badge(profile['status']) }}</td>
@@ -85,21 +83,21 @@
           <div class="flex items-center justify-end gap-2">
             {% if profile['status'] == 'approved' %}
               <button type="submit" form="row-form-{{ loop.index }}" name="action" value="disable"
-                      class="rounded-md bg-red-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-red-500">
+                      class="rounded-md bg-hazard-600 px-3 py-1.5 text-xs font-semibold text-paper-raised shadow-sm transition-colors hover:bg-hazard-800">
                 Disable
               </button>
             {% else %}
               <button type="submit" form="row-form-{{ loop.index }}" name="action" value="approve"
-                      class="rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-emerald-500">
+                      class="rounded-md bg-safety-600 px-3 py-1.5 text-xs font-semibold text-paper-raised shadow-sm transition-colors hover:bg-safety-800">
                 Enable
               </button>
             {% endif %}
             <button type="submit" form="row-form-{{ loop.index }}" name="action" value="save_role"
-                    class="rounded-md bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-sm transition-colors hover:bg-slate-200 dark:bg-slate-700 dark:text-slate-200 dark:hover:bg-slate-600">
+                    class="rounded-md border border-rule bg-paper px-3 py-1.5 text-xs font-semibold text-ink shadow-sm transition-colors hover:bg-paper-raised dark:border-graphite-600 dark:bg-graphite-700 dark:text-night dark:hover:bg-graphite-600">
               Save Role
             </button>
             {% if row['can_delete'] %}
-            <button type="button" class="delete-profile-open rounded-md p-1.5 text-slate-400 transition-colors hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950 dark:hover:text-red-400"
+            <button type="button" class="delete-profile-open rounded-md p-1.5 text-ink-faint transition-colors hover:bg-hazard-100 hover:text-hazard-700 dark:hover:bg-hazard-900/40 dark:hover:text-hazard-300"
                     data-delete-url="{{ url_for('staff_delete', discord_id=profile['discord_id']) }}"
                     data-name="{{ profile['ingame_name'] }}"
                     title="Delete profile">
@@ -117,25 +115,25 @@
   </table>
 </div>
 {% else %}
-<div class="mt-6 rounded-lg border border-dashed border-slate-300 p-8 text-center text-slate-500 dark:border-slate-700 dark:text-slate-400">
+<div class="mt-6 rounded-lg border border-dashed border-rule p-8 text-center text-ink-muted dark:border-graphite-600 dark:text-night-muted">
   No staff match this search/filter.
 </div>
 {% endif %}
 
-<div id="delete-profile-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 px-4">
-  <div class="w-full max-w-sm animate-modal-in rounded-lg bg-white p-6 shadow-xl dark:bg-slate-800">
-    <h2 class="text-base font-semibold text-slate-900 dark:text-white">Delete <span id="delete-profile-name"></span>'s profile?</h2>
-    <p class="mt-1 text-sm text-slate-500 dark:text-slate-400">
+<div id="delete-profile-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/50 px-4">
+  <div class="w-full max-w-sm animate-modal-in rounded-lg bg-paper-raised p-6 shadow-xl dark:bg-graphite-800">
+    <h2 class="font-display text-base font-semibold text-ink dark:text-night">Delete <span id="delete-profile-name"></span>'s profile?</h2>
+    <p class="mt-1 text-sm text-ink-muted dark:text-night-muted">
       This permanently removes them from Staff Management. Only allowed since they have no
       receipt or payout history. It can't be undone from here.
     </p>
     <form id="delete-profile-form" method="post" action="" class="mt-5 flex justify-end gap-2">
       <button type="button" id="delete-profile-modal-cancel"
-              class="rounded-md bg-white px-3 py-2 text-sm font-semibold text-slate-900 shadow-sm ring-1 ring-inset ring-slate-300 transition-colors hover:bg-slate-50 dark:bg-slate-700 dark:text-white dark:ring-slate-600 dark:hover:bg-slate-600">
+              class="rounded-md border border-rule bg-paper-raised px-3 py-2 text-sm font-semibold text-ink shadow-sm transition-colors hover:bg-paper dark:border-graphite-600 dark:bg-graphite-700 dark:text-night dark:hover:bg-graphite-600">
         Cancel
       </button>
       <button type="submit"
-              class="rounded-md bg-red-600 px-3 py-2 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-red-500">
+              class="rounded-md bg-hazard-600 px-3 py-2 text-sm font-semibold text-paper-raised shadow-sm transition-colors hover:bg-hazard-800">
         Delete Profile
       </button>
     </form>

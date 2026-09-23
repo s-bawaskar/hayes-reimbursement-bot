@@ -1,43 +1,50 @@
 {% extends "base.html" %}
 {% block title %}Submission Result — HAYES VIP{% endblock %}
 {% block content %}
-<div class="mx-auto max-w-md py-8 text-center">
+<div class="mx-auto max-w-md py-10 text-center">
+  {#
+    The one deliberate motion moment in this app: a receipt's verdict lands
+    like an ink stamp hitting a work order -- a single well-executed entrance
+    (scale + rotate settle) on the whole verdict block, with a permanent slight
+    tilt afterward so it reads as "stamped," not just animated. Everywhere else
+    in the app stays calm on purpose.
+  #}
   {% if receipt['status'] == 'approved' %}
-    <div class="mx-auto flex h-16 w-16 animate-modal-in items-center justify-center rounded-full bg-emerald-100 dark:bg-emerald-950">
-      <svg class="h-8 w-8 text-emerald-600 dark:text-emerald-400" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true">
+    <div class="animate-stamp inline-flex flex-col items-center gap-3 rounded-lg border-[3px] border-safety-600 bg-paper-raised px-10 py-7 dark:border-safety-300 dark:bg-graphite-800">
+      <svg class="h-10 w-10 text-safety-600 dark:text-safety-300" fill="none" viewBox="0 0 24 24" stroke-width="2.5" stroke="currentColor" aria-hidden="true">
         <path stroke-linecap="round" stroke-linejoin="round" d="M4.5 12.75l6 6 9-13.5" />
       </svg>
+      <h1 class="font-display text-2xl font-bold uppercase tracking-wide text-safety-700 dark:text-safety-200">Approved</h1>
+      <p class="text-base text-ink-muted dark:text-night-muted">
+        Approved for
+        <span class="font-mono text-lg font-semibold text-safety-700 dark:text-safety-200">${{ '%.2f' % (receipt['contribution_cents'] / 100) }}</span>
+      </p>
     </div>
-    <h1 class="mt-4 text-2xl font-bold text-slate-900 dark:text-white">Approved</h1>
-    <p class="mt-2 text-lg text-slate-600 dark:text-slate-400">
-      Approved for
-      <span class="font-semibold text-emerald-600 dark:text-emerald-400">${{ '%.2f' % (receipt['contribution_cents'] / 100) }}</span>.
-    </p>
   {% elif receipt['status'] == 'review_required' %}
-    <div class="mx-auto flex h-16 w-16 animate-modal-in items-center justify-center rounded-full bg-amber-100 dark:bg-amber-950">
-      <svg class="h-8 w-8 text-amber-600 dark:text-amber-400" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true">
+    <div class="animate-stamp inline-flex flex-col items-center gap-3 rounded-lg border-[3px] border-caution-600 bg-paper-raised px-10 py-7 dark:border-caution-300 dark:bg-graphite-800">
+      <svg class="h-10 w-10 text-caution-600 dark:text-caution-300" fill="none" viewBox="0 0 24 24" stroke-width="2.5" stroke="currentColor" aria-hidden="true">
         <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z" />
       </svg>
+      <h1 class="font-display text-2xl font-bold uppercase tracking-wide text-caution-800 dark:text-caution-200">Queued for Review</h1>
+      <p class="text-sm text-ink-muted dark:text-night-muted">This receipt needs admin review before it counts toward any total.</p>
     </div>
-    <h1 class="mt-4 text-2xl font-bold text-slate-900 dark:text-white">Queued for Review</h1>
-    <p class="mt-2 text-slate-600 dark:text-slate-400">This receipt needs admin review before it counts toward any total.</p>
   {% else %}
-    <div class="mx-auto flex h-16 w-16 animate-modal-in items-center justify-center rounded-full bg-red-100 dark:bg-red-950">
-      <svg class="h-8 w-8 text-red-600 dark:text-red-400" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" aria-hidden="true">
+    <div class="animate-stamp inline-flex flex-col items-center gap-3 rounded-lg border-[3px] border-hazard-600 bg-paper-raised px-10 py-7 dark:border-hazard-300 dark:bg-graphite-800">
+      <svg class="h-10 w-10 text-hazard-600 dark:text-hazard-300" fill="none" viewBox="0 0 24 24" stroke-width="2.5" stroke="currentColor" aria-hidden="true">
         <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
       </svg>
+      <h1 class="font-display text-2xl font-bold uppercase tracking-wide text-hazard-700 dark:text-hazard-200">Not Eligible</h1>
+      <p class="text-sm text-ink-muted dark:text-night-muted">This receipt did not qualify for reimbursement ($0).</p>
     </div>
-    <h1 class="mt-4 text-2xl font-bold text-slate-900 dark:text-white">Not Eligible</h1>
-    <p class="mt-2 text-slate-600 dark:text-slate-400">This receipt did not qualify for reimbursement ($0).</p>
   {% endif %}
 
-  <div class="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row">
+  <div class="mt-10 flex flex-col items-center justify-center gap-3 sm:flex-row">
     <a href="{{ url_for('submit_form') }}"
-       class="w-full sm:w-auto rounded-md bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-all hover:-translate-y-0.5 hover:bg-indigo-500 hover:shadow-md">
+       class="w-full sm:w-auto rounded-md bg-steel-600 px-5 py-2.5 text-sm font-semibold text-paper-raised shadow-sm transition-colors hover:bg-steel-700">
       Submit Another
     </a>
     <a href="{{ url_for('my_submissions') }}"
-       class="w-full sm:w-auto rounded-md bg-white px-5 py-2.5 text-sm font-semibold text-slate-900 shadow-sm ring-1 ring-inset ring-slate-300 transition-all hover:-translate-y-0.5 hover:bg-slate-50 hover:shadow-md dark:bg-slate-800 dark:text-white dark:ring-slate-700 dark:hover:bg-slate-700">
+       class="w-full sm:w-auto rounded-md border border-rule bg-paper-raised px-5 py-2.5 text-sm font-semibold text-ink shadow-sm transition-colors hover:bg-paper dark:border-graphite-600 dark:bg-graphite-800 dark:text-night dark:hover:bg-graphite-700">
       My Submissions
     </a>
   </div>

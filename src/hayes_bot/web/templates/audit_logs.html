@@ -1,36 +1,35 @@
 {% extends "base.html" %}
+{% from "_macros.html" import tag %}
 {% block title %}Audit Logs — HAYES VIP{% endblock %}
 {% block content %}
-<h1 class="text-2xl font-bold text-slate-900 dark:text-white">Audit Logs</h1>
-<p class="mt-1 text-sm text-slate-500 dark:text-slate-400">
+<h1 class="font-display text-2xl font-semibold tracking-tight text-ink dark:text-night">Audit Logs</h1>
+<p class="mt-1 text-sm text-ink-muted dark:text-night-muted">
   Every recorded action, newest first. {{ total }} total.
 </p>
 
 {% if rows %}
-<div class="mt-6 overflow-x-auto rounded-lg border border-slate-200 shadow-sm dark:border-slate-800">
-  <table class="min-w-full divide-y divide-slate-200 dark:divide-slate-800">
-    <thead class="bg-slate-50 dark:bg-slate-800/50">
+<div class="mt-6 overflow-x-auto rounded-lg border border-rule shadow-sm dark:border-graphite-600">
+  <table class="min-w-full divide-y divide-rule dark:divide-graphite-600">
+    <thead class="bg-paper dark:bg-graphite-700/50">
       <tr>
-        <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">When</th>
-        <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Event</th>
-        <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Actor</th>
-        <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Details</th>
+        <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">When</th>
+        <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Event</th>
+        <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Actor</th>
+        <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Details</th>
       </tr>
     </thead>
-    <tbody class="divide-y divide-slate-200 bg-white dark:divide-slate-800 dark:bg-slate-900">
+    <tbody class="divide-y divide-rule bg-paper-raised dark:divide-graphite-600 dark:bg-graphite-800">
       {% for row in rows %}
-      <tr class="transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/50">
-        <td class="whitespace-nowrap px-4 py-3 align-middle text-sm text-slate-600 dark:text-slate-400">{{ row['created_at'] | ist }}</td>
+      <tr class="transition-colors hover:bg-paper dark:hover:bg-graphite-700/50">
+        <td class="whitespace-nowrap px-4 py-3 align-middle font-mono text-sm text-ink-muted dark:text-night-muted">{{ row['created_at'] | ist }}</td>
         <td class="px-4 py-3 align-middle text-sm">
-          <span class="inline-flex items-center rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
-            {{ row['event_type'].replace('_', ' ') }}
-          </span>
+          {{ tag(row['event_type'].replace('_', ' '), 'neutral') }}
         </td>
-        <td class="px-4 py-3 align-middle text-sm text-slate-700 dark:text-slate-300">{{ row['actor'] }}</td>
-        <td class="px-4 py-3 align-middle text-xs text-slate-500 dark:text-slate-400">
+        <td class="px-4 py-3 align-middle text-sm text-ink dark:text-night">{{ row['actor'] }}</td>
+        <td class="px-4 py-3 align-middle text-xs text-ink-muted dark:text-night-muted">
           {% for key, value in row['details'].items() %}
-            <span class="mr-3 inline-block whitespace-nowrap">
-              <span class="text-slate-400 dark:text-slate-500">{{ key.replace('_', ' ') }}:</span>
+            <span class="mr-3 inline-block whitespace-nowrap font-mono">
+              <span class="font-sans text-ink-faint dark:text-graphite-400">{{ key.replace('_', ' ') }}:</span>
               {% if key.endswith('_cents') and value is number %}
                 ${{ '%.2f' % (value / 100) }}
               {% else %}
@@ -46,18 +45,18 @@
 </div>
 
 {% if total_pages > 1 %}
-<div class="mt-4 flex items-center justify-between text-sm text-slate-500 dark:text-slate-400">
+<div class="mt-4 flex items-center justify-between text-sm text-ink-muted dark:text-night-muted">
   <div>Page {{ page }} of {{ total_pages }}</div>
   <div class="flex gap-2">
     {% if page > 1 %}
       <a href="{{ url_for('audit_logs', page=page - 1) }}"
-         class="rounded-md border border-slate-300 px-3 py-1.5 font-medium transition-colors hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800">
+         class="rounded-md border border-rule px-3 py-1.5 font-medium transition-colors hover:bg-paper-raised dark:border-graphite-600 dark:hover:bg-graphite-700">
         Previous
       </a>
     {% endif %}
     {% if page < total_pages %}
       <a href="{{ url_for('audit_logs', page=page + 1) }}"
-         class="rounded-md border border-slate-300 px-3 py-1.5 font-medium transition-colors hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800">
+         class="rounded-md border border-rule px-3 py-1.5 font-medium transition-colors hover:bg-paper-raised dark:border-graphite-600 dark:hover:bg-graphite-700">
         Next
       </a>
     {% endif %}
@@ -65,7 +64,7 @@
 </div>
 {% endif %}
 {% else %}
-<div class="mt-6 rounded-lg border border-dashed border-slate-300 p-8 text-center text-slate-500 dark:border-slate-700 dark:text-slate-400">
+<div class="mt-6 rounded-lg border border-dashed border-rule p-8 text-center text-ink-muted dark:border-graphite-600 dark:text-night-muted">
   Nothing recorded yet.
 </div>
 {% endif %}
