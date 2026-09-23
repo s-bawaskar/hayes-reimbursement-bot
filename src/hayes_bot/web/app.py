@@ -472,10 +472,19 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
         return f"{ticket['employee_name']} (CID {ticket['cid']})"
 
     def _display_name_for(discord_id: str) -> str:
-        """Short display name for an actor (e.g. who rejected a receipt) --
-        their in-game name if they have a profile, else the raw Discord ID."""
+        """Short display name for an actor (e.g. who rejected a receipt, or
+        who a payout was recorded for) -- their in-game name if they still
+        have a profile, else their most recent Employee Record name if any
+        (a deleted profile leaves payout/audit history behind on purpose,
+        but the HR roster isn't touched by that deletion), else the raw
+        Discord ID as a last resort."""
         profile = store.get_profile(discord_id)
-        return profile["ingame_name"] if profile is not None else discord_id
+        if profile is not None:
+            return profile["ingame_name"]
+        record = store.find_employee_record_by_discord_id(discord_id)
+        if record is not None:
+            return f"{record['character_name']} (former staff)"
+        return discord_id
 
     @app.get("/admin")
     @require_login

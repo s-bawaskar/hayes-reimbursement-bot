@@ -1806,6 +1806,19 @@ class ReceiptStore:
             "SELECT * FROM employee_records WHERE id = ?", (record_id,)
         ).fetchone()
 
+    def find_employee_record_by_discord_id(self, discord_id: str) -> sqlite3.Row | None:
+        """Most recent Employee Record for a Discord ID, if any.
+
+        Used as a display-name fallback when a profile has been deleted but
+        payout/audit history referencing that `discord_id` still exists --
+        the HR roster isn't touched by `delete_profile`, so it may still
+        have a readable name even after the profile itself is gone.
+        """
+        return self._connection.execute(
+            "SELECT * FROM employee_records WHERE discord_id = ? ORDER BY id DESC LIMIT 1",
+            (discord_id,),
+        ).fetchone()
+
     def update_employee_record(
         self,
         record_id: int,
