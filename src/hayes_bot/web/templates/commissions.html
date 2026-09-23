@@ -57,7 +57,16 @@
       </tr>
     </thead>
     <tbody class="divide-y divide-rule bg-paper-raised dark:divide-graphite-600 dark:bg-graphite-800">
+      {% set ns = namespace(prev_role=none) %}
       {% for row in rows %}
+      {% if row['role'] != ns.prev_role %}
+      <tr class="bg-paper dark:bg-graphite-700/60">
+        <td colspan="7" class="px-4 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-[0.1em] text-ink-muted dark:text-night-muted">
+          {{ row['role'] if row['role'] else 'No Position Set' }}
+        </td>
+      </tr>
+      {% set ns.prev_role = row['role'] %}
+      {% endif %}
       <tr class="transition-colors hover:bg-paper dark:hover:bg-graphite-700/50">
         <td class="px-4 py-3 align-middle text-sm font-medium text-ink dark:text-night">{{ row['ingame_name'] }}</td>
         <td class="px-4 py-3 align-middle font-mono text-sm text-ink dark:text-night">{{ row['cid'] }}</td>

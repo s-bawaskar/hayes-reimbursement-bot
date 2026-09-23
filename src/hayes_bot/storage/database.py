@@ -55,6 +55,11 @@ TOW_TRUCK_MODELS: tuple[str, ...] = (
 # it for that specific (period, staff member) row.
 DEFAULT_WEEKLY_COMMISSION_CENTS = 1_500_000  # $15,000
 
+# These ranks run the shop rather than work the floor, so they don't owe a
+# weekly commission -- a due generated for one of them is $0 and marked paid
+# automatically, rather than showing as an outstanding debt to collect.
+COMMISSION_EXEMPT_ROLES: tuple[str, ...] = ("Manager", "Boss", "Sarkaar")
+
 
 class ReceiptStore:
     """Persistence boundary; callers provide already parsed and calculated data."""
@@ -1441,28 +1446,44 @@ class ReceiptStore:
     def ensure_commission_payments_for_period(
         self, period_id: int, *, amount_due_cents: int
     ) -> None:
-        """Create this week's commission due (unpaid, default amount) for every
-        approved staff member who doesn't already have one for `period_id`.
+        """Create this week's commission due for every approved staff member
+        who doesn't already have one for `period_id`.
 
         Idempotent via `commission_payments`' UNIQUE(period_id, discord_id) --
         safe to call on every page view. Only touches currently-approved
         profiles; a profile approved partway through a week gets picked up the
         next time this runs, and a since-disabled profile's past rows are left
         alone (still a real historical record of what they owed).
+
+        A profile whose role is in `COMMISSION_EXEMPT_ROLES` (Manager/Boss/
+        Sarkaar) gets a $0 due that's already marked paid -- they run the
+        shop rather than work the floor, so there's nothing to collect and
+        nothing that should ever show as outstanding for them.
         """
         now = datetime.now().astimezone().isoformat()
         with self._transaction() as connection:
             profiles = connection.execute(
-                "SELECT discord_id FROM profiles WHERE status = 'approved'"
+                "SELECT discord_id, role FROM profiles WHERE status = 'approved'"
             ).fetchall()
             for profile in profiles:
+                exempt = profile["role"] in COMMISSION_EXEMPT_ROLES
                 connection.execute(
                     """
                     INSERT OR IGNORE INTO commission_payments (
-                        period_id, discord_id, amount_due_cents, paid, created_at, updated_at
-                    ) VALUES (?, ?, ?, 0, ?, ?)
+                        period_id, discord_id, amount_due_cents, paid, paid_at,
+                        marked_by, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                     """,
-                    (period_id, profile["discord_id"], amount_due_cents, now, now),
+                    (
+                        period_id,
+                        profile["discord_id"],
+                        0 if exempt else amount_due_cents,
+                        1 if exempt else 0,
+                        now if exempt else None,
+                        "system" if exempt else None,
+                        now,
+                        now,
+                    ),
                 )
 
     def list_commission_payments(
@@ -1478,16 +1499,28 @@ class ReceiptStore:
             )
             params.extend([like, like, like])
         where = " AND ".join(clauses)
-        return self._connection.execute(
+        rows = self._connection.execute(
             f"""
             SELECT commission_payments.*, profiles.ingame_name, profiles.cid, profiles.role
             FROM commission_payments
             JOIN profiles ON profiles.discord_id = commission_payments.discord_id
             WHERE {where}
-            ORDER BY profiles.ingame_name COLLATE NOCASE
             """,
             params,
         ).fetchall()
+        # Paid dues float to the top (Manager/Boss/Sarkaar's auto-paid $0 dues
+        # land there too), then grouped by rank highest-to-lowest within each
+        # paid/unpaid bucket, matching the hierarchy staff have always used --
+        # not something a plain SQL ORDER BY can express, since rank comes
+        # from PROFILE_ROLES' position, not an alphabetical/numeric column.
+        return sorted(
+            rows,
+            key=lambda row: (
+                0 if row["paid"] else 1,
+                -profile_role_rank(row["role"]),
+                row["ingame_name"].lower(),
+            ),
+        )
 
     def get_commission_payment(self, commission_id: int) -> sqlite3.Row | None:
         return self._connection.execute(
