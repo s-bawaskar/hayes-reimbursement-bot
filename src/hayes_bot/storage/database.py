@@ -388,15 +388,18 @@ class ReceiptStore:
         return bool(row["has_unpaid"])
 
     def delete_profile(self, discord_id: str, *, actor_id: str) -> None:
-        """Permanently remove a profile, cascading its tow truck and
-        commission rows with it.
+        """Permanently remove a profile and every other row tied to it.
 
-        Does not touch receipts/payouts themselves (no FK forces that, and
-        erasing the money trail isn't the point) -- only the profile row and
-        its tow truck/commission rows are removed. Any unresolved state at
-        the time of deletion (receipt history, an active tow truck, unpaid
-        commission dues) is recorded in the audit details so it's not
-        silently lost.
+        This wipes the full history -- receipts, their receipt_versions,
+        payouts, tow truck assignments, and commission dues -- for this
+        `discord_id`, not just the profile row. `audit_events` rows are kept
+        (both ones this person authored and ones referencing one of their
+        now-deleted receipts, with `receipt_id` cleared on those so the
+        now-dangling foreign key doesn't block the receipt delete): the
+        audit log stays a record of what happened even after the underlying
+        data is gone, rather than being rewritten by the deletion itself.
+        What was wiped is summarized in this call's own audit entry so the
+        deletion remains traceable there.
         """
         now = datetime.now().astimezone().isoformat()
         with self._transaction() as connection:
@@ -405,12 +408,36 @@ class ReceiptStore:
             ).fetchone()
             if profile is None:
                 raise ValueError("Profile not found")
-            has_history = connection.execute(
-                "SELECT EXISTS(SELECT 1 FROM receipts WHERE author_id = ?) AS has_history",
-                (discord_id,),
-            ).fetchone()["has_history"]
             has_truck = self.has_active_tow_truck(discord_id)
             has_unpaid = self.has_unpaid_commission_dues(discord_id)
+            receipt_ids = [
+                row["id"]
+                for row in connection.execute(
+                    "SELECT id FROM receipts WHERE author_id = ?", (discord_id,)
+                ).fetchall()
+            ]
+            receipt_versions_deleted = 0
+            if receipt_ids:
+                placeholders = ",".join("?" for _ in receipt_ids)
+                receipt_versions_deleted = connection.execute(
+                    f"DELETE FROM receipt_versions WHERE receipt_id IN ({placeholders})",
+                    receipt_ids,
+                ).rowcount
+                # audit_events.receipt_id is a foreign key into receipts -- the
+                # rows themselves stay (that's the "leave the audit log alone"
+                # part), but the reference has to be cleared first or deleting
+                # the receipt underneath it violates the FK constraint.
+                connection.execute(
+                    f"UPDATE audit_events SET receipt_id = NULL "
+                    f"WHERE receipt_id IN ({placeholders})",
+                    receipt_ids,
+                )
+            receipts_deleted = connection.execute(
+                "DELETE FROM receipts WHERE author_id = ?", (discord_id,)
+            ).rowcount
+            payouts_deleted = connection.execute(
+                "DELETE FROM payouts WHERE author_id = ?", (discord_id,)
+            ).rowcount
             connection.execute(
                 "DELETE FROM commission_payments WHERE discord_id = ?", (discord_id,)
             )
@@ -420,7 +447,9 @@ class ReceiptStore:
                 "discord_id": discord_id,
                 "ingame_name": profile["ingame_name"],
                 "cid": profile["cid"],
-                "had_receipt_history": bool(has_history),
+                "receipts_deleted": receipts_deleted,
+                "receipt_versions_deleted": receipt_versions_deleted,
+                "payouts_deleted": payouts_deleted,
                 "had_active_tow_truck": bool(has_truck),
                 "had_unpaid_commission_dues": bool(has_unpaid),
             }

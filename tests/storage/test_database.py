@@ -913,7 +913,7 @@ def test_delete_profile_cascades_settled_commission_history_once_clear(tmp_path)
     store.close()
 
 
-def test_delete_profile_removes_a_profile_with_receipt_history(tmp_path) -> None:
+def test_delete_profile_cascades_receipt_history(tmp_path) -> None:
     store = ReceiptStore(tmp_path / "hayes.sqlite3")
     store.create_profile(
         "user-1", username="Sarkaar", ingame_name="Dmitri Sarkaar", cid="2501", status="approved"
@@ -930,9 +930,37 @@ def test_delete_profile_removes_a_profile_with_receipt_history(tmp_path) -> None
     store.delete_profile("user-1", actor_id="boss-1")
 
     assert store.get_profile("user-1") is None
-    # The receipt itself isn't touched by the delete -- only the profile and
-    # its tow truck/commission rows go.
-    assert store.get_receipt_by_id(1) is not None
+    # The receipt (and its receipt_versions) go with the profile -- deletion
+    # wipes this person's whole history, not just their Staff Management row.
+    assert store.get_receipt_by_id(1) is None
+    assert (
+        store._connection.execute(
+            "SELECT COUNT(*) FROM receipt_versions WHERE receipt_id = 1"
+        ).fetchone()[0]
+        == 0
+    )
+    store.close()
+
+
+def test_delete_profile_cascades_a_payout(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    store.create_profile(
+        "user-1", username="Sarkaar", ingame_name="Dmitri Sarkaar", cid="2501", status="approved"
+    )
+    period_id = store.create_period("2026-09-14", "2026-09-20")
+    store.save_web_receipt(
+        author_id="user-1",
+        submitted_at="2026-09-16T12:00:00+05:30",
+        content="Repairs: Door x1 -100%",
+        period_id=period_id,
+        parsed=parsed_receipt(RepairLine(RepairType.DOOR)),
+    )
+    store.record_payout("user-1", actor_id="boss-1")
+
+    store.delete_profile("user-1", actor_id="boss-1")
+
+    assert store.get_profile("user-1") is None
+    assert store.list_payouts("user-1") == []
     store.close()
 
 
@@ -971,7 +999,8 @@ def test_delete_profile_audits_what_was_outstanding_when_deleted(tmp_path) -> No
         "WHERE event_type = 'profile_deleted' ORDER BY id DESC LIMIT 1"
     ).fetchone()
     details = audit["details_json"]
-    assert '"had_receipt_history": true' in details
+    assert '"receipts_deleted": 1' in details
+    assert '"receipt_versions_deleted": 1' in details
     assert '"had_active_tow_truck": true' in details
     assert '"had_unpaid_commission_dues": true' in details
     store.close()
