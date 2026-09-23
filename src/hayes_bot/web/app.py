@@ -606,6 +606,31 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
         flash(f"Undid payout for {_display_name_for(discord_id)}.")
         return redirect(url_for("admin_submitter", discord_id=discord_id))
 
+    @app.get("/dashboard")
+    @require_login
+    @require_staff_access
+    def management_dashboard():
+        week_window = period_for_timestamp(datetime.now().astimezone(IST))
+        period_totals = store.payout_totals_by_author(since=week_window.starts_at.isoformat())
+        all_time_totals = store.payout_totals_by_author()
+        period_top = period_totals[0] if period_totals else None
+        all_time_top = all_time_totals[0] if all_time_totals else None
+
+        stats = {
+            "active_staff": len(store.list_employee_records(status="Active")),
+            "period_paid_cents": sum(row["total_cents"] for row in period_totals),
+            "all_time_paid_cents": sum(row["total_cents"] for row in all_time_totals),
+            "period_top_name": _display_name_for(period_top["author_id"]) if period_top else None,
+            "period_top_cents": period_top["total_cents"] if period_top else 0,
+            "all_time_top_name": (
+                _display_name_for(all_time_top["author_id"]) if all_time_top else None
+            ),
+            "all_time_top_cents": all_time_top["total_cents"] if all_time_top else 0,
+            "pending_commission_cents": store.pending_commission_total_cents(),
+            "open_tickets": len(store.registered_channel_ids()),
+        }
+        return render_template("dashboard.html", stats=stats, week_window=week_window)
+
     @app.get("/staff")
     @require_login
     @require_staff_access

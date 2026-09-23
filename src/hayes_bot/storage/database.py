@@ -826,6 +826,34 @@ class ReceiptStore:
         assert row is not None
         return int(row["total"])
 
+    def payout_totals_by_author(self, *, since: str | None = None) -> list[sqlite3.Row]:
+        """Every author's summed payouts (`author_id`, `total_cents`), highest first.
+
+        The cross-author counterpart to `paid_total_cents` -- used by the
+        management dashboard for period/all-time totals and the top-earner
+        stat. `since` is an ISO-8601 timestamp restricting to payouts with
+        `paid_at >= since`; omit it for all-time.
+        """
+        if since is not None:
+            return self._connection.execute(
+                """
+                SELECT author_id, COALESCE(SUM(total_cents), 0) AS total_cents
+                FROM payouts
+                WHERE paid_at >= ?
+                GROUP BY author_id
+                ORDER BY total_cents DESC
+                """,
+                (since,),
+            ).fetchall()
+        return self._connection.execute(
+            """
+            SELECT author_id, COALESCE(SUM(total_cents), 0) AS total_cents
+            FROM payouts
+            GROUP BY author_id
+            ORDER BY total_cents DESC
+            """
+        ).fetchall()
+
     def record_payout(self, author_id: str, actor_id: str, *, note: str = "") -> int:
         """Mark every currently-unpaid approved receipt for `author_id` as paid.
 
@@ -1554,6 +1582,15 @@ class ReceiptStore:
                 row["ingame_name"].lower(),
             ),
         )
+
+    def pending_commission_total_cents(self) -> int:
+        """All-time sum of unpaid commission dues, across every period."""
+        row = self._connection.execute(
+            "SELECT COALESCE(SUM(amount_due_cents), 0) AS total FROM commission_payments "
+            "WHERE paid = 0"
+        ).fetchone()
+        assert row is not None
+        return int(row["total"])
 
     def get_commission_payment(self, commission_id: int) -> sqlite3.Row | None:
         return self._connection.execute(
