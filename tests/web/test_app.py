@@ -1701,3 +1701,210 @@ def test_employee_record_delete_requires_root(tmp_path) -> None:
     assert response.status_code == 200
     assert store.get_employee_record(record_id) is None
     store.close()
+
+
+def _make_manager_and_boss(store: ReceiptStore) -> None:
+    approve_profile(store, "manager-1", username="mgr-disc", ingame_name="A Manager")
+    store.set_profile_role("manager-1", "Manager", actor_id="admin-1")
+    approve_profile(store, "boss-1", username="boss-disc", ingame_name="A Boss")
+    store.set_profile_role("boss-1", "Boss", actor_id="admin-1")
+
+
+def test_manager_tow_truck_create_queues_for_approval_instead_of_applying(tmp_path) -> None:
+    store = make_store(tmp_path)
+    _make_manager_and_boss(store)
+    approve_profile(store, "employee-1", username="emp-disc", ingame_name="An Employee")
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="manager-1")
+
+    response = client.post(
+        "/tow-trucks",
+        data={
+            "discord_id": "employee-1",
+            "deposit_amount": "150.00",
+            "paid_status": "unpaid",
+            "date_assigned": "2026-09-20",
+            "truck_model": "MLT Flatbed Tow Truck",
+            "truck_number": "TOW-1",
+        },
+        follow_redirects=True,
+    )
+
+    assert response.status_code == 200
+    assert store.list_tow_trucks() == []
+    pending = store.list_pending_changes("tow_truck")
+    assert len(pending) == 1
+    assert pending[0]["action"] == "create"
+    assert pending[0]["requested_by"] == "manager-1"
+    assert b"Waiting for Approval" in response.data
+    store.close()
+
+
+def test_boss_approving_a_pending_tow_truck_create_applies_it(tmp_path) -> None:
+    store = make_store(tmp_path)
+    _make_manager_and_boss(store)
+    approve_profile(store, "employee-1", username="emp-disc", ingame_name="An Employee")
+    pending_id = store.create_pending_change(
+        area="tow_truck",
+        action="create",
+        target_id=None,
+        payload={
+            "discord_id": "employee-1",
+            "deposit_cents": 15000,
+            "paid": False,
+            "date_assigned": "2026-09-20",
+            "truck_model": "MLT Flatbed Tow Truck",
+            "truck_number": "TOW-1",
+        },
+        summary="Add tow truck assignment for An Employee",
+        requested_by="manager-1",
+    )
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="boss-1")
+
+    response = client.post(f"/pending-changes/{pending_id}/approve", follow_redirects=True)
+
+    assert response.status_code == 200
+    trucks = store.list_tow_trucks()
+    assert len(trucks) == 1
+    assert trucks[0]["discord_id"] == "employee-1"
+    assert store.get_pending_change(pending_id)["status"] == "approved"
+    store.close()
+
+
+def test_manager_cannot_approve_or_reject_pending_changes(tmp_path) -> None:
+    store = make_store(tmp_path)
+    _make_manager_and_boss(store)
+    pending_id = store.create_pending_change(
+        area="tow_truck",
+        action="create",
+        target_id=None,
+        payload={
+            "discord_id": "manager-1",
+            "deposit_cents": 15000,
+            "paid": False,
+            "date_assigned": "2026-09-20",
+            "truck_model": "MLT Flatbed Tow Truck",
+            "truck_number": "TOW-1",
+        },
+        summary="Add tow truck assignment for A Manager",
+        requested_by="manager-1",
+    )
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="manager-1")
+
+    response = client.post(f"/pending-changes/{pending_id}/approve")
+
+    assert response.status_code == 403
+    assert store.get_pending_change(pending_id)["status"] == "pending"
+    store.close()
+
+
+def test_boss_own_tow_truck_edit_applies_immediately(tmp_path) -> None:
+    store = make_store(tmp_path)
+    _make_manager_and_boss(store)
+    approve_profile(store, "employee-1", username="emp-disc", ingame_name="An Employee")
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="boss-1")
+
+    response = client.post(
+        "/tow-trucks",
+        data={
+            "discord_id": "employee-1",
+            "deposit_amount": "150.00",
+            "paid_status": "unpaid",
+            "date_assigned": "2026-09-20",
+            "truck_model": "MLT Flatbed Tow Truck",
+            "truck_number": "TOW-1",
+        },
+        follow_redirects=True,
+    )
+
+    assert response.status_code == 200
+    assert len(store.list_tow_trucks()) == 1
+    assert store.list_pending_changes("tow_truck") == []
+    store.close()
+
+
+def test_manager_commission_toggle_paid_queues_for_approval(tmp_path) -> None:
+    store = make_store(tmp_path)
+    _make_manager_and_boss(store)
+    approve_profile(store, "employee-1", username="emp-disc", ingame_name="An Employee")
+    period_id = store.create_period("2026-09-14", "2026-09-20")
+    store.ensure_commission_payments_for_period(period_id, amount_due_cents=150000)
+    due = store.list_commission_payments(period_id, search="An Employee")[0]
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="manager-1")
+
+    response = client.post(
+        f"/commissions/{due['id']}/toggle-paid",
+        data={"week": "2026-09-14"},
+        follow_redirects=True,
+    )
+
+    assert response.status_code == 200
+    unchanged = store.get_commission_payment(due["id"])
+    assert unchanged["paid"] == 0
+    pending = store.list_pending_changes("commission")
+    assert len(pending) == 1
+    assert pending[0]["action"] == "toggle_paid"
+    store.close()
+
+
+def test_boss_rejecting_a_pending_commission_change_leaves_it_unpaid(tmp_path) -> None:
+    store = make_store(tmp_path)
+    _make_manager_and_boss(store)
+    approve_profile(store, "employee-1", username="emp-disc", ingame_name="An Employee")
+    period_id = store.create_period("2026-09-14", "2026-09-20")
+    store.ensure_commission_payments_for_period(period_id, amount_due_cents=150000)
+    due = store.list_commission_payments(period_id, search="An Employee")[0]
+    pending_id = store.create_pending_change(
+        area="commission",
+        action="toggle_paid",
+        target_id=due["id"],
+        payload={"paid": True},
+        summary="Mark An Employee's commission as paid",
+        requested_by="manager-1",
+    )
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="boss-1")
+
+    response = client.post(
+        f"/pending-changes/{pending_id}/reject",
+        data={"week": "2026-09-14"},
+        follow_redirects=True,
+    )
+
+    assert response.status_code == 200
+    assert store.get_commission_payment(due["id"])["paid"] == 0
+    assert store.get_pending_change(pending_id)["status"] == "rejected"
+    store.close()
+
+
+def test_manager_second_conflicting_commission_request_is_blocked(tmp_path) -> None:
+    store = make_store(tmp_path)
+    _make_manager_and_boss(store)
+    approve_profile(store, "employee-1", username="emp-disc", ingame_name="An Employee")
+    period_id = store.create_period("2026-09-14", "2026-09-20")
+    store.ensure_commission_payments_for_period(period_id, amount_due_cents=150000)
+    due = store.list_commission_payments(period_id, search="An Employee")[0]
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="manager-1")
+    client.post(f"/commissions/{due['id']}/toggle-paid", data={"week": "2026-09-14"})
+
+    response = client.post(
+        f"/commissions/{due['id']}/fine",
+        data={"week": "2026-09-14", "decision": "impose"},
+        follow_redirects=True,
+    )
+
+    assert response.status_code == 200
+    assert len(store.list_pending_changes("commission")) == 1
+    store.close()

@@ -57,6 +57,7 @@ from hayes_bot.workflow import IST, PeriodWindow, period_for_timestamp
 
 _SARKAAR_RANK = profile_role_rank("Sarkaar")
 _MANAGER_RANK = profile_role_rank("Manager")
+_BOSS_RANK = profile_role_rank("Boss")
 
 
 def _parse_dollars_to_cents(value: str, *, field_label: str = "Amount") -> int:
@@ -269,6 +270,33 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
             return view(*args, **kwargs)
 
         return wrapped
+
+    def require_boss_or_root(view: Callable) -> Callable:
+        """Reject with 403 unless the logged-in user is a Boss or the
+        hardcoded Sarkaar admin -- gates approving/rejecting a Manager's
+        pending Commission/Tow Truck change. A Manager can reach the pages
+        `require_staff_access` gates, but never the approval itself; this is
+        that stricter floor, one step below `require_root`. Must run after
+        `require_login`.
+        """
+
+        @wraps(view)
+        def wrapped(*args: object, **kwargs: object):
+            user = _session_user()
+            assert user is not None, "require_boss_or_root must run after require_login"
+            is_root, rank = _actor_rank(settings, store, user.discord_id)
+            if not is_root and rank < _BOSS_RANK:
+                return ("Only a Boss or the Sarkaar admin can approve changes.", 403)
+            return view(*args, **kwargs)
+
+        return wrapped
+
+    def _needs_approval(discord_id: str) -> bool:
+        """Whether a Commission/Tow Truck edit by this account must queue
+        for approval instead of applying immediately -- true for a Manager,
+        false for a Boss or the hardcoded Sarkaar admin."""
+        is_root, rank = _actor_rank(settings, store, discord_id)
+        return not is_root and rank < _BOSS_RANK
 
     @app.get("/healthz")
     def healthz():
@@ -768,6 +796,8 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
     @require_login
     @require_staff_access
     def tow_truck_management():
+        user = _session_user()
+        assert user is not None
         search = request.args.get("q", "").strip() or None
         rows = store.list_tow_trucks(search=search)
         assigned_ids = store.tow_truck_assigned_discord_ids()
@@ -776,12 +806,27 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
             for profile in store.list_profiles(status="approved")
             if profile["discord_id"] not in assigned_ids
         ]
+        is_root, rank = _actor_rank(settings, store, user.discord_id)
+        pending = store.list_pending_changes("tow_truck")
+        pending_by_target = {p["target_id"]: p for p in pending if p["action"] == "update"}
+        pending_creates = [
+            {
+                "pending": p,
+                "payload": json.loads(p["payload_json"]),
+                "assignee_name": _display_name_for(json.loads(p["payload_json"])["discord_id"]),
+            }
+            for p in pending
+            if p["action"] == "create"
+        ]
         return render_template(
             "tow_trucks.html",
             rows=rows,
             search=search or "",
             assignable_profiles=assignable_profiles,
             truck_models=TOW_TRUCK_MODELS,
+            pending_by_target=pending_by_target,
+            pending_creates=pending_creates,
+            can_approve_changes=is_root or rank >= _BOSS_RANK,
         )
 
     @app.post("/tow-trucks")
@@ -798,15 +843,26 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
             deposit_cents = _parse_dollars_to_cents(
                 request.form.get("deposit_amount", ""), field_label="Deposit amount"
             )
-            store.create_tow_truck(
-                discord_id=discord_id,
-                deposit_cents=deposit_cents,
-                paid=request.form.get("paid_status") == "paid",
-                date_assigned=request.form.get("date_assigned", ""),
-                truck_model=request.form.get("truck_model", ""),
-                truck_number=request.form.get("truck_number", ""),
-                actor_id=user.discord_id,
-            )
+            payload = {
+                "discord_id": discord_id,
+                "deposit_cents": deposit_cents,
+                "paid": request.form.get("paid_status") == "paid",
+                "date_assigned": request.form.get("date_assigned", ""),
+                "truck_model": request.form.get("truck_model", ""),
+                "truck_number": request.form.get("truck_number", ""),
+            }
+            if _needs_approval(user.discord_id):
+                store.create_pending_change(
+                    area="tow_truck",
+                    action="create",
+                    target_id=None,
+                    payload=payload,
+                    summary=f"Add tow truck assignment for {_display_name_for(discord_id)}",
+                    requested_by=user.discord_id,
+                )
+                flash("Submitted for approval.")
+                return redirect(url_for("tow_truck_management"))
+            store.create_tow_truck(actor_id=user.discord_id, **payload)
         except ValueError as error:
             flash(str(error))
             return redirect(url_for("tow_truck_management"))
@@ -820,21 +876,38 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
     def tow_truck_update(tow_truck_id: int):
         user = _session_user()
         assert user is not None
-        if store.get_tow_truck(tow_truck_id) is None:
+        existing = store.get_tow_truck(tow_truck_id)
+        if existing is None:
             return ("Tow truck assignment not found.", 404)
         try:
             deposit_cents = _parse_dollars_to_cents(
                 request.form.get("deposit_amount", ""), field_label="Deposit amount"
             )
-            store.update_tow_truck(
-                tow_truck_id,
-                deposit_cents=deposit_cents,
-                paid=request.form.get("paid_status") == "paid",
-                date_assigned=request.form.get("date_assigned", ""),
-                truck_model=request.form.get("truck_model", ""),
-                truck_number=request.form.get("truck_number", ""),
-                actor_id=user.discord_id,
-            )
+            payload = {
+                "deposit_cents": deposit_cents,
+                "paid": request.form.get("paid_status") == "paid",
+                "date_assigned": request.form.get("date_assigned", ""),
+                "truck_model": request.form.get("truck_model", ""),
+                "truck_number": request.form.get("truck_number", ""),
+            }
+            if _needs_approval(user.discord_id):
+                if store.pending_change_for_target("tow_truck", tow_truck_id) is not None:
+                    flash("This assignment already has a change waiting for approval.")
+                    return redirect(url_for("tow_truck_management"))
+                store.create_pending_change(
+                    area="tow_truck",
+                    action="update",
+                    target_id=tow_truck_id,
+                    payload=payload,
+                    summary=(
+                        "Update tow truck assignment for "
+                        f"{_display_name_for(existing['discord_id'])}"
+                    ),
+                    requested_by=user.discord_id,
+                )
+                flash("Submitted for approval.")
+                return redirect(url_for("tow_truck_management"))
+            store.update_tow_truck(tow_truck_id, actor_id=user.discord_id, **payload)
         except ValueError as error:
             flash(str(error))
             return redirect(url_for("tow_truck_management"))
@@ -883,6 +956,10 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
         unpaid_mentions = "\n".join(
             f"<@{row['discord_id']}>" for row in rows if not row["paid"]
         )
+        is_root, rank = _actor_rank(settings, store, user.discord_id)
+        pending_by_target = {
+            p["target_id"]: p for p in store.list_pending_changes("commission")
+        }
         return render_template(
             "commissions.html",
             rows=rows,
@@ -901,6 +978,8 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
             total_due_cents=total_due_cents,
             total_collected_cents=total_collected_cents,
             total_remaining_cents=total_remaining_cents,
+            pending_by_target=pending_by_target,
+            can_approve_changes=is_root or rank >= _BOSS_RANK,
         )
 
     @app.post("/commissions/<int:commission_id>/toggle-paid")
@@ -912,15 +991,32 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
         row = store.get_commission_payment(commission_id)
         if row is None:
             return ("Commission due not found.", 404)
+        new_paid = not bool(row["paid"])
+        if _needs_approval(user.discord_id):
+            if store.pending_change_for_target("commission", commission_id) is not None:
+                flash("This commission due already has a change waiting for approval.")
+                return redirect(
+                    url_for("commission_management", week=request.form.get("week", ""))
+                )
+            store.create_pending_change(
+                area="commission",
+                action="toggle_paid",
+                target_id=commission_id,
+                payload={"paid": new_paid},
+                summary=(
+                    f"Mark {row['ingame_name']}'s commission as "
+                    f"{'paid' if new_paid else 'unpaid'}"
+                ),
+                requested_by=user.discord_id,
+            )
+            flash("Submitted for approval.")
+            return redirect(url_for("commission_management", week=request.form.get("week", "")))
         try:
-            store.set_commission_paid(commission_id, not bool(row["paid"]), actor_id=user.discord_id)
+            store.set_commission_paid(commission_id, new_paid, actor_id=user.discord_id)
         except ValueError as error:
             return (str(error), 400)
 
-        flash(
-            f"Marked {row['ingame_name']}'s commission as "
-            f"{'unpaid' if row['paid'] else 'paid'}."
-        )
+        flash(f"Marked {row['ingame_name']}'s commission as {'paid' if new_paid else 'unpaid'}.")
         return redirect(url_for("commission_management", week=request.form.get("week", "")))
 
     @app.post("/commissions/<int:commission_id>/fine")
@@ -935,6 +1031,26 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
         decision = request.form.get("decision", "")
         if decision not in ("impose", "waive"):
             return ("Invalid fine decision.", 400)
+        if _needs_approval(user.discord_id):
+            if store.pending_change_for_target("commission", commission_id) is not None:
+                flash("This commission due already has a change waiting for approval.")
+                return redirect(
+                    url_for("commission_management", week=request.form.get("week", ""))
+                )
+            store.create_pending_change(
+                area="commission",
+                action="fine",
+                target_id=commission_id,
+                payload={"decision": decision},
+                summary=(
+                    f"Impose a fine on {row['ingame_name']}"
+                    if decision == "impose"
+                    else f"Waive {row['ingame_name']}'s fine"
+                ),
+                requested_by=user.discord_id,
+            )
+            flash("Submitted for approval.")
+            return redirect(url_for("commission_management", week=request.form.get("week", "")))
         store.set_commission_fine(commission_id, decision == "impose", actor_id=user.discord_id)
 
         flash(
@@ -950,12 +1066,34 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
     def commission_update(commission_id: int):
         user = _session_user()
         assert user is not None
-        if store.get_commission_payment(commission_id) is None:
+        row = store.get_commission_payment(commission_id)
+        if row is None:
             return ("Commission due not found.", 404)
         try:
             amount_cents = _parse_dollars_to_cents(
                 request.form.get("amount_due", ""), field_label="Amount due"
             )
+            if _needs_approval(user.discord_id):
+                if store.pending_change_for_target("commission", commission_id) is not None:
+                    flash("This commission due already has a change waiting for approval.")
+                    return redirect(
+                        url_for("commission_management", week=request.form.get("week", ""))
+                    )
+                store.create_pending_change(
+                    area="commission",
+                    action="update",
+                    target_id=commission_id,
+                    payload={"amount_cents": amount_cents},
+                    summary=(
+                        f"Update {row['ingame_name']}'s commission due to "
+                        f"${amount_cents / 100:.2f}"
+                    ),
+                    requested_by=user.discord_id,
+                )
+                flash("Submitted for approval.")
+                return redirect(
+                    url_for("commission_management", week=request.form.get("week", ""))
+                )
             store.update_commission_amount(commission_id, amount_cents, actor_id=user.discord_id)
         except ValueError as error:
             flash(str(error))
@@ -977,6 +1115,69 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
 
         flash("Commission due deleted.")
         return redirect(url_for("commission_management", week=request.form.get("week", "")))
+
+    def _apply_pending_change(pending: sqlite3.Row, *, actor_id: str) -> None:
+        """Perform the mutation a pending change describes, via the same
+        store methods a Boss/Sarkaar's own immediate edit uses."""
+        payload = json.loads(pending["payload_json"])
+        if pending["area"] == "tow_truck":
+            if pending["action"] == "create":
+                store.create_tow_truck(actor_id=actor_id, **payload)
+            elif pending["action"] == "update":
+                store.update_tow_truck(pending["target_id"], actor_id=actor_id, **payload)
+        elif pending["area"] == "commission":
+            if pending["action"] == "toggle_paid":
+                store.set_commission_paid(pending["target_id"], payload["paid"], actor_id=actor_id)
+            elif pending["action"] == "fine":
+                store.set_commission_fine(
+                    pending["target_id"], payload["decision"] == "impose", actor_id=actor_id
+                )
+            elif pending["action"] == "update":
+                store.update_commission_amount(
+                    pending["target_id"], payload["amount_cents"], actor_id=actor_id
+                )
+
+    def _redirect_for_pending(pending: sqlite3.Row):
+        if pending["area"] == "tow_truck":
+            return redirect(url_for("tow_truck_management"))
+        return redirect(url_for("commission_management", week=request.form.get("week", "")))
+
+    @app.post("/pending-changes/<int:pending_id>/approve")
+    @require_login
+    @require_boss_or_root
+    def pending_change_approve(pending_id: int):
+        user = _session_user()
+        assert user is not None
+        pending = store.get_pending_change(pending_id)
+        if pending is None:
+            return ("Pending change not found.", 404)
+        if pending["status"] != "pending":
+            flash("This change has already been resolved.")
+            return _redirect_for_pending(pending)
+        try:
+            _apply_pending_change(pending, actor_id=user.discord_id)
+        except ValueError as error:
+            flash(str(error))
+            return _redirect_for_pending(pending)
+        store.resolve_pending_change(pending_id, approved=True, actor_id=user.discord_id)
+        flash(f"Approved: {pending['summary']}.")
+        return _redirect_for_pending(pending)
+
+    @app.post("/pending-changes/<int:pending_id>/reject")
+    @require_login
+    @require_boss_or_root
+    def pending_change_reject(pending_id: int):
+        user = _session_user()
+        assert user is not None
+        pending = store.get_pending_change(pending_id)
+        if pending is None:
+            return ("Pending change not found.", 404)
+        if pending["status"] != "pending":
+            flash("This change has already been resolved.")
+            return _redirect_for_pending(pending)
+        store.resolve_pending_change(pending_id, approved=False, actor_id=user.discord_id)
+        flash(f"Rejected: {pending['summary']}.")
+        return _redirect_for_pending(pending)
 
     @app.get("/employees")
     @require_login

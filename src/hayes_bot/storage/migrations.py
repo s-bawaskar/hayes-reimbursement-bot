@@ -437,6 +437,25 @@ CREATE INDEX IF NOT EXISTS idx_employee_records_status ON employee_records(statu
 CREATE INDEX IF NOT EXISTS idx_employee_records_character_id ON employee_records(character_id);
 """
 
+_PENDING_CHANGES_SCHEMA = """
+CREATE TABLE IF NOT EXISTS pending_changes (
+    id INTEGER PRIMARY KEY,
+    area TEXT NOT NULL,
+    action TEXT NOT NULL,
+    target_id INTEGER,
+    payload_json TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    requested_by TEXT NOT NULL,
+    requested_at TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    resolved_by TEXT,
+    resolved_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_pending_changes_area_target
+    ON pending_changes(area, target_id, status);
+"""
+
 
 def _apply_employee_records_table(connection: sqlite3.Connection) -> None:
     """Add the HR roster: who's joined, left, resigned, been fired or
@@ -472,6 +491,17 @@ def _apply_employee_records_noc_status_column(connection: sqlite3.Connection) ->
     )
 
 
+def _apply_pending_changes_table(connection: sqlite3.Connection) -> None:
+    """Add the approval queue for Manager-initiated Commission/Tow Truck edits.
+
+    A Manager's change to Commissions or Tow Trucks no longer applies right
+    away -- it's stored here instead, and only takes effect once a Boss or
+    the hardcoded Sarkaar admin approves it. Boss/Sarkaar's own changes to
+    those pages still apply immediately and never go through this table.
+    """
+    _execute_script_in_transaction(connection, _PENDING_CHANGES_SCHEMA)
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "baseline schema", _apply_baseline_schema),
     Migration(2, "decouple ticket from channel_id", _apply_ticket_decoupling),
@@ -501,6 +531,11 @@ MIGRATIONS: tuple[Migration, ...] = (
         13,
         "add three-state noc_status column to employee_records",
         _apply_employee_records_noc_status_column,
+    ),
+    Migration(
+        14,
+        "add pending_changes table for the Manager approval queue",
+        _apply_pending_changes_table,
     ),
 )
 

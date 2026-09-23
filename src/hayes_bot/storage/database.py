@@ -1933,6 +1933,133 @@ class ReceiptStore:
                 created_at=now,
             )
 
+    def create_pending_change(
+        self,
+        *,
+        area: str,
+        action: str,
+        target_id: int | None,
+        payload: dict[str, object],
+        summary: str,
+        requested_by: str,
+    ) -> int:
+        """Queue a Manager-initiated Commission/Tow Truck change for approval.
+
+        The underlying row is left untouched -- `payload` is only applied
+        once a Boss or the hardcoded Sarkaar admin approves it (see
+        `resolve_pending_change`). Logged as its own audit event so the
+        request itself is traceable even before anyone acts on it.
+        """
+        now = datetime.now().astimezone().isoformat()
+        with self._transaction() as connection:
+            cursor = connection.execute(
+                """
+                INSERT INTO pending_changes (
+                    area, action, target_id, payload_json, summary,
+                    requested_by, requested_at, status
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending')
+                """,
+                (
+                    area,
+                    action,
+                    target_id,
+                    json.dumps(payload, sort_keys=True),
+                    summary,
+                    requested_by,
+                    now,
+                ),
+            )
+            pending_id = int(cursor.lastrowid)
+            self._audit(
+                connection,
+                event_type="change_requested",
+                actor_id=requested_by,
+                receipt_id=None,
+                period_id=None,
+                details={
+                    "pending_change_id": pending_id,
+                    "area": area,
+                    "action": action,
+                    "target_id": target_id,
+                    "summary": summary,
+                },
+                created_at=now,
+            )
+            return pending_id
+
+    def get_pending_change(self, pending_id: int) -> sqlite3.Row | None:
+        return self._connection.execute(
+            "SELECT * FROM pending_changes WHERE id = ?", (pending_id,)
+        ).fetchone()
+
+    def pending_change_for_target(self, area: str, target_id: int) -> sqlite3.Row | None:
+        """The one open request for a specific row, if any.
+
+        Used both to show the "waiting for approval" badge on that row and
+        to stop a second, conflicting request from queuing on top of it.
+        """
+        return self._connection.execute(
+            """
+            SELECT * FROM pending_changes
+            WHERE area = ? AND target_id = ? AND status = 'pending'
+            ORDER BY id DESC LIMIT 1
+            """,
+            (area, target_id),
+        ).fetchone()
+
+    def list_pending_changes(self, area: str) -> list[sqlite3.Row]:
+        """Every open request for an area, oldest first.
+
+        Includes `action = 'create'` rows (`target_id IS NULL` -- there's no
+        existing row yet to attach a badge to).
+        """
+        return self._connection.execute(
+            "SELECT * FROM pending_changes WHERE area = ? AND status = 'pending' ORDER BY id",
+            (area,),
+        ).fetchall()
+
+    def resolve_pending_change(self, pending_id: int, *, approved: bool, actor_id: str) -> None:
+        """Mark a pending change approved or rejected.
+
+        Only ever updates `pending_changes` itself -- it never performs the
+        underlying mutation. Callers apply an approved change's
+        `payload_json` first, through the same store methods a Boss/Sarkaar's
+        own immediate edit would use, and only call this once that's
+        succeeded (so a failed apply leaves the request pending rather than
+        marked approved but never actually acted on).
+        """
+        now = datetime.now().astimezone().isoformat()
+        with self._transaction() as connection:
+            row = connection.execute(
+                "SELECT * FROM pending_changes WHERE id = ?", (pending_id,)
+            ).fetchone()
+            if row is None:
+                raise ValueError("Pending change not found")
+            if row["status"] != "pending":
+                raise ValueError("This change has already been resolved")
+            status = "approved" if approved else "rejected"
+            connection.execute(
+                "UPDATE pending_changes SET status = ?, resolved_by = ?, resolved_at = ? "
+                "WHERE id = ?",
+                (status, actor_id, now, pending_id),
+            )
+            self._audit(
+                connection,
+                event_type="change_approved" if approved else "change_rejected",
+                actor_id=actor_id,
+                receipt_id=None,
+                period_id=None,
+                details={
+                    "pending_change_id": pending_id,
+                    "area": row["area"],
+                    "action": row["action"],
+                    "target_id": row["target_id"],
+                    "summary": row["summary"],
+                    "requested_by": row["requested_by"],
+                },
+                created_at=now,
+            )
+
     def list_audit_events(self, *, limit: int, offset: int = 0) -> list[sqlite3.Row]:
         return self._connection.execute(
             "SELECT * FROM audit_events ORDER BY id DESC LIMIT ? OFFSET ?",
