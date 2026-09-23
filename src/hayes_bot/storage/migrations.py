@@ -399,6 +399,21 @@ class Migration:
     apply: Callable[[sqlite3.Connection], None]
 
 
+def _apply_commission_fine_columns(connection: sqlite3.Connection) -> None:
+    """Track whether a late commission due was fined.
+
+    Three-state, not a plain boolean: `fine_imposed` is NULL until an admin
+    actually decides (a due can sit "eligible for a fine" -- unpaid past the
+    end of its week -- without anyone having acted on it yet), then 0 (waived)
+    or 1 (imposed). Eligibility itself isn't stored -- it's just "unpaid and
+    this week has ended", computed at render time from columns that already
+    exist, not a fact that needs persisting.
+    """
+    connection.execute("ALTER TABLE commission_payments ADD COLUMN fine_imposed INTEGER")
+    connection.execute("ALTER TABLE commission_payments ADD COLUMN fine_decided_by TEXT")
+    connection.execute("ALTER TABLE commission_payments ADD COLUMN fine_decided_at TEXT")
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "baseline schema", _apply_baseline_schema),
     Migration(2, "decouple ticket from channel_id", _apply_ticket_decoupling),
@@ -412,6 +427,11 @@ MIGRATIONS: tuple[Migration, ...] = (
         9,
         "add commission_payments table for weekly commission dues",
         _apply_commission_payments_table,
+    ),
+    Migration(
+        10,
+        "add fine_imposed/fine_decided_by/fine_decided_at to commission_payments",
+        _apply_commission_fine_columns,
     ),
 )
 

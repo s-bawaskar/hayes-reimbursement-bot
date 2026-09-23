@@ -816,14 +816,19 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
         )
         search = request.args.get("q", "").strip() or None
         rows = store.list_commission_payments(period_id, search=search)
-        current_window = period_for_timestamp(datetime.now().astimezone(IST))
+        now_ist = datetime.now().astimezone(IST)
+        current_window = period_for_timestamp(now_ist)
         furthest_allowed = current_window.starts_on + timedelta(days=7)
+        unpaid_mentions = "\n".join(
+            f"<@{row['discord_id']}>" for row in rows if not row["paid"]
+        )
         return render_template(
             "commissions.html",
             rows=rows,
             week_start=window.starts_on,
             week_end=window.ends_on,
             week_value=window.starts_on.isoformat(),
+            today=now_ist.date(),
             prev_week=(window.starts_on - timedelta(days=7)).isoformat(),
             next_week=(window.starts_on + timedelta(days=7)).isoformat(),
             is_current_week=window.starts_on == current_window.starts_on,
@@ -831,6 +836,7 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
             is_furthest_week=window.starts_on >= furthest_allowed,
             search=search or "",
             default_amount_cents=DEFAULT_WEEKLY_COMMISSION_CENTS,
+            unpaid_mentions=unpaid_mentions,
         )
 
     @app.post("/commissions/<int:commission_id>/toggle-paid")
@@ -850,6 +856,27 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
         flash(
             f"Marked {row['ingame_name']}'s commission as "
             f"{'unpaid' if row['paid'] else 'paid'}."
+        )
+        return redirect(url_for("commission_management", week=request.form.get("week", "")))
+
+    @app.post("/commissions/<int:commission_id>/fine")
+    @require_login
+    @require_staff_access
+    def commission_set_fine(commission_id: int):
+        user = _session_user()
+        assert user is not None
+        row = store.get_commission_payment(commission_id)
+        if row is None:
+            return ("Commission due not found.", 404)
+        decision = request.form.get("decision", "")
+        if decision not in ("impose", "waive"):
+            return ("Invalid fine decision.", 400)
+        store.set_commission_fine(commission_id, decision == "impose", actor_id=user.discord_id)
+
+        flash(
+            f"Imposed a fine on {row['ingame_name']}."
+            if decision == "impose"
+            else f"Waived a fine for {row['ingame_name']}."
         )
         return redirect(url_for("commission_management", week=request.form.get("week", "")))
 

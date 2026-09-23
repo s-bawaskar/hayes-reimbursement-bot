@@ -55,6 +55,7 @@
         <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">DC ID</th>
         <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Position</th>
         <th class="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Amount Due</th>
+        <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Date Paid</th>
         <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Status</th>
         <th class="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Actions</th>
       </tr>
@@ -64,12 +65,14 @@
       {% for row in rows %}
       {% if row['role'] != ns.prev_role %}
       <tr class="bg-paper dark:bg-graphite-700/60">
-        <td colspan="7" class="px-4 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-[0.1em] text-ink-muted dark:text-night-muted">
+        <td colspan="8" class="px-4 py-1.5 font-mono text-[11px] font-semibold uppercase tracking-[0.1em] text-ink-muted dark:text-night-muted">
           {{ row['role'] if row['role'] else 'No Position Set' }}
         </td>
       </tr>
       {% set ns.prev_role = row['role'] %}
       {% endif %}
+      {# A due is fine-eligible once its week has ended and it's still unpaid -- computed here from columns that already exist, not stored. #}
+      {% set fine_eligible = (not row['paid']) and today >= week_end %}
       <tr class="transition-colors hover:bg-paper dark:hover:bg-graphite-700/50">
         <td class="px-4 py-3 align-middle text-sm font-medium text-ink dark:text-night">{{ row['ingame_name'] }}</td>
         <td class="px-4 py-3 align-middle font-mono text-sm text-ink dark:text-night">{{ row['cid'] }}</td>
@@ -82,15 +85,31 @@
           {% endif %}
         </td>
         <td class="px-4 py-3 align-middle text-right font-mono text-sm text-ink dark:text-night">${{ '%.2f' % (row['amount_due_cents'] / 100) }}</td>
-        <td class="px-4 py-3 align-middle text-sm">
-          {% if row['paid'] %}
-            {{ tag('Paid', 'green') }}
+        <td class="px-4 py-3 align-middle font-mono text-sm text-ink-muted dark:text-night-muted">
+          {% if row['paid_at'] %}
+            {{ row['paid_at'] | ist }}
           {% else %}
-            {{ tag('Unpaid', 'caution') }}
+            <span class="text-ink-faint dark:text-graphite-400">&mdash;</span>
           {% endif %}
         </td>
+        <td class="px-4 py-3 align-middle text-sm">
+          <div class="flex flex-col items-start gap-1">
+            {% if row['paid'] %}
+              {{ tag('Paid', 'green') }}
+            {% else %}
+              {{ tag('Unpaid', 'caution') }}
+            {% endif %}
+            {% if row['fine_imposed'] == 1 %}
+              {{ tag('Fined', 'hazard') }}
+            {% elif row['fine_imposed'] == 0 %}
+              {{ tag('No Fine', 'neutral') }}
+            {% elif fine_eligible %}
+              {{ tag('Eligible for Fine', 'hazard') }}
+            {% endif %}
+          </div>
+        </td>
         <td class="px-4 py-3 align-middle text-right text-sm">
-          <div class="flex items-center justify-end gap-2">
+          <div class="flex flex-wrap items-center justify-end gap-2">
             <form method="post" action="{{ url_for('commission_toggle_paid', commission_id=row['id']) }}">
               <input type="hidden" name="week" value="{{ week_value }}">
               {% if row['paid'] %}
@@ -105,6 +124,35 @@
                 </button>
               {% endif %}
             </form>
+            {% if row['fine_imposed'] == 1 %}
+            <form method="post" action="{{ url_for('commission_set_fine', commission_id=row['id']) }}">
+              <input type="hidden" name="week" value="{{ week_value }}">
+              <button type="submit" name="decision" value="waive"
+                      class="rounded-md border border-rule bg-paper px-3 py-1.5 text-xs font-semibold text-ink shadow-sm transition-colors hover:bg-paper-raised dark:border-graphite-600 dark:bg-graphite-700 dark:text-night dark:hover:bg-graphite-600">
+                Waive Fine
+              </button>
+            </form>
+            {% elif row['fine_imposed'] == 0 %}
+            <form method="post" action="{{ url_for('commission_set_fine', commission_id=row['id']) }}">
+              <input type="hidden" name="week" value="{{ week_value }}">
+              <button type="submit" name="decision" value="impose"
+                      class="rounded-md bg-hazard-600 px-3 py-1.5 text-xs font-semibold text-paper-raised shadow-sm transition-colors hover:bg-hazard-800">
+                Impose Fine
+              </button>
+            </form>
+            {% elif fine_eligible %}
+            <form method="post" action="{{ url_for('commission_set_fine', commission_id=row['id']) }}" class="flex gap-2">
+              <input type="hidden" name="week" value="{{ week_value }}">
+              <button type="submit" name="decision" value="impose"
+                      class="rounded-md bg-hazard-600 px-3 py-1.5 text-xs font-semibold text-paper-raised shadow-sm transition-colors hover:bg-hazard-800">
+                Impose Fine
+              </button>
+              <button type="submit" name="decision" value="waive"
+                      class="rounded-md border border-rule bg-paper px-3 py-1.5 text-xs font-semibold text-ink shadow-sm transition-colors hover:bg-paper-raised dark:border-graphite-600 dark:bg-graphite-700 dark:text-night dark:hover:bg-graphite-600">
+                No Fine
+              </button>
+            </form>
+            {% endif %}
             <button type="button" class="edit-commission-open rounded-md border border-rule bg-paper px-3 py-1.5 text-xs font-semibold text-ink shadow-sm transition-colors hover:bg-paper-raised dark:border-graphite-600 dark:bg-graphite-700 dark:text-night dark:hover:bg-graphite-600"
                     data-update-url="{{ url_for('commission_update', commission_id=row['id']) }}"
                     data-name="{{ row['ingame_name'] }}"
@@ -160,6 +208,46 @@
     </form>
   </div>
 </div>
+
+{% if unpaid_mentions %}
+<textarea id="unpaid-mentions-text" class="hidden">{{ unpaid_mentions }}</textarea>
+<button type="button" id="copy-unpaid-mentions"
+        class="fixed bottom-6 right-6 z-40 flex items-center gap-2 rounded-md bg-steel-600 px-4 py-2.5 text-sm font-semibold text-paper-raised shadow-lg transition-colors hover:bg-steel-700">
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="h-4 w-4">
+    <path fill-rule="evenodd" d="M15.988 3.012A2.25 2.25 0 0118 5.25v6.5A2.25 2.25 0 0115.75 14H13.5V7.5a2.25 2.25 0 00-2.25-2.25H8.25a2.25 2.25 0 00-2.25 2.25v6.5H4.25A2.25 2.25 0 012 11.75v-6.5A2.25 2.25 0 014.25 3h9.5c.712 0 1.375.375 1.738.988zM17 12a3.75 3.75 0 01-3.75 3.75H8.25a3.75 3.75 0 01-3.75-3.75v-4.5A3.75 3.75 0 018.25 3.75h5A3.75 3.75 0 0117 7.5v4.5z" clip-rule="evenodd" />
+  </svg>
+  <span id="copy-unpaid-mentions-label">Copy Unpaid Discord IDs</span>
+</button>
+<script>
+  (function () {
+    var button = document.getElementById("copy-unpaid-mentions");
+    var label = document.getElementById("copy-unpaid-mentions-label");
+    var textarea = document.getElementById("unpaid-mentions-text");
+    if (!button || !textarea) {
+      return;
+    }
+    button.addEventListener("click", function () {
+      var text = textarea.value;
+      var done = function () {
+        var original = label.textContent;
+        label.textContent = "Copied!";
+        setTimeout(function () {
+          label.textContent = original;
+        }, 1500);
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(done, done);
+      } else {
+        textarea.classList.remove("hidden");
+        textarea.select();
+        document.execCommand("copy");
+        textarea.classList.add("hidden");
+        done();
+      }
+    });
+  })();
+</script>
+{% endif %}
 
 <script>
   (function () {

@@ -1563,6 +1563,42 @@ class ReceiptStore:
                 created_at=now,
             )
 
+    def set_commission_fine(self, commission_id: int, imposed: bool, *, actor_id: str) -> None:
+        """Record an admin's fine decision for a late commission due.
+
+        Doesn't check eligibility (unpaid + week ended) itself -- that's a UI
+        nudge for when to surface the Impose/Waive buttons, not a hard rule
+        this layer enforces, the same way `set_commission_paid` doesn't
+        second-guess an admin marking something paid early.
+        """
+        now = datetime.now().astimezone().isoformat()
+        with self._transaction() as connection:
+            row = connection.execute(
+                "SELECT * FROM commission_payments WHERE id = ?", (commission_id,)
+            ).fetchone()
+            if row is None:
+                raise ValueError("Commission due not found")
+            connection.execute(
+                """
+                UPDATE commission_payments
+                SET fine_imposed = ?, fine_decided_by = ?, fine_decided_at = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (1 if imposed else 0, actor_id, now, now, commission_id),
+            )
+            self._audit(
+                connection,
+                event_type="commission_fine_imposed" if imposed else "commission_fine_waived",
+                actor_id=actor_id,
+                receipt_id=None,
+                period_id=row["period_id"],
+                details={
+                    "commission_id": commission_id,
+                    "discord_id": row["discord_id"],
+                },
+                created_at=now,
+            )
+
     def update_commission_amount(
         self, commission_id: int, amount_due_cents: int, *, actor_id: str
     ) -> None:

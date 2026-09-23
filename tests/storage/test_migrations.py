@@ -103,7 +103,7 @@ def test_fresh_database_applies_all_migrations_in_order(tmp_path) -> None:
         "SELECT version FROM schema_migrations ORDER BY version"
     ).fetchall()
 
-    assert [row["version"] for row in rows] == [1, 2, 3, 4, 5, 6, 7, 8, 9]
+    assert [row["version"] for row in rows] == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     tables = {
         row["name"]
         for row in store._connection.execute(
@@ -126,7 +126,7 @@ def test_reopening_the_database_does_not_reapply_or_duplicate_migrations(tmp_pat
     versions = second_open._connection.execute(
         "SELECT version FROM schema_migrations ORDER BY version"
     ).fetchall()
-    assert [row["version"] for row in versions] == [1, 2, 3, 4, 5, 6, 7, 8, 9]
+    assert [row["version"] for row in versions] == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
 
     ticket_count = second_open._connection.execute(
         "SELECT COUNT(*) AS count FROM tickets"
