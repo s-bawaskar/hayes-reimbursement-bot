@@ -387,36 +387,15 @@ class ReceiptStore:
         ).fetchone()
         return bool(row["has_unpaid"])
 
-    def delete_profile(self, discord_id: str, *, actor_id: str, force: bool = False) -> None:
-        """Permanently remove a profile that has no receipt (and so no payout)
-        history.
+    def delete_profile(self, discord_id: str, *, actor_id: str) -> None:
+        """Permanently remove a profile, cascading its tow truck and
+        commission rows with it.
 
-        Deliberately narrow -- this is for cleaning up a resignation or an
-        accidental/never-used sign-up, not a way to erase someone's financial
-        record. Any receipt blocks it (a payout can only exist by sweeping
-        receipts, so checking receipts alone covers both); `set_profile_status`
-        (disable) is the right tool once someone has history, since it keeps
-        their past receipts/payouts resolving to a real name instead of just
-        a bare Discord ID.
-
-        Also blocks on an active tow truck assignment or any unpaid
-        commission due, for the same reason as receipt history: deleting the
-        profile would silently take that unresolved state with it (was the
-        truck actually returned? was the fine actually paid?), which is
-        exactly the kind of thing meant to be settled first, not erased.
-        Once genuinely clear, any remaining (fully paid) commission history
-        is cascade-deleted rather than blocking forever -- unlike a receipt,
-        a settled commission due isn't a record worth preserving, and it
-        references `profiles.discord_id` with a foreign key, so leaving it in
-        place would fail the delete outright.
-
-        `force=True` skips all three checks -- an explicit, root-only escape
-        hatch (enforced by the caller, not here) for when an admin genuinely
-        wants the profile gone despite unresolved state. It still doesn't
-        touch receipts/payouts themselves (no FK forces that, and erasing the
-        money trail isn't the point of forcing this) -- only the profile row
-        and its tow truck/commission rows are removed; a forced deletion with
-        anything outstanding is called out in the audit details so it's not
+        Does not touch receipts/payouts themselves (no FK forces that, and
+        erasing the money trail isn't the point) -- only the profile row and
+        its tow truck/commission rows are removed. Any unresolved state at
+        the time of deletion (receipt history, an active tow truck, unpaid
+        commission dues) is recorded in the audit details so it's not
         silently lost.
         """
         now = datetime.now().astimezone().isoformat()
@@ -432,23 +411,6 @@ class ReceiptStore:
             ).fetchone()["has_history"]
             has_truck = self.has_active_tow_truck(discord_id)
             has_unpaid = self.has_unpaid_commission_dues(discord_id)
-            if not force:
-                if has_history:
-                    raise ValueError(
-                        "This profile has receipt or payout history and can't be "
-                        "deleted -- disable it instead."
-                    )
-                if has_truck:
-                    raise ValueError(
-                        "This profile still has a tow truck assigned -- confirm it's been "
-                        "returned and remove the assignment in Tow Truck Management before "
-                        "deleting this profile."
-                    )
-                if has_unpaid:
-                    raise ValueError(
-                        "This profile has unpaid commission dues (or an unresolved fine) -- "
-                        "settle them in Commission Management before deleting this profile."
-                    )
             connection.execute(
                 "DELETE FROM commission_payments WHERE discord_id = ?", (discord_id,)
             )
@@ -458,12 +420,10 @@ class ReceiptStore:
                 "discord_id": discord_id,
                 "ingame_name": profile["ingame_name"],
                 "cid": profile["cid"],
+                "had_receipt_history": bool(has_history),
+                "had_active_tow_truck": bool(has_truck),
+                "had_unpaid_commission_dues": bool(has_unpaid),
             }
-            if force:
-                details["forced"] = True
-                details["had_receipt_history"] = bool(has_history)
-                details["had_active_tow_truck"] = bool(has_truck)
-                details["had_unpaid_commission_dues"] = bool(has_unpaid)
             self._audit(
                 connection,
                 event_type="profile_deleted",

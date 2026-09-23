@@ -853,7 +853,7 @@ def test_delete_profile_removes_a_profile_with_no_history(tmp_path) -> None:
     store.close()
 
 
-def test_delete_profile_blocks_on_an_active_tow_truck_assignment(tmp_path) -> None:
+def test_delete_profile_cascades_an_active_tow_truck_assignment(tmp_path) -> None:
     store = ReceiptStore(tmp_path / "hayes.sqlite3")
     store.create_profile(
         "user-1", username="Sarkaar", ingame_name="Dmitri Sarkaar", cid="2501", status="approved"
@@ -868,17 +868,14 @@ def test_delete_profile_blocks_on_an_active_tow_truck_assignment(tmp_path) -> No
         actor_id="boss-1",
     )
 
-    try:
-        store.delete_profile("user-1", actor_id="boss-1")
-    except ValueError as error:
-        assert "tow truck" in str(error).lower()
-    else:
-        raise AssertionError("Expected a ValueError for an active tow truck assignment")
-    assert store.get_profile("user-1") is not None
+    store.delete_profile("user-1", actor_id="boss-1")
+
+    assert store.get_profile("user-1") is None
+    assert store.list_tow_trucks() == []
     store.close()
 
 
-def test_delete_profile_blocks_on_unpaid_commission_dues(tmp_path) -> None:
+def test_delete_profile_cascades_unpaid_commission_dues(tmp_path) -> None:
     store = ReceiptStore(tmp_path / "hayes.sqlite3")
     store.create_profile(
         "user-1", username="Sarkaar", ingame_name="Dmitri Sarkaar", cid="2501", status="approved"
@@ -886,13 +883,10 @@ def test_delete_profile_blocks_on_unpaid_commission_dues(tmp_path) -> None:
     period_id = store.create_period("2026-09-14", "2026-09-20")
     store.ensure_commission_payments_for_period(period_id, amount_due_cents=1_500_000)
 
-    try:
-        store.delete_profile("user-1", actor_id="boss-1")
-    except ValueError as error:
-        assert "commission" in str(error).lower()
-    else:
-        raise AssertionError("Expected a ValueError for an unpaid commission due")
-    assert store.get_profile("user-1") is not None
+    store.delete_profile("user-1", actor_id="boss-1")
+
+    assert store.get_profile("user-1") is None
+    assert store.list_commission_payments(period_id) == []
     store.close()
 
 
@@ -919,7 +913,7 @@ def test_delete_profile_cascades_settled_commission_history_once_clear(tmp_path)
     store.close()
 
 
-def test_delete_profile_rejects_a_profile_with_receipt_history(tmp_path) -> None:
+def test_delete_profile_removes_a_profile_with_receipt_history(tmp_path) -> None:
     store = ReceiptStore(tmp_path / "hayes.sqlite3")
     store.create_profile(
         "user-1", username="Sarkaar", ingame_name="Dmitri Sarkaar", cid="2501", status="approved"
@@ -933,19 +927,16 @@ def test_delete_profile_rejects_a_profile_with_receipt_history(tmp_path) -> None
         parsed=parsed_receipt(RepairLine(RepairType.DOOR)),
     )
 
-    try:
-        store.delete_profile("user-1", actor_id="boss-1")
-    except ValueError as error:
-        assert "disable it instead" in str(error).lower()
-    else:
-        raise AssertionError("Expected a ValueError for a profile with receipt history")
-    assert store.get_profile("user-1") is not None
+    store.delete_profile("user-1", actor_id="boss-1")
+
+    assert store.get_profile("user-1") is None
+    # The receipt itself isn't touched by the delete -- only the profile and
+    # its tow truck/commission rows go.
+    assert store.get_receipt_by_id(1) is not None
     store.close()
 
 
-def test_delete_profile_force_bypasses_every_blocker_and_audits_what_was_bypassed(
-    tmp_path,
-) -> None:
+def test_delete_profile_audits_what_was_outstanding_when_deleted(tmp_path) -> None:
     store = ReceiptStore(tmp_path / "hayes.sqlite3")
     store.create_profile(
         "user-1", username="Sarkaar", ingame_name="Dmitri Sarkaar", cid="2501", status="approved"
@@ -969,12 +960,9 @@ def test_delete_profile_force_bypasses_every_blocker_and_audits_what_was_bypasse
         actor_id="boss-1",
     )
 
-    store.delete_profile("user-1", actor_id="boss-1", force=True)
+    store.delete_profile("user-1", actor_id="boss-1")
 
     assert store.get_profile("user-1") is None
-    # The receipt itself isn't touched by a forced delete -- only the profile
-    # and its tow truck/commission rows go.
-    assert store.get_receipt_by_id(1) is not None
     assert store.list_tow_trucks() == []
     assert store.list_commission_payments(period_id) == []
 
@@ -983,7 +971,6 @@ def test_delete_profile_force_bypasses_every_blocker_and_audits_what_was_bypasse
         "WHERE event_type = 'profile_deleted' ORDER BY id DESC LIMIT 1"
     ).fetchone()
     details = audit["details_json"]
-    assert '"forced": true' in details
     assert '"had_receipt_history": true' in details
     assert '"had_active_tow_truck": true' in details
     assert '"had_unpaid_commission_dues": true' in details

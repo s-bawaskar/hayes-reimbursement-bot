@@ -1364,7 +1364,7 @@ def test_staff_delete_removes_a_profile_with_no_history(tmp_path) -> None:
     store.close()
 
 
-def test_staff_delete_rejects_a_profile_with_receipt_history(tmp_path) -> None:
+def test_staff_delete_removes_a_profile_with_receipt_history(tmp_path) -> None:
     store = make_store(tmp_path)
     approve_profile(store, "user-1")
     app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
@@ -1374,33 +1374,16 @@ def test_staff_delete_rejects_a_profile_with_receipt_history(tmp_path) -> None:
     client.post("/submit", data={"content": "Repairs: Door x1\nDiscount: -100%"})
 
     set_logged_in_session(client, discord_id="admin-1")
-    response = client.post("/staff/user-1/delete")
-
-    assert response.status_code == 400
-    assert store.get_profile("user-1") is not None
-    store.close()
-
-
-def test_staff_delete_with_force_bypasses_receipt_history(tmp_path) -> None:
-    store = make_store(tmp_path)
-    approve_profile(store, "user-1")
-    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
-    client = app.test_client()
-
-    set_logged_in_session(client, discord_id="user-1")
-    client.post("/submit", data={"content": "Repairs: Door x1\nDiscount: -100%"})
-
-    set_logged_in_session(client, discord_id="admin-1")
-    response = client.post("/staff/user-1/delete", data={"force": "1"}, follow_redirects=True)
+    response = client.post("/staff/user-1/delete", follow_redirects=True)
 
     assert response.status_code == 200
     assert store.get_profile("user-1") is None
     store.close()
 
 
-def test_staff_management_offers_force_delete_only_when_blocked(tmp_path) -> None:
+def test_staff_management_always_offers_delete_for_root(tmp_path) -> None:
     store = make_store(tmp_path)
-    approve_profile(store, "user-1", ingame_name="Blocked Person")
+    approve_profile(store, "user-1", ingame_name="Has History Person")
     app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
     client = app.test_client()
 
@@ -1411,8 +1394,7 @@ def test_staff_management_offers_force_delete_only_when_blocked(tmp_path) -> Non
     response = client.get("/staff")
 
     assert response.status_code == 200
-    assert b"force-delete-profile-open" in response.data
-    assert b"has receipt or payout history" in response.data
+    assert b"delete-profile-open" in response.data
     store.close()
 
 
@@ -1481,24 +1463,6 @@ def test_staff_delete_blocks_the_sarkaar_admin_deleting_their_own_profile(
 
     assert response.status_code == 403
     assert store.get_profile("sarkaar-1") is not None
-    store.close()
-
-
-def test_staff_management_explains_delete_blocker_for_a_profile_with_history(tmp_path) -> None:
-    store = make_store(tmp_path)
-    approve_profile(store, "user-1", ingame_name="Has History")
-    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
-    client = app.test_client()
-
-    set_logged_in_session(client, discord_id="user-1")
-    client.post("/submit", data={"content": "Repairs: Door x1\nDiscount: -100%"})
-
-    set_logged_in_session(client, discord_id="admin-1")
-    response = client.get("/staff")
-
-    assert response.status_code == 200
-    assert b"has receipt or payout history" in response.data
-    assert b'class="delete-profile-open' not in response.data
     store.close()
 
 
