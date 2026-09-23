@@ -40,8 +40,6 @@
         <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Position</th>
         <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Status</th>
         <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Date Joined</th>
-        <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Date Left</th>
-        <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">NOC</th>
         <th class="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Actions</th>
       </tr>
     </thead>
@@ -68,18 +66,6 @@
           {% endif %}
         </td>
         <td class="whitespace-nowrap px-4 py-3 align-middle font-mono text-sm text-ink-muted dark:text-night-muted">{{ row['date_joined'] or '—' }}</td>
-        <td class="whitespace-nowrap px-4 py-3 align-middle font-mono text-sm text-ink-muted dark:text-night-muted">{{ row['date_left'] or '—' }}</td>
-        <td class="px-4 py-3 align-middle text-sm">
-          {% if row['status'] == 'Active' %}
-            <span class="text-ink-faint dark:text-graphite-400">&mdash;</span>
-          {% elif row['noc_status'] == 'Cleared' %}
-            {{ tag('Cleared', 'green') }}
-          {% elif row['noc_status'] == 'On Hold' %}
-            {{ tag('On Hold', 'hazard') }}
-          {% else %}
-            {{ tag('Pending', 'caution') }}
-          {% endif %}
-        </td>
         <td class="px-4 py-3 align-middle text-right text-sm">
           <div class="flex flex-nowrap items-center justify-end gap-2">
             <button type="button" aria-expanded="false" aria-controls="employee-detail-{{ row['id'] }}"
@@ -114,7 +100,7 @@
         </td>
       </tr>
       <tr id="employee-detail-{{ row['id'] }}" class="hidden">
-        <td colspan="9" class="bg-paper px-4 py-4 dark:bg-graphite-700/30">
+        <td colspan="7" class="bg-paper px-4 py-4 dark:bg-graphite-700/30">
           <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div>
               <div class="text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Phone Number</div>
@@ -125,6 +111,24 @@
               <div class="mt-1 break-all font-mono text-sm text-ink dark:text-night">{{ row['rockstar_license'] or '—' }}</div>
             </div>
             <div>
+              <div class="text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Date Left</div>
+              <div class="mt-1 font-mono text-sm text-ink dark:text-night">{{ row['date_left'] or '—' }}</div>
+            </div>
+            <div>
+              <div class="text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">NOC Status</div>
+              <div class="mt-1 text-sm">
+                {% if row['status'] == 'Active' %}
+                  <span class="text-ink-faint dark:text-graphite-400">&mdash;</span>
+                {% elif row['noc_status'] == 'Cleared' %}
+                  {{ tag('Cleared', 'green') }}
+                {% elif row['noc_status'] == 'On Hold' %}
+                  {{ tag('On Hold', 'hazard') }}
+                {% else %}
+                  {{ tag('Pending', 'caution') }}
+                {% endif %}
+              </div>
+            </div>
+            <div class="sm:col-span-3">
               <div class="text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Reason</div>
               <div class="mt-1 text-sm text-ink dark:text-night">{{ row['reason'] or '—' }}</div>
             </div>

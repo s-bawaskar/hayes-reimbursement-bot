@@ -117,6 +117,18 @@ def _format_ist(value: str) -> str:
     return datetime.fromisoformat(value).astimezone(IST).strftime("%d %b %Y, %I:%M %p IST")
 
 
+def _format_ist_date(value: str) -> str:
+    """Just the date half of `_format_ist` -- for a table cell that stacks
+    date above time instead of one long single-line string, to keep the
+    column narrow (see Commission Management's Date Paid column)."""
+    return datetime.fromisoformat(value).astimezone(IST).strftime("%d %b %Y")
+
+
+def _format_ist_time(value: str) -> str:
+    """Just the time half of `_format_ist` -- see `_format_ist_date`."""
+    return datetime.fromisoformat(value).astimezone(IST).strftime("%I:%M %p IST")
+
+
 def _session_user() -> SessionUser | None:
     data = session.get("user")
     if data is None:
@@ -176,6 +188,8 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
     # for this long.
     app.permanent_session_lifetime = timedelta(days=30)
     app.jinja_env.filters["ist"] = _format_ist
+    app.jinja_env.filters["ist_date"] = _format_ist_date
+    app.jinja_env.filters["ist_time"] = _format_ist_time
 
     @app.context_processor
     def inject_template_globals() -> dict[str, object]:

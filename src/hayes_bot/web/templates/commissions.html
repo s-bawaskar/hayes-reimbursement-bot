@@ -84,9 +84,10 @@
           {% endif %}
         </td>
         <td class="px-4 py-3 align-middle text-right font-mono text-sm text-ink dark:text-night">${{ '%.2f' % (row['amount_due_cents'] / 100) }}</td>
-        <td class="whitespace-nowrap px-4 py-3 align-middle font-mono text-sm text-ink-muted dark:text-night-muted">
+        <td class="px-4 py-3 align-middle font-mono text-xs text-ink-muted dark:text-night-muted">
           {% if row['paid_at'] %}
-            {{ row['paid_at'] | ist }}
+            <div class="whitespace-nowrap">{{ row['paid_at'] | ist_date }}</div>
+            <div class="whitespace-nowrap">{{ row['paid_at'] | ist_time }}</div>
           {% else %}
             <span class="text-ink-faint dark:text-graphite-400">&mdash;</span>
           {% endif %}

@@ -68,6 +68,28 @@ def _employee_record_position_rank(position: str) -> int:
     return len(_EMPLOYEE_RECORD_POSITION_TIERS)
 
 
+# Employee Records' status sort order: currently employed first, then
+# voluntary departures, then involuntary ones -- Left grouped next to
+# Resigned (another voluntary exit) and Terminated next to Fired (another
+# involuntary one).
+_EMPLOYEE_RECORD_STATUS_ORDER: tuple[str, ...] = (
+    "Active",
+    "Resigned",
+    "Left",
+    "Fired",
+    "Terminated",
+)
+
+
+def _employee_record_status_rank(status: str) -> int:
+    """Sort key for a status under Employee Records' own ordering above."""
+    return (
+        _EMPLOYEE_RECORD_STATUS_ORDER.index(status)
+        if status in _EMPLOYEE_RECORD_STATUS_ORDER
+        else len(_EMPLOYEE_RECORD_STATUS_ORDER)
+    )
+
+
 # The fixed set of tow truck models Tow Truck Management may assign -- these are
 # the only three that actually exist, so it's a closed choice, not free text.
 TOW_TRUCK_MODELS: tuple[str, ...] = (
@@ -1852,13 +1874,14 @@ class ReceiptStore:
         rows = self._connection.execute(
             f"SELECT * FROM employee_records {where}", params
         ).fetchall()
-        # Active first (as before), then Employee Records' own leadership
-        # hierarchy (not the same ordering as `profile_role_rank` -- see
-        # `_employee_record_position_rank`), then alphabetical within a tier.
+        # Status order first (see `_employee_record_status_rank`), then
+        # Employee Records' own leadership hierarchy (not the same ordering
+        # as `profile_role_rank` -- see `_employee_record_position_rank`),
+        # then alphabetical within a tier.
         return sorted(
             rows,
             key=lambda row: (
-                0 if row["status"] == "Active" else 1,
+                _employee_record_status_rank(row["status"]),
                 _employee_record_position_rank(row["position"] or ""),
                 row["character_name"].lower(),
             ),

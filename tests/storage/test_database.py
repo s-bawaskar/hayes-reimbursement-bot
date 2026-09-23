@@ -1774,6 +1774,42 @@ def test_list_employee_records_sorts_boss_then_sarkaar_and_manager_then_the_rest
     store.close()
 
 
+def test_list_employee_records_sorts_active_resigned_left_fired_terminated(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+
+    def add(name: str, status: str) -> None:
+        record_id = store.create_employee_record(
+            character_name=name, character_id=name, date_joined="2026-01-01", actor_id="b"
+        )
+        store.update_employee_record(
+            record_id,
+            status=status,
+            position="",
+            reason="left" if status != "Active" else "",
+            date_joined="2026-01-01",
+            date_left="2026-06-01" if status != "Active" else "",
+            noc_status="Pending",
+            actor_id="boss-1",
+        )
+
+    add("Terminated Amy", "Terminated")
+    add("Fired Bea", "Fired")
+    add("Left Cy", "Left")
+    add("Resigned Deb", "Resigned")
+    add("Active Eve", "Active")
+
+    rows = store.list_employee_records()
+
+    assert [row["character_name"] for row in rows] == [
+        "Active Eve",
+        "Resigned Deb",
+        "Left Cy",
+        "Fired Bea",
+        "Terminated Amy",
+    ]
+    store.close()
+
+
 def test_list_employee_records_filters_by_search_and_status(tmp_path) -> None:
     store = ReceiptStore(tmp_path / "hayes.sqlite3")
     store.create_employee_record(
