@@ -65,18 +65,18 @@ tests/                # Calculation, parser, storage, workflow, and web tests
 ## Roles and Access
 
 - **Staff**: sign in with Discord, complete a one-time in-game name + CID profile, and submit receipts once approved.
-- **Admins** (`/admin`): review pending receipts, approve/reject, and record payouts.
+- **Admins** (`/admin`): review submitted receipts (clean 100% receipts are auto-approved), reject or reverse them, and record or undo payouts.
 - **Manager/Boss** (`/staff`, `/dashboard`): manage staff profiles and roles (capped by rank -- an actor can only edit a strictly lower-ranked target), tow trucks, commissions, and employee records. Manager edits to commissions/tow trucks require Boss/Sarkaar approval.
 - **Sarkaar** (hardcoded via `HAYES_SARKAAR_DISCORD_IDS`): unrestricted root access; bootstraps the very first approver since there's no one else to approve them.
 
-Every administrative action is logged to the audit log (`/audit`).
+Every administrative action is logged to the audit log (`/audit-logs`, Sarkaar only).
 
-## Weekly and Finalization Workflow
+## Weekly Periods and Payouts
 
-Timestamps are converted to IST to select the period. Finalization is per submitter
-ticket, not global, and is blocked while any receipt in it is still pending or requires
-review. Once finalized, a period is immutable through normal processing; corrections go
-through explicit, audited add/subtract adjustments instead.
+Timestamps are converted to IST to select the Monday-Sunday period; commission dues use
+the same weeks. Payouts are per submitter: recording one sweeps every approved, unpaid
+receipt into it, and a paid receipt can no longer be rejected. Only the most recent
+payout can be undone, and only within 24 hours.
 
 ## HAYES Rules
 
