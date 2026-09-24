@@ -161,9 +161,25 @@ sudo systemctl start hayes-bot-backup.service   # verify the first run
 sudo -u hayesbot ls -l /var/lib/hayes-bot/backups
 ```
 
-Copy at least occasional backups to a separate private location outside this VM (e.g. an
-Azure Storage account with a lifecycle policy, or `az storage blob upload`). A backup on
-the same VM does not protect against VM deletion, disk failure, or account loss.
+A backup on the same VM does not protect against VM deletion or disk failure, so each
+nightly backup is also uploaded to Azure Blob Storage when `HAYES_BACKUP_SAS_URL` is set
+in `/etc/hayes-bot.env`:
+
+1. Create a Storage account (Standard, LRS is fine) and a **private** container, e.g.
+   `db-backups`.
+2. Under the storage account's **Data management → Lifecycle management**, add a rule
+   that deletes blobs 60 days after creation, so off-site copies don't pile up forever.
+3. On the container, **Shared access tokens**: signing method *Account key*, permissions
+   **Create** and **Write** only (not Read, Delete, or List), expiry about a year out,
+   HTTPS only. Copy the **Blob SAS URL**.
+4. On the VM, add `HAYES_BACKUP_SAS_URL=<that URL>` to `/etc/hayes-bot.env`, then run
+   `sudo systemctl start hayes-bot-backup.service` and check
+   `journalctl -u hayes-bot-backup -n 5` for `Uploaded backup off-site`.
+
+The token can only add files, so a compromised VM can't read or delete the off-site
+copies. Put a reminder in your calendar to make a new token before this one expires --
+once it does, the backup service fails (visible in `systemctl --failed`) and backups
+stay local-only until it's replaced. The SAS token is never printed to the journal.
 
 ## Uptime monitoring
 
