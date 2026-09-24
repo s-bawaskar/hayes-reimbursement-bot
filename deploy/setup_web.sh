@@ -85,8 +85,6 @@ if [ ! -f /etc/hayes-bot.env ]; then
     cat > /etc/hayes-bot.env <<ENVEOF
 # Placeholder values. sudoedit /etc/hayes-bot.env and replace before this is real.
 HAYES_DATABASE_PATH=/var/lib/hayes-bot/hayes.sqlite3
-HAYES_TIMEZONE=Asia/Kolkata
-HAYES_LOG_LEVEL=INFO
 
 DISCORD_CLIENT_ID=replace-with-oauth-client-id
 DISCORD_CLIENT_SECRET=replace-with-oauth-client-secret

@@ -1,4 +1,4 @@
-"""Conservative parser for the text receipt formats used in Discord tickets.
+"""Conservative parser for the text receipt formats staff paste into the site.
 
 Two receipt layouts are supported:
 
@@ -70,11 +70,6 @@ _SEVERITY_ALIASES = {
     "ext": Severity.EXTREME,
     "extreme": Severity.EXTREME,
 }
-
-
-def is_receipt_candidate(text: str) -> bool:
-    """Return true only when the message contains the receipt marker."""
-    return _REPAIRS_HEADER_PATTERN.search(text) is not None
 
 
 def parse_receipt(text: str) -> ParsedReceipt:

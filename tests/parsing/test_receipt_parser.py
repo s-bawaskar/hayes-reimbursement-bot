@@ -3,7 +3,7 @@ from decimal import Decimal
 import pytest
 
 from hayes_bot.calculation.models import RepairType, Severity
-from hayes_bot.parsing import is_receipt_candidate, parse_receipt
+from hayes_bot.parsing import parse_receipt
 
 LABELED_RECEIPT = """Vehicle Repair
 Customer: Ash Kozlovsky (CID 1073)
@@ -131,14 +131,6 @@ def test_case_and_spacing_variation_is_supported() -> None:
     assert parsed.repair_lines[0].repair_type is RepairType.BODY
     assert parsed.repair_lines[0].severity is Severity.MODERATE
     assert parsed.repair_lines[0].quantity == 2
-
-
-def test_labeled_block_format_is_a_receipt_candidate() -> None:
-    assert is_receipt_candidate(LABELED_RECEIPT) is True
-
-
-def test_bare_repairs_header_with_no_items_is_still_a_candidate() -> None:
-    assert is_receipt_candidate("Vehicle Repair\nRepairs:\nBy: @Hayes | Dino James") is True
 
 
 def test_parses_labeled_block_receipt_format() -> None:

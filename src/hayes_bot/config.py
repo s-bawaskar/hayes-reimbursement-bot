@@ -5,8 +5,6 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
     hayes_database_path: str = "data/hayes.sqlite3"
-    hayes_timezone: str = "Asia/Kolkata"
-    hayes_log_level: str = "INFO"
 
     # Web/OAuth login. Default to empty/localhost rather than requiring these,
     # so Settings() keeps working without them configured; `create_app`
