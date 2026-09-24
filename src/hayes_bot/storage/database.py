@@ -682,7 +682,9 @@ class ReceiptStore:
 
     UNDO_PAYOUT_WINDOW = timedelta(hours=24)
 
-    def undo_payout(self, payout_id: int, actor_id: str) -> None:
+    def undo_payout(
+        self, payout_id: int, actor_id: str, *, author_id: str | None = None
+    ) -> None:
         """Reverse a payout: unmark its receipts as paid and delete the record.
 
         Deliberately narrow, as a misclick safety net rather than a general
@@ -692,13 +694,16 @@ class ReceiptStore:
         `UNDO_PAYOUT_WINDOW` of when it was recorded -- past that, the
         submitter may already be relying on it, and reversing it should be a
         manual adjustment with its own explanation, not a silent undo.
+
+        `author_id`, when given, must be the payout's submitter, so a route
+        scoped to one person can't undo someone else's payout by its id.
         """
         now_dt = datetime.now().astimezone()
         with self._transaction() as connection:
             payout = connection.execute(
                 "SELECT * FROM payouts WHERE id = ?", (payout_id,)
             ).fetchone()
-            if payout is None:
+            if payout is None or (author_id is not None and payout["author_id"] != author_id):
                 raise ValueError("Payout not found")
             latest = connection.execute(
                 "SELECT id FROM payouts WHERE author_id = ? ORDER BY id DESC LIMIT 1",

@@ -51,6 +51,7 @@ from hayes_bot.storage import (
 )
 from hayes_bot.web.auth import SessionUser, discord_avatar_url, is_admin
 from hayes_bot.web.discord_oauth import (
+    DiscordOAuthError,
     build_authorization_url,
     exchange_code_for_token,
     fetch_discord_user,
@@ -386,8 +387,10 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
         """
         try:
             store.get_profile("__healthcheck__")
-        except sqlite3.Error as error:
-            return ({"status": "error", "detail": str(error)}, 503)
+        except sqlite3.Error:
+            # The detail goes to the server log, not to an unauthenticated caller.
+            app.logger.exception("Health check database query failed")
+            return ({"status": "error"}, 503)
         return ({"status": "ok"}, 200)
 
     @app.get("/login")
@@ -403,8 +406,15 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
         code = request.args.get("code")
         if not code or not state or not expected_state or state != expected_state:
             return ("Invalid or expired login attempt.", 400)
-        access_token = exchange_code_for_token(code, settings)
-        user = fetch_discord_user(access_token)
+        try:
+            access_token = exchange_code_for_token(code, settings)
+            user = fetch_discord_user(access_token)
+        except DiscordOAuthError:
+            app.logger.warning("Discord OAuth failed during /callback", exc_info=True)
+            return (
+                "Couldn't finish logging in with Discord. Please try logging in again.",
+                502,
+            )
         session.permanent = True
         session["user"] = {
             "discord_id": user.discord_id,
@@ -786,7 +796,7 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
         user = _session_user()
         assert user is not None
         try:
-            store.undo_payout(payout_id, actor_id=user.discord_id)
+            store.undo_payout(payout_id, actor_id=user.discord_id, author_id=discord_id)
         except ValueError as error:
             return (str(error), 400)
 

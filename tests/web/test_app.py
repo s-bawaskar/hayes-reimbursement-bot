@@ -9,6 +9,7 @@ from hayes_bot.config import Settings
 from hayes_bot.storage import ReceiptStore
 from hayes_bot.web.app import _parse_dollars_to_cents, create_app
 from hayes_bot.web.auth import AuthenticatedUser
+from hayes_bot.web.discord_oauth import DiscordOAuthError
 from hayes_bot.workflow import IST
 
 
@@ -2228,3 +2229,53 @@ def test_every_post_form_in_the_templates_carries_the_csrf_token() -> None:
             if 'name="csrf_token"' not in following:
                 missing.append(f"{template.name}: {match.group(0)[:60]}")
     assert missing == []
+
+
+def test_healthz_does_not_leak_the_database_error_text(tmp_path) -> None:
+    store = make_store(tmp_path)
+    app = create_app(settings(), store)
+    client = app.test_client()
+    store.close()
+
+    response = client.get("/healthz")
+
+    assert response.get_json() == {"status": "error"}
+
+
+def test_callback_shows_a_friendly_error_when_discord_fails(tmp_path) -> None:
+    app = create_app(settings(), make_store(tmp_path))
+    client = app.test_client()
+    client.get("/login")
+    with client.session_transaction() as flask_session:
+        state = flask_session["oauth_state"]
+
+    with patch(
+        "hayes_bot.web.app.exchange_code_for_token",
+        side_effect=DiscordOAuthError("Discord timed out"),
+    ):
+        response = client.get(f"/callback?code=auth-code-1&state={state}")
+
+    assert response.status_code == 502
+    assert b"try logging in again" in response.data
+    with client.session_transaction() as flask_session:
+        assert "user" not in flask_session
+
+
+def test_admin_payout_undo_rejects_a_payout_belonging_to_someone_else(tmp_path) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "user-1")
+    approve_profile(store, "user-2", ingame_name="Second Person", cid="1002")
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
+    client = app.test_client()
+
+    set_logged_in_session(client, discord_id="user-2")
+    client.post("/submit", data={"content": "Repairs: Door x1\nDiscount: -100%"})
+    set_logged_in_session(client, discord_id="admin-1")
+    client.post("/admin/submitter/user-2/payout", data={})
+    payout_id = store.list_payouts("user-2")[0]["id"]
+
+    response = client.post(f"/admin/submitter/user-1/payout/{payout_id}/undo")
+
+    assert response.status_code == 400
+    assert len(store.list_payouts("user-2")) == 1
+    store.close()
