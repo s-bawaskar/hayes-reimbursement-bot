@@ -6,6 +6,14 @@ from hayes_bot.storage import ReceiptStore
 from hayes_bot.storage.migrations import MIGRATIONS, run_migrations
 
 
+def _ticket_id_for_channel(store: ReceiptStore, channel_id: str) -> int | None:
+    row = store._connection.execute(
+        "SELECT ticket_id FROM ticket_channel_map WHERE channel_id = ?", (channel_id,)
+    ).fetchone()
+    return int(row["ticket_id"]) if row is not None else None
+
+
+
 def _migrate_in_subprocess(db_path: str, barrier, error_queue) -> None:
     """Module-level so it's picklable for multiprocessing's spawn start method
     (the default on Windows and macOS) -- exercising a real, separate OS
@@ -147,7 +155,7 @@ def test_existing_reimbursement_tickets_are_migrated_into_tickets_table(tmp_path
 
     store = ReceiptStore(db_path)
 
-    ticket_id = store.get_ticket_id_for_channel("channel-1")
+    ticket_id = _ticket_id_for_channel(store, "channel-1")
     assert ticket_id is not None
     ticket = store.get_ticket(ticket_id)
     assert ticket is not None
@@ -164,8 +172,10 @@ def test_ticket_finalizations_and_adjustments_are_backfilled_with_ticket_id(tmp_
 
     store = ReceiptStore(db_path)
 
-    ticket_id = store.get_ticket_id_for_channel("channel-2")
-    finalization = store.get_ticket_finalization("channel-2")
+    ticket_id = _ticket_id_for_channel(store, "channel-2")
+    finalization = store._connection.execute(
+        "SELECT * FROM ticket_finalizations WHERE channel_id = ?", ("channel-2",)
+    ).fetchone()
     assert finalization is not None
     assert finalization["ticket_id"] == ticket_id
 
@@ -194,81 +204,13 @@ def test_multiple_legacy_tickets_get_distinct_ids_and_correct_mapping(tmp_path) 
 
     store = ReceiptStore(db_path)
 
-    first_id = store.get_ticket_id_for_channel("channel-1")
-    second_id = store.get_ticket_id_for_channel("channel-2")
+    first_id = _ticket_id_for_channel(store, "channel-1")
+    second_id = _ticket_id_for_channel(store, "channel-2")
     assert first_id is not None
     assert second_id is not None
     assert first_id != second_id
     assert store.get_ticket(first_id)["cid"] == "100"
     assert store.get_ticket(second_id)["cid"] == "200"
-    store.close()
-
-
-def test_create_ticket_does_not_require_a_discord_channel(tmp_path) -> None:
-    store = ReceiptStore(tmp_path / "hayes.sqlite3")
-
-    ticket_id = store.create_ticket(
-        employee_name="New Employee", cid="9001", created_by="admin-1", guild_id="guild-1"
-    )
-
-    ticket = store.get_ticket(ticket_id)
-    assert ticket is not None
-    assert ticket["employee_name"] == "New Employee"
-    assert ticket["cid"] == "9001"
-    assert ticket["created_by"] == "admin-1"
-    assert ticket["active"] == 1
-    assert store.get_ticket_id_for_channel("channel-1") is None
-    store.close()
-
-
-def test_list_tickets_only_returns_active_by_default(tmp_path) -> None:
-    store = ReceiptStore(tmp_path / "hayes.sqlite3")
-    active_id = store.create_ticket(
-        employee_name="Active", cid="1", created_by="admin-1", guild_id="guild-1"
-    )
-    store._connection.execute(
-        "INSERT INTO tickets (employee_name, cid, created_by, created_at, active, guild_id) "
-        "VALUES ('Inactive', '2', 'admin-1', '2026-09-01T00:00:00+05:30', 0, 'guild-1')"
-    )
-    store._connection.commit()
-
-    active_only = store.list_tickets()
-    everyone = store.list_tickets(active_only=False)
-
-    assert [row["id"] for row in active_only] == [active_id]
-    assert len(everyone) == 2
-    store.close()
-
-
-def test_create_ticket_requires_employee_name_and_cid(tmp_path) -> None:
-    store = ReceiptStore(tmp_path / "hayes.sqlite3")
-
-    try:
-        store.create_ticket(
-            employee_name="  ", cid="1874", created_by="admin-1", guild_id="guild-1"
-        )
-    except ValueError as error:
-        assert "Employee name" in str(error)
-    else:
-        raise AssertionError("Expected a ValueError for a blank employee name")
-
-    try:
-        store.create_ticket(
-            employee_name="Someone", cid="  ", created_by="admin-1", guild_id="guild-1"
-        )
-    except ValueError as error:
-        assert "CID" in str(error)
-    else:
-        raise AssertionError("Expected a ValueError for a blank CID")
-
-    try:
-        store.create_ticket(
-            employee_name="Someone", cid="1874", created_by="admin-1", guild_id="  "
-        )
-    except ValueError as error:
-        assert "Guild ID" in str(error)
-    else:
-        raise AssertionError("Expected a ValueError for a blank guild_id")
     store.close()
 
 

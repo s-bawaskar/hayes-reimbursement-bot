@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime, timedelta
@@ -126,13 +127,12 @@ class ReceiptStore:
         self.path = str(path)
         if self.path != ":memory:":
             Path(self.path).parent.mkdir(parents=True, exist_ok=True)
-        # check_same_thread=False: Flask's dev server (and any real WSGI server)
-        # dispatches requests across multiple threads while sharing one
-        # ReceiptStore/connection built once at app startup. SQLite's default
-        # build is thread-safe at the C level ("serialized" mode); Python's
-        # check_same_thread is an extra guard on top of that, not a safety
-        # requirement, and our own `_transaction()` already serializes writes
-        # with explicit BEGIN/COMMIT/ROLLBACK.
+        # check_same_thread=False: Flask's dev server dispatches requests across
+        # threads while sharing one ReceiptStore/connection built at app
+        # startup. SQLite's default build is thread-safe at the C level
+        # ("serialized" mode); `_lock` serializes `_transaction()` so two
+        # threads can't interleave BEGIN/COMMIT on the shared connection.
+        self._lock = threading.RLock()
         self._connection = sqlite3.connect(self.path, check_same_thread=False)
         self._connection.row_factory = sqlite3.Row
         self._connection.execute("PRAGMA foreign_keys = ON")
@@ -142,40 +142,6 @@ class ReceiptStore:
 
     def close(self) -> None:
         self._connection.close()
-
-    def register_ticket(
-        self,
-        *,
-        channel_id: str,
-        guild_id: str,
-        employee_name: str = "Unknown employee",
-        cid: str,
-        registered_by: str,
-    ) -> None:
-        employee_name = employee_name.strip()
-        cid = cid.strip()
-        if not employee_name:
-            raise ValueError("Employee name is required")
-        if not cid:
-            raise ValueError("CID is required")
-        now = datetime.now().astimezone().isoformat()
-        with self._transaction() as connection:
-            connection.execute(
-                """
-                INSERT INTO reimbursement_tickets (
-                    channel_id, guild_id, employee_name, cid,
-                    registered_by, registered_at, active
-                ) VALUES (?, ?, ?, ?, ?, ?, 1)
-                ON CONFLICT(channel_id) DO UPDATE SET
-                    guild_id = excluded.guild_id,
-                    employee_name = excluded.employee_name,
-                    cid = excluded.cid,
-                    registered_by = excluded.registered_by,
-                    registered_at = excluded.registered_at,
-                    active = 1
-                """,
-                (channel_id, guild_id, employee_name, cid, registered_by, now),
-            )
 
     def registered_channel_ids(self) -> set[str]:
         rows = self._connection.execute(
@@ -192,90 +158,9 @@ class ReceiptStore:
             (channel_id,),
         ).fetchone()
 
-    def create_ticket(
-        self,
-        *,
-        employee_name: str,
-        cid: str,
-        created_by: str,
-        guild_id: str,
-    ) -> int:
-        """Create a ticket independent of any Discord channel_id.
-
-        This is additive alongside the older `register_ticket`/`reimbursement_tickets`
-        path, which predates this table and is not yet fully retired.
-        `guild_id` is required (unlike the nullable column migration 5 added) so every
-        ticket created from here on has a real guild to scope admin permission
-        against; only pre-migration rows are left without one.
-        """
-        employee_name = employee_name.strip()
-        cid = cid.strip()
-        guild_id = guild_id.strip()
-        if not employee_name:
-            raise ValueError("Employee name is required")
-        if not cid:
-            raise ValueError("CID is required")
-        if not guild_id:
-            raise ValueError("Guild ID is required")
-        now = datetime.now().astimezone().isoformat()
-        with self._transaction() as connection:
-            cursor = connection.execute(
-                """
-                INSERT INTO tickets (employee_name, cid, created_by, created_at, active, guild_id)
-                VALUES (?, ?, ?, ?, 1, ?)
-                """,
-                (employee_name, cid, created_by, now, guild_id),
-            )
-            return int(cursor.lastrowid)
-
     def get_ticket(self, ticket_id: int) -> sqlite3.Row | None:
         return self._connection.execute(
             "SELECT * FROM tickets WHERE id = ?", (ticket_id,)
-        ).fetchone()
-
-    def list_tickets(self, *, active_only: bool = True) -> list[sqlite3.Row]:
-        if active_only:
-            return self._connection.execute(
-                "SELECT * FROM tickets WHERE active = 1 ORDER BY id"
-            ).fetchall()
-        return self._connection.execute("SELECT * FROM tickets ORDER BY id").fetchall()
-
-    def get_ticket_id_for_channel(self, channel_id: str) -> int | None:
-        """Look up the migrated `tickets.id` for a legacy Discord channel_id, if any."""
-        row = self._connection.execute(
-            "SELECT ticket_id FROM ticket_channel_map WHERE channel_id = ?",
-            (channel_id,),
-        ).fetchone()
-        return int(row["ticket_id"]) if row is not None else None
-
-    def set_guild_settings(
-        self,
-        *,
-        guild_id: str,
-        admin_role_id: str,
-        reminder_user_id: str | None,
-        configured_by: str,
-    ) -> None:
-        now = datetime.now().astimezone().isoformat()
-        with self._transaction() as connection:
-            connection.execute(
-                """
-                INSERT INTO guild_settings (
-                    guild_id, admin_role_id, reminder_user_id, configured_by, configured_at
-                ) VALUES (?, ?, ?, ?, ?)
-                ON CONFLICT(guild_id) DO UPDATE SET
-                    admin_role_id = excluded.admin_role_id,
-                    reminder_user_id = excluded.reminder_user_id,
-                    configured_by = excluded.configured_by,
-                    configured_at = excluded.configured_at
-                """,
-                (guild_id, admin_role_id, reminder_user_id, configured_by, now),
-            )
-
-    def get_guild_settings(self, guild_id: str) -> sqlite3.Row | None:
-        return self._connection.execute(
-            "SELECT * FROM guild_settings WHERE guild_id = ?",
-            (guild_id,),
         ).fetchone()
 
     def get_profile(self, discord_id: str) -> sqlite3.Row | None:
@@ -408,13 +293,6 @@ class ReceiptStore:
                     created_at=now,
                 )
 
-    def has_receipt_history(self, discord_id: str) -> bool:
-        row = self._connection.execute(
-            "SELECT EXISTS(SELECT 1 FROM receipts WHERE author_id = ?) AS has_history",
-            (discord_id,),
-        ).fetchone()
-        return bool(row["has_history"])
-
     def has_active_tow_truck(self, discord_id: str) -> bool:
         """Whether `discord_id` still has a truck assignment on file at all --
         there's no separate "returned" flag; the assignment simply gets
@@ -522,243 +400,6 @@ class ReceiptStore:
             assert row is not None
             return int(row["id"])
 
-    def get_period(self, period_id: int) -> sqlite3.Row | None:
-        return self._connection.execute(
-            "SELECT * FROM periods WHERE id = ?", (period_id,)
-        ).fetchone()
-
-    def get_ticket_finalization(self, channel_id: str) -> sqlite3.Row | None:
-        return self._connection.execute(
-            "SELECT * FROM ticket_finalizations WHERE channel_id = ?",
-            (channel_id,),
-        ).fetchone()
-
-    def finalize_ticket(self, channel_id: str, actor_id: str, *, paid: bool) -> int:
-        """Finalize a ticket (channel) whenever it is ready, independent of the calendar week.
-
-        Considers every receipt ever posted in the channel, not just the current period,
-        since a ticket may stay open across a period boundary before it is paid out.
-        Returns the finalized total in cents.
-        """
-        now = datetime.now().astimezone().isoformat()
-        with self._transaction() as connection:
-            finalization = self._get_or_create_ticket_finalization(connection, channel_id)
-            if finalization["status"] != "OPEN":
-                raise ValueError("This ticket has already been finalized")
-            unresolved = connection.execute(
-                """
-                SELECT COUNT(*) AS count FROM receipts
-                WHERE channel_id = ? AND status IN (
-                    'approval_pending', 'review_required', 'duplicate_review',
-                    'POST_FINALIZATION_REVIEW'
-                )
-                """,
-                (channel_id,),
-            ).fetchone()
-            assert unresolved is not None
-            if unresolved["count"]:
-                raise ValueError("Resolve all receipt review items before finalization")
-            total_cents = self.ticket_total_cents(channel_id)
-            connection.execute(
-                """
-                UPDATE ticket_finalizations
-                SET status = 'FINALIZED', paid = ?, total_cents = ?,
-                    finalized_by = ?, finalized_at = ?
-                WHERE channel_id = ?
-                """,
-                (int(paid), total_cents, actor_id, now, channel_id),
-            )
-            self._audit(
-                connection,
-                event_type="ticket_finalized",
-                actor_id=actor_id,
-                receipt_id=None,
-                period_id=None,
-                details={"channel_id": channel_id, "paid": paid, "total_cents": total_cents},
-                created_at=now,
-            )
-            return total_cents
-
-    def _get_or_create_ticket_finalization(
-        self, connection: sqlite3.Connection, channel_id: str
-    ) -> sqlite3.Row:
-        connection.execute(
-            "INSERT OR IGNORE INTO ticket_finalizations (channel_id) VALUES (?)",
-            (channel_id,),
-        )
-        row = connection.execute(
-            "SELECT * FROM ticket_finalizations WHERE channel_id = ?",
-            (channel_id,),
-        ).fetchone()
-        assert row is not None
-        return row
-
-    def save_receipt(
-        self,
-        *,
-        message_id: str,
-        channel_id: str,
-        author_id: str,
-        message_created_at: str,
-        content: str,
-        period_id: int,
-        parsed: ParsedReceipt,
-        calculation: CalculationResult | None = None,
-        actor_id: str | None = None,
-    ) -> int:
-        """Insert or replace the current message state and append one history version."""
-        calculation = calculation or calculate_receipt(parsed)
-        stored_status = calculation.status.value
-        stored_contribution_cents = calculation.contribution_cents
-        if calculation.status.value == "eligible":
-            stored_status = "approval_pending"
-            stored_contribution_cents = 0
-        now = datetime.now().astimezone().isoformat()
-        content_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
-        parsed_json = json.dumps(_parsed_to_dict(parsed), sort_keys=True)
-        calculation_json = json.dumps(_calculation_to_dict(calculation), sort_keys=True)
-        event_type = "created"
-
-        with self._transaction() as connection:
-            period = connection.execute(
-                "SELECT id FROM periods WHERE id = ?", (period_id,)
-            ).fetchone()
-            if period is None:
-                raise ValueError(f"Unknown reimbursement period: {period_id}")
-            finalization = self._get_or_create_ticket_finalization(connection, channel_id)
-            existing = connection.execute(
-                "SELECT id FROM receipts WHERE message_id = ?", (message_id,)
-            ).fetchone()
-            if finalization["status"] == "FINALIZED":
-                if existing is None:
-                    cursor = connection.execute(
-                        """
-                        INSERT INTO receipts (
-                            message_id, channel_id, author_id, message_created_at,
-                            current_content, content_hash, period_id, status,
-                            contribution_cents, parsed_json, calculation_json,
-                            created_at, updated_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'POST_FINALIZATION_REVIEW', 0, ?, ?, ?, ?)
-                        """,
-                        (
-                            message_id,
-                            channel_id,
-                            author_id,
-                            message_created_at,
-                            content,
-                            content_hash,
-                            period_id,
-                            parsed_json,
-                            calculation_json,
-                            now,
-                            now,
-                        ),
-                    )
-                    receipt_id = int(cursor.lastrowid)
-                else:
-                    receipt_id = int(existing["id"])
-                connection.execute(
-                    """
-                    INSERT INTO receipt_versions (
-                        receipt_id, event_type, content, content_hash,
-                        parsed_json, calculation_json, observed_at
-                    ) VALUES (?, 'post_finalization_review', ?, ?, ?, ?, ?)
-                    """,
-                    (receipt_id, content, content_hash, parsed_json, calculation_json, now),
-                )
-                self._audit(
-                    connection,
-                    event_type="post_finalization_receipt",
-                    actor_id=actor_id,
-                    receipt_id=receipt_id,
-                    period_id=period_id,
-                    details={"message_id": message_id, "content_hash": content_hash},
-                    created_at=now,
-                )
-                return receipt_id
-            if existing is None:
-                cursor = connection.execute(
-                    """
-                    INSERT INTO receipts (
-                        message_id, channel_id, author_id, message_created_at,
-                        current_content, content_hash, period_id, status,
-                        contribution_cents, parsed_json, calculation_json,
-                        created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        message_id,
-                        channel_id,
-                        author_id,
-                        message_created_at,
-                        content,
-                        content_hash,
-                        period_id,
-                        stored_status,
-                        stored_contribution_cents,
-                        parsed_json,
-                        calculation_json,
-                        now,
-                        now,
-                    ),
-                )
-                receipt_id = int(cursor.lastrowid)
-            else:
-                receipt_id = int(existing["id"])
-                event_type = "edited"
-                connection.execute(
-                    """
-                    UPDATE receipts
-                    SET channel_id = ?, author_id = ?, message_created_at = ?,
-                        current_content = ?, content_hash = ?, period_id = ?,
-                        status = ?, contribution_cents = ?, parsed_json = ?,
-                        calculation_json = ?, deleted_at = NULL, updated_at = ?
-                    WHERE id = ?
-                    """,
-                    (
-                        channel_id,
-                        author_id,
-                        message_created_at,
-                        content,
-                        content_hash,
-                        period_id,
-                        stored_status,
-                        stored_contribution_cents,
-                        parsed_json,
-                        calculation_json,
-                        now,
-                        receipt_id,
-                    ),
-                )
-
-            connection.execute(
-                """
-                INSERT INTO receipt_versions (
-                    receipt_id, event_type, content, content_hash,
-                    parsed_json, calculation_json, observed_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    receipt_id,
-                    event_type,
-                    content,
-                    content_hash,
-                    parsed_json,
-                    calculation_json,
-                    now,
-                ),
-            )
-            self._audit(
-                connection,
-                event_type=f"receipt_{event_type}",
-                actor_id=actor_id,
-                receipt_id=receipt_id,
-                period_id=period_id,
-                details={"message_id": message_id, "content_hash": content_hash},
-                created_at=now,
-            )
-            return receipt_id
-
     def save_web_receipt(
         self,
         *,
@@ -768,29 +409,17 @@ class ReceiptStore:
         period_id: int,
         parsed: ParsedReceipt,
         calculation: CalculationResult | None = None,
-        ticket_id: int | None = None,
     ) -> tuple[int, str, int]:
         """Store a receipt submitted through the website, linked to `author_id`.
 
-        `ticket_id` is optional and legacy at this point -- receipts are now tied
-        to the submitter's Discord account (and its `profiles` row) directly, not
-        to a per-submission ticket the user picks or creates; `admin_dashboard`
-        resolves a submitter's display identity via `profiles` first, falling
-        back to `ticket_id`/`channel_id` only for older rows that predate profiles.
-
         There is no Discord message behind this, so `message_id` is a synthetic
-        `web:<uuid>` value (still unique, still satisfies the existing NOT NULL
-        UNIQUE constraint) and `channel_id` is a synthetic placeholder -- neither
-        is a real Discord identifier, and neither is read by the Discord-era
-        `channel_id`-keyed queries (`ticket_finalizations`, `unresolved_receipts`,
-        etc.), which this method does not touch.
+        `web:<uuid>` value and `channel_id` a `web:<author_id>` placeholder, both
+        only there to satisfy the bot-era NOT NULL (UNIQUE) columns.
 
-        Unlike `save_receipt`, a clean 100%-eligible result is approved
-        immediately instead of left `approval_pending` for manual admin review --
-        review-required and ineligible-percentage results still queue at $0,
-        exactly like the Discord path. Returns (receipt_id, stored_status,
-        stored_contribution_cents) so the caller can show the outcome without a
-        second read.
+        A clean 100%-eligible result is approved immediately; review-required
+        and ineligible-percentage results are stored at $0. Returns
+        (receipt_id, stored_status, stored_contribution_cents) so the caller can
+        show the outcome without a second read.
         """
         calculation = calculation or calculate_receipt(parsed)
         stored_status = calculation.status.value
@@ -798,7 +427,7 @@ class ReceiptStore:
         if calculation.status.value == "eligible":
             stored_status = "approved"
         message_id = f"web:{uuid4().hex}"
-        channel_id = f"web:ticket:{ticket_id}" if ticket_id is not None else f"web:{author_id}"
+        channel_id = f"web:{author_id}"
         now = datetime.now().astimezone().isoformat()
         content_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
         parsed_json = json.dumps(_parsed_to_dict(parsed), sort_keys=True)
@@ -810,20 +439,14 @@ class ReceiptStore:
             ).fetchone()
             if period is None:
                 raise ValueError(f"Unknown reimbursement period: {period_id}")
-            if ticket_id is not None:
-                ticket = connection.execute(
-                    "SELECT id FROM tickets WHERE id = ?", (ticket_id,)
-                ).fetchone()
-                if ticket is None:
-                    raise ValueError(f"Unknown ticket: {ticket_id}")
             cursor = connection.execute(
                 """
                 INSERT INTO receipts (
                     message_id, channel_id, author_id, message_created_at,
                     current_content, content_hash, period_id, status,
-                    contribution_cents, parsed_json, calculation_json, ticket_id,
+                    contribution_cents, parsed_json, calculation_json,
                     created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     message_id,
@@ -837,7 +460,6 @@ class ReceiptStore:
                     stored_contribution_cents,
                     parsed_json,
                     calculation_json,
-                    ticket_id,
                     now,
                     now,
                 ),
@@ -861,7 +483,6 @@ class ReceiptStore:
                 details={
                     "message_id": message_id,
                     "content_hash": content_hash,
-                    "ticket_id": ticket_id,
                     "status": stored_status,
                     "contribution_cents": stored_contribution_cents,
                 },
@@ -909,24 +530,20 @@ class ReceiptStore:
         stat. `since` is an ISO-8601 timestamp restricting to payouts with
         `paid_at >= since`; omit it for all-time.
         """
+        # julianday() normalizes both sides to UTC; a plain string comparison
+        # would misorder a server-local `paid_at` against an IST-offset `since`.
+        where, params = "", ()
         if since is not None:
-            return self._connection.execute(
-                """
-                SELECT author_id, COALESCE(SUM(total_cents), 0) AS total_cents
-                FROM payouts
-                WHERE paid_at >= ?
-                GROUP BY author_id
-                ORDER BY total_cents DESC
-                """,
-                (since,),
-            ).fetchall()
+            where, params = "WHERE julianday(paid_at) >= julianday(?)", (since,)
         return self._connection.execute(
-            """
+            f"""
             SELECT author_id, COALESCE(SUM(total_cents), 0) AS total_cents
             FROM payouts
+            {where}
             GROUP BY author_id
             ORDER BY total_cents DESC
-            """
+            """,
+            params,
         ).fetchall()
 
     def record_payout(self, author_id: str, actor_id: str, *, note: str = "") -> int:
@@ -1031,92 +648,14 @@ class ReceiptStore:
                 created_at=now_dt.isoformat(),
             )
 
-    def mark_deleted(self, message_id: str, actor_id: str | None = None) -> bool:
-        now = datetime.now().astimezone().isoformat()
-        with self._transaction() as connection:
-            row = connection.execute(
-                "SELECT id, period_id FROM receipts WHERE message_id = ?", (message_id,)
-            ).fetchone()
-            if row is None:
-                return False
-            connection.execute(
-                """
-                UPDATE receipts
-                SET status = 'DELETED', contribution_cents = 0, deleted_at = ?, updated_at = ?
-                WHERE id = ?
-                """,
-                (now, now, row["id"]),
-            )
-            self._audit(
-                connection,
-                event_type="receipt_deleted",
-                actor_id=actor_id,
-                receipt_id=row["id"],
-                period_id=row["period_id"],
-                details={"message_id": message_id},
-                created_at=now,
-            )
-            return True
-
-    def approve_receipt(self, message_id: str, actor_id: str) -> int:
-        """Approve a calculated receipt and return its material contribution."""
-        now = datetime.now().astimezone().isoformat()
-        with self._transaction() as connection:
-            row = connection.execute(
-                """
-                SELECT id, period_id, channel_id, status, calculation_json
-                FROM receipts WHERE message_id = ?
-                """,
-                (message_id,),
-            ).fetchone()
-            if row is None:
-                raise ValueError("Receipt message was not found")
-            if row["status"] != "approval_pending":
-                raise ValueError("Only an approval-pending receipt can be approved")
-            finalization = connection.execute(
-                "SELECT status FROM ticket_finalizations WHERE channel_id = ?",
-                (row["channel_id"],),
-            ).fetchone()
-            if finalization is not None and finalization["status"] != "OPEN":
-                raise ValueError("Only receipts in an open ticket can be approved")
-            calculation = json.loads(row["calculation_json"])
-            contribution_cents = int(calculation["contribution_cents"])
-            connection.execute(
-                """
-                UPDATE receipts
-                SET status = 'approved', contribution_cents = ?, updated_at = ?
-                WHERE id = ?
-                """,
-                (contribution_cents, now, row["id"]),
-            )
-            self._audit(
-                connection,
-                event_type="receipt_approved",
-                actor_id=actor_id,
-                receipt_id=row["id"],
-                period_id=row["period_id"],
-                details={"message_id": message_id, "contribution_cents": contribution_cents},
-                created_at=now,
-            )
-            return contribution_cents
-
     def reject_receipt(self, message_id: str, actor_id: str, reason: str) -> None:
         """Reject a receipt, or reverse one that was already approved.
 
-        Both `approval_pending` (the original Discord admin-review case) and
-        `approved` (an already-decided receipt, including one Phase 4a
-        auto-approved -- the web dashboard's "undo" case) are valid starting
-        states; any other status (already rejected, deleted, review-required,
-        ineligible-percentage, post-finalization-review) is not, since none of
-        those are currently contributing money to reverse. Also blocked if the
-        receipt's own `payout_id` is set (the profile-based `payouts` flow --
-        see `record_payout`) or, for the older Discord-era path, if its
-        ticket has already been finalized (`ticket_finalizations`) -- either
-        way, money that's already been handed out must not be silently
-        un-counted from under a payout total that already included it. The
-        receipt's own `channel_id`/`ticket_id` columns are used to find that
-        ticket's finalization row (Discord-sourced receipts via `channel_id`,
-        web-sourced ones via `ticket_id`).
+        Only `approval_pending` and `approved` receipts can be rejected; no
+        other status is contributing money to reverse. Blocked once the
+        receipt is swept into a payout (`record_payout`), or if it belongs to a
+        bot-era ticket that was finalized (`ticket_finalizations`), so money
+        already handed out is never silently un-counted.
         """
         now = datetime.now().astimezone().isoformat()
         reason = reason.strip()
@@ -1192,196 +731,6 @@ class ReceiptStore:
         return self._connection.execute(
             "SELECT * FROM receipts ORDER BY author_id, created_at DESC, id DESC"
         ).fetchall()
-
-    def get_receipt(self, message_id: str) -> sqlite3.Row | None:
-        return self._connection.execute(
-            "SELECT * FROM receipts WHERE message_id = ?", (message_id,)
-        ).fetchone()
-
-    def unresolved_receipts(self, guild_id: str) -> list[sqlite3.Row]:
-        return self._connection.execute(
-            """
-            SELECT
-                receipts.message_id,
-                receipts.channel_id,
-                receipts.status,
-                receipts.period_id,
-                periods.starts_on,
-                periods.ends_on,
-                reimbursement_tickets.employee_name,
-                reimbursement_tickets.cid
-            FROM receipts
-            JOIN periods ON periods.id = receipts.period_id
-            JOIN reimbursement_tickets
-                ON reimbursement_tickets.channel_id = receipts.channel_id
-            WHERE reimbursement_tickets.guild_id = ?
-                AND receipts.status IN (
-                    'approval_pending', 'review_required', 'duplicate_review',
-                    'POST_FINALIZATION_REVIEW'
-                )
-            ORDER BY periods.starts_on, receipts.id
-            """,
-            (guild_id,),
-        ).fetchall()
-
-    def unresolved_guild_ids(self) -> set[str]:
-        rows = self._connection.execute(
-            """
-            SELECT DISTINCT reimbursement_tickets.guild_id AS guild_id
-            FROM receipts
-            JOIN reimbursement_tickets
-                ON reimbursement_tickets.channel_id = receipts.channel_id
-            WHERE receipts.status IN (
-                'approval_pending', 'review_required', 'duplicate_review',
-                'POST_FINALIZATION_REVIEW'
-            )
-            """
-        ).fetchall()
-        return {str(row["guild_id"]) for row in rows}
-
-    def reset_receipt_data(self, guild_id: str) -> None:
-        """Delete this guild's receipt history while preserving Ticket King registrations.
-
-        Scoped to the calling guild's channels only -- `periods` is left untouched since it
-        only holds shared calendar week boundaries, not guild-specific data.
-        """
-        with self._transaction() as connection:
-            channel_rows = connection.execute(
-                "SELECT channel_id FROM reimbursement_tickets WHERE guild_id = ?",
-                (guild_id,),
-            ).fetchall()
-            channel_ids = [str(row["channel_id"]) for row in channel_rows]
-            if not channel_ids:
-                return
-            placeholders = ",".join("?" for _ in channel_ids)
-            receipt_rows = connection.execute(
-                f"SELECT id FROM receipts WHERE channel_id IN ({placeholders})",
-                channel_ids,
-            ).fetchall()
-            receipt_ids = [int(row["id"]) for row in receipt_rows]
-            if receipt_ids:
-                receipt_placeholders = ",".join("?" for _ in receipt_ids)
-                connection.execute(
-                    f"DELETE FROM audit_events WHERE receipt_id IN ({receipt_placeholders})",
-                    receipt_ids,
-                )
-                connection.execute(
-                    f"DELETE FROM receipt_versions WHERE receipt_id IN ({receipt_placeholders})",
-                    receipt_ids,
-                )
-            connection.execute(
-                "DELETE FROM audit_events "
-                f"WHERE receipt_id IS NULL "
-                f"AND json_extract(details_json, '$.channel_id') IN ({placeholders})",
-                channel_ids,
-            )
-            connection.execute(
-                f"DELETE FROM receipts WHERE channel_id IN ({placeholders})", channel_ids
-            )
-            connection.execute(
-                f"DELETE FROM ticket_finalizations WHERE channel_id IN ({placeholders})",
-                channel_ids,
-            )
-            connection.execute(
-                f"DELETE FROM ticket_adjustments WHERE channel_id IN ({placeholders})",
-                channel_ids,
-            )
-
-    def period_total_cents(self, period_id: int) -> int:
-        row = self._connection.execute(
-            """
-            SELECT COALESCE(SUM(contribution_cents), 0) AS total
-            FROM receipts
-            WHERE period_id = ? AND status = 'approved'
-            """,
-            (period_id,),
-        ).fetchone()
-        assert row is not None
-        return int(row["total"])
-
-    def period_receipt_count(self, period_id: int) -> int:
-        row = self._connection.execute(
-            "SELECT COUNT(*) AS count FROM receipts WHERE period_id = ?",
-            (period_id,),
-        ).fetchone()
-        assert row is not None
-        return int(row["count"])
-
-    def ticket_total_cents(self, channel_id: str) -> int:
-        row = self._connection.execute(
-            """
-            SELECT COALESCE(SUM(contribution_cents), 0) AS total
-            FROM receipts
-            WHERE channel_id = ? AND status = 'approved'
-            """,
-            (channel_id,),
-        ).fetchone()
-        assert row is not None
-        return int(row["total"]) + self.ticket_adjustments_total_cents(channel_id)
-
-    def ticket_receipt_count(self, channel_id: str) -> int:
-        row = self._connection.execute(
-            "SELECT COUNT(*) AS count FROM receipts WHERE channel_id = ?",
-            (channel_id,),
-        ).fetchone()
-        assert row is not None
-        return int(row["count"])
-
-    def add_adjustment(
-        self, channel_id: str, amount_cents: int, reason: str, actor_id: str
-    ) -> int:
-        """Manually add (positive) or subtract (negative) cents from a ticket's total."""
-        reason = reason.strip()
-        if not reason:
-            raise ValueError("A reason is required for a manual adjustment")
-        if amount_cents == 0:
-            raise ValueError("Adjustment amount must not be zero")
-        now = datetime.now().astimezone().isoformat()
-        with self._transaction() as connection:
-            finalization = connection.execute(
-                "SELECT status FROM ticket_finalizations WHERE channel_id = ?",
-                (channel_id,),
-            ).fetchone()
-            if finalization is not None and finalization["status"] != "OPEN":
-                raise ValueError("Cannot adjust a finalized ticket")
-            cursor = connection.execute(
-                """
-                INSERT INTO ticket_adjustments (
-                    channel_id, amount_cents, reason, actor_id, created_at
-                ) VALUES (?, ?, ?, ?, ?)
-                """,
-                (channel_id, amount_cents, reason, actor_id, now),
-            )
-            adjustment_id = int(cursor.lastrowid)
-            self._audit(
-                connection,
-                event_type="ticket_adjusted",
-                actor_id=actor_id,
-                receipt_id=None,
-                period_id=None,
-                details={
-                    "channel_id": channel_id,
-                    "amount_cents": amount_cents,
-                    "reason": reason,
-                },
-                created_at=now,
-            )
-            return adjustment_id
-
-    def ticket_adjustments(self, channel_id: str) -> list[sqlite3.Row]:
-        return self._connection.execute(
-            "SELECT * FROM ticket_adjustments WHERE channel_id = ? ORDER BY id",
-            (channel_id,),
-        ).fetchall()
-
-    def ticket_adjustments_total_cents(self, channel_id: str) -> int:
-        row = self._connection.execute(
-            "SELECT COALESCE(SUM(amount_cents), 0) AS total FROM ticket_adjustments "
-            "WHERE channel_id = ?",
-            (channel_id,),
-        ).fetchone()
-        assert row is not None
-        return int(row["total"])
 
     def create_tow_truck(
         self,
@@ -1597,30 +946,45 @@ class ReceiptStore:
         nothing that should ever show as outstanding for them.
         """
         now = datetime.now().astimezone().isoformat()
-        with self._transaction() as connection:
-            profiles = connection.execute(
-                "SELECT discord_id, role FROM profiles WHERE status = 'approved'"
-            ).fetchall()
-            for profile in profiles:
-                exempt = profile["role"] in COMMISSION_EXEMPT_ROLES
-                connection.execute(
-                    """
-                    INSERT OR IGNORE INTO commission_payments (
-                        period_id, discord_id, amount_due_cents, paid, paid_at,
-                        marked_by, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        period_id,
-                        profile["discord_id"],
-                        0 if exempt else amount_due_cents,
-                        1 if exempt else 0,
-                        now if exempt else None,
-                        "system" if exempt else None,
-                        now,
-                        now,
-                    ),
+        exempt_placeholders = ",".join("?" for _ in COMMISSION_EXEMPT_ROLES)
+        # Runs on every Commission Management page view, so skip the write
+        # transaction entirely once every approved profile already has a row.
+        missing = self._connection.execute(
+            """
+            SELECT EXISTS(
+                SELECT 1 FROM profiles
+                WHERE status = 'approved' AND NOT EXISTS (
+                    SELECT 1 FROM commission_payments
+                    WHERE period_id = ? AND discord_id = profiles.discord_id
                 )
+            ) AS missing
+            """,
+            (period_id,),
+        ).fetchone()
+        if not missing["missing"]:
+            return
+        with self._transaction() as connection:
+            connection.execute(
+                f"""
+                WITH staff AS (
+                    SELECT discord_id, role IN ({exempt_placeholders}) AS exempt
+                    FROM profiles WHERE status = 'approved'
+                )
+                INSERT OR IGNORE INTO commission_payments (
+                    period_id, discord_id, amount_due_cents, paid, paid_at,
+                    marked_by, created_at, updated_at
+                )
+                SELECT
+                    ?, discord_id,
+                    CASE WHEN exempt THEN 0 ELSE ? END,
+                    exempt,
+                    CASE WHEN exempt THEN ? END,
+                    CASE WHEN exempt THEN 'system' END,
+                    ?, ?
+                FROM staff
+                """,
+                (*COMMISSION_EXEMPT_ROLES, period_id, amount_due_cents, now, now, now),
+            )
 
     def list_commission_payments(
         self, period_id: int, *, search: str | None = None
@@ -2129,14 +1493,23 @@ class ReceiptStore:
 
     @contextmanager
     def _transaction(self) -> Iterator[sqlite3.Connection]:
-        try:
-            self._connection.execute("BEGIN")
-            yield self._connection
-        except Exception:
-            self._connection.rollback()
-            raise
-        else:
-            self._connection.commit()
+        """One write transaction on the shared connection.
+
+        IMMEDIATE takes the write lock at BEGIN, so a transaction that reads
+        and then writes (e.g. `record_payout`) waits on busy_timeout for
+        another gunicorn worker instead of failing with SQLITE_BUSY when it
+        upgrades from a now-stale read snapshot. The lock keeps two threads
+        sharing this connection from nesting BEGINs.
+        """
+        with self._lock:
+            self._connection.execute("BEGIN IMMEDIATE")
+            try:
+                yield self._connection
+            except Exception:
+                self._connection.rollback()
+                raise
+            else:
+                self._connection.commit()
 
     @staticmethod
     def _audit(
