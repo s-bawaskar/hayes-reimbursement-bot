@@ -30,6 +30,7 @@ import secrets
 import sqlite3
 from collections.abc import Callable
 from datetime import date, datetime, time, timedelta
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from functools import wraps
 
 from flask import Flask, flash, redirect, render_template, request, session, url_for
@@ -58,6 +59,9 @@ _SARKAAR_RANK = profile_role_rank("Sarkaar")
 _MANAGER_RANK = profile_role_rank("Manager")
 _BOSS_RANK = profile_role_rank("Boss")
 
+# SQLite's INTEGER is a signed 64-bit value; anything larger fails on insert.
+_MAX_CENTS = 2**63 - 1
+
 
 def _parse_dollars_to_cents(value: str, *, field_label: str = "Amount") -> int:
     """Parse a hand-typed dollar amount (e.g. "150" or "150.50") into cents.
@@ -70,12 +74,17 @@ def _parse_dollars_to_cents(value: str, *, field_label: str = "Amount") -> int:
     if not value:
         raise ValueError(f"{field_label} is required")
     try:
-        dollars = float(value)
-    except ValueError as error:
+        dollars = Decimal(value)
+    except InvalidOperation as error:
         raise ValueError(f"{field_label} must be a number") from error
+    # Decimal accepts "nan"/"inf"; either would crash the int conversion below.
+    if not dollars.is_finite():
+        raise ValueError(f"{field_label} must be a number")
     if dollars < 0:
         raise ValueError(f"{field_label} can't be negative")
-    return round(dollars * 100)
+    if dollars * 100 > _MAX_CENTS:
+        raise ValueError(f"{field_label} is too large")
+    return int((dollars * 100).quantize(Decimal(1), rounding=ROUND_HALF_UP))
 
 
 def _commission_week_window(week_param: str | None) -> PeriodWindow:
@@ -186,6 +195,11 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
     # True` on login, which switches it to an actual persistent cookie valid
     # for this long.
     app.permanent_session_lifetime = timedelta(days=30)
+    # There are no CSRF tokens on the POST forms, so keep the session cookie
+    # off cross-site POSTs. Lax still sends it on Discord's top-level redirect
+    # back to /callback, so the OAuth state check keeps working.
+    app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+    app.config["SESSION_COOKIE_SECURE"] = settings.discord_redirect_uri.startswith("https://")
     app.jinja_env.filters["ist"] = _format_ist
     app.jinja_env.filters["ist_date"] = _format_ist_date
     app.jinja_env.filters["ist_time"] = _format_ist_time

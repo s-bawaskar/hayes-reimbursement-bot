@@ -1,8 +1,10 @@
 from unittest.mock import patch
 
+import pytest
+
 from hayes_bot.config import Settings
 from hayes_bot.storage import ReceiptStore
-from hayes_bot.web.app import create_app
+from hayes_bot.web.app import _parse_dollars_to_cents, create_app
 from hayes_bot.web.auth import AuthenticatedUser
 
 
@@ -1907,3 +1909,17 @@ def test_manager_second_conflicting_commission_request_is_blocked(tmp_path) -> N
     assert response.status_code == 200
     assert len(store.list_pending_changes("commission")) == 1
     store.close()
+
+
+@pytest.mark.parametrize(
+    ("typed", "cents"),
+    [("150", 15000), ("$1,500.50", 150050), ("0.285", 29), ("19.99", 1999)],
+)
+def test_parse_dollars_to_cents_rounds_exactly(typed: str, cents: int) -> None:
+    assert _parse_dollars_to_cents(typed) == cents
+
+
+@pytest.mark.parametrize("typed", ["nan", "inf", "-inf", "abc", "1e40", "-5", ""])
+def test_parse_dollars_to_cents_rejects_bad_input_with_value_error(typed: str) -> None:
+    with pytest.raises(ValueError):
+        _parse_dollars_to_cents(typed)
