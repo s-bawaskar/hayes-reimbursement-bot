@@ -43,6 +43,7 @@ from hayes_bot.storage import (
     EMPLOYEE_STATUSES,
     NOC_STATUSES,
     PROFILE_ROLES,
+    REJECTABLE_STATUSES,
     TOW_TRUCK_MODELS,
     ReceiptStore,
     profile_role_rank,
@@ -496,6 +497,7 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
                         _display_name_for(rejection["actor_id"]) if rejection else None
                     ),
                     "reject_reason": rejection["reason"] if rejection else None,
+                    "review_reason": _review_reason(receipt),
                 }
             )
         payouts = store.list_payouts(user.discord_id)
@@ -507,6 +509,15 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
             unpaid_total_cents=store.unpaid_total_cents(user.discord_id),
             payouts=payouts,
         )
+
+    def _review_reason(receipt: sqlite3.Row) -> str | None:
+        """Why the calculation sent a receipt to review, from its stored result."""
+        if receipt["status"] != "review_required" or not receipt["calculation_json"]:
+            return None
+        try:
+            return json.loads(receipt["calculation_json"]).get("reason")
+        except (ValueError, AttributeError):
+            return None
 
     def _submitter_label(receipt: sqlite3.Row) -> str:
         """Display identity for a receipt's submitter, preferring their profile.
@@ -590,8 +601,9 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
                     "id": receipt["id"],
                     "status": receipt["status"],
                     "contribution_cents": receipt["contribution_cents"],
-                    "can_reject": receipt["status"] in ("approval_pending", "approved")
-                    and not paid,
+                    "can_reject": receipt["status"] in REJECTABLE_STATUSES and not paid,
+                    "can_recalculate": receipt["status"] == "review_required",
+                    "review_reason": _review_reason(receipt),
                     "paid": paid,
                     "content": receipt["current_content"],
                     "submitted_at": receipt["message_created_at"],
@@ -645,6 +657,39 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
             return (str(error), 400)
 
         flash(f"Rejected receipt #{receipt_id}: {reason}")
+        return redirect(url_for("admin_submitter", discord_id=receipt["author_id"]))
+
+    @app.post("/admin/recalculate/<int:receipt_id>")
+    @require_login
+    @require_staff_access
+    def admin_recalculate(receipt_id: int):
+        user = _session_user()
+        assert user is not None
+        receipt = store.get_receipt_by_id(receipt_id)
+        if receipt is None:
+            return ("Receipt not found.", 404)
+
+        try:
+            status, contribution_cents = store.recalculate_receipt(
+                receipt_id,
+                actor_id=user.discord_id,
+                parsed=parse_receipt(receipt["current_content"]),
+            )
+        except ValueError as error:
+            return (str(error), 400)
+
+        if status == "approved":
+            flash(
+                f"Receipt #{receipt_id} recalculated and approved for "
+                f"${contribution_cents / 100:.2f}"
+            )
+        elif status == "review_required":
+            flash(
+                f"Receipt #{receipt_id} still can't be read automatically -- "
+                "reject it with a reason"
+            )
+        else:
+            flash(f"Receipt #{receipt_id} recalculated: not eligible ($0)")
         return redirect(url_for("admin_submitter", discord_id=receipt["author_id"]))
 
     @app.post("/admin/submitter/<discord_id>/payout")

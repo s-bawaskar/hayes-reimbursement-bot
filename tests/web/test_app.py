@@ -810,15 +810,106 @@ def test_admin_reject_rejects_an_already_rejected_receipt(tmp_path) -> None:
     client = app.test_client()
 
     set_logged_in_session(client, discord_id="user-1")
+    client.post("/submit", data={"content": "Repairs: Door x1\nDiscount: -100%"})
+    receipt = store.list_receipts_by_submitter("user-1")[0]
+
+    set_logged_in_session(client, discord_id="admin-1")
+    client.post(f"/admin/reject/{receipt['id']}", data={"reason": "Duplicate"})
+    response = client.post(f"/admin/reject/{receipt['id']}", data={"reason": "Again"})
+
+    assert response.status_code == 400
+    store.close()
+
+
+def test_admin_reject_closes_out_a_review_required_receipt(tmp_path) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "user-1")
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
+    client = app.test_client()
+
+    set_logged_in_session(client, discord_id="user-1")
     client.post("/submit", data={"content": "no percentage or repairs line here"})
     receipt = store.list_receipts_by_submitter("user-1")[0]
     assert receipt["status"] == "review_required"
 
     set_logged_in_session(client, discord_id="admin-1")
     response = client.post(
-        f"/admin/reject/{receipt['id']}", data={"reason": "Not eligible anyway"}
+        f"/admin/reject/{receipt['id']}", data={"reason": "Not a real receipt"}
     )
 
+    assert response.status_code == 302
+    assert store.get_receipt_by_id(receipt["id"])["status"] == "rejected"
+    store.close()
+
+
+def test_admin_submitter_page_shows_review_reason_and_actions(tmp_path) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "user-1")
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
+    client = app.test_client()
+
+    set_logged_in_session(client, discord_id="user-1")
+    client.post("/submit", data={"content": "Repairs: Door x1, Wing x2\nDiscount: -100%"})
+    receipt = store.list_receipts_by_submitter("user-1")[0]
+    assert receipt["status"] == "review_required"
+
+    assert b"Unknown repair type: wing" in client.get("/my-submissions").data
+
+    set_logged_in_session(client, discord_id="admin-1")
+    page = client.get("/admin/submitter/user-1").data
+    assert b"Unknown repair type: wing" in page
+    assert f"/admin/recalculate/{receipt['id']}".encode() in page
+    assert f"/admin/reject/{receipt['id']}".encode() in page
+    store.close()
+
+
+def test_admin_recalculate_approves_a_receipt_the_parser_can_now_read(tmp_path) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "user-1")
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
+    client = app.test_client()
+
+    set_logged_in_session(client, discord_id="user-1")
+    client.post("/submit", data={"content": "Repairs: Door x1\nDiscount: -100%"})
+    receipt = store.list_receipts_by_submitter("user-1")[0]
+    # Simulate a receipt queued before the parser learned to read it.
+    store._connection.execute(
+        "UPDATE receipts SET status = 'review_required', contribution_cents = 0 WHERE id = ?",
+        (receipt["id"],),
+    )
+    store._connection.commit()
+
+    set_logged_in_session(client, discord_id="admin-1")
+    response = client.post(f"/admin/recalculate/{receipt['id']}")
+
+    assert response.status_code == 302
+    recalculated = store.get_receipt_by_id(receipt["id"])
+    assert recalculated["status"] == "approved"
+    assert recalculated["contribution_cents"] > 0
+    audit = store._connection.execute(
+        "SELECT event_type, actor_id FROM audit_events WHERE receipt_id = ? ORDER BY id DESC",
+        (receipt["id"],),
+    ).fetchone()
+    assert audit["event_type"] == "receipt_recalculated"
+    assert audit["actor_id"] == "admin-1"
+    store.close()
+
+
+def test_admin_recalculate_rejects_a_receipt_not_in_review(tmp_path) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "user-1")
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
+    client = app.test_client()
+
+    set_logged_in_session(client, discord_id="user-1")
+    client.post("/submit", data={"content": "Repairs: Door x1\nDiscount: -100%"})
+    receipt = store.list_receipts_by_submitter("user-1")[0]
+
+    response = client.post(f"/admin/recalculate/{receipt['id']}")
+    assert response.status_code == 403
+
+    set_logged_in_session(client, discord_id="admin-1")
+    response = client.post(f"/admin/recalculate/{receipt['id']}")
     assert response.status_code == 400
     store.close()
 

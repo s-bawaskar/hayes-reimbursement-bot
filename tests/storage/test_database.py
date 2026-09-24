@@ -1074,7 +1074,7 @@ def test_reject_receipt_rejects_an_already_rejected_receipt(tmp_path) -> None:
     receipt = submit(store)
     store.reject_receipt(receipt["message_id"], actor_id="admin-1", reason="First rejection")
 
-    with pytest.raises(ValueError, match="approval-pending or approved"):
+    with pytest.raises(ValueError, match="approval-pending, approved, or review-required"):
         store.reject_receipt(receipt["message_id"], actor_id="admin-1", reason="Second attempt")
     store.close()
 

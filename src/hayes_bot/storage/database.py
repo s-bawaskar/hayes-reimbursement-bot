@@ -16,6 +16,8 @@ from hayes_bot.calculation.engine import calculate_receipt
 from hayes_bot.calculation.models import CalculationResult, ParsedReceipt
 from hayes_bot.storage.migrations import run_migrations
 
+REJECTABLE_STATUSES = ("approval_pending", "approved", "review_required")
+
 # A profile's descriptive rank, set via the Staff Management screen, lowest to
 # highest -- the ordering itself is meaningful, not just display order: index
 # doubles as rank for the actor-vs-target hierarchy checks in web/app.py (only
@@ -490,6 +492,84 @@ class ReceiptStore:
             )
             return receipt_id, stored_status, stored_contribution_cents
 
+    def recalculate_receipt(
+        self, receipt_id: int, *, actor_id: str, parsed: ParsedReceipt
+    ) -> tuple[str, int]:
+        """Re-run the calculation for a review-required receipt.
+
+        For when the parser or rules have since learned to read its text (a new
+        repair alias, say). The same outcome mapping as a fresh submission
+        applies: eligible is approved at the calculated amount, anything else
+        is stored at $0 -- a receipt that still can't be read just stays
+        review-required. Returns (stored_status, stored_contribution_cents).
+        """
+        calculation = calculate_receipt(parsed)
+        stored_status = calculation.status.value
+        if stored_status == "eligible":
+            stored_status = "approved"
+        stored_contribution_cents = calculation.contribution_cents
+        now = datetime.now().astimezone().isoformat()
+        parsed_json = json.dumps(_parsed_to_dict(parsed), sort_keys=True)
+        calculation_json = json.dumps(_calculation_to_dict(calculation), sort_keys=True)
+
+        with self._transaction() as connection:
+            row = connection.execute(
+                "SELECT id, period_id, status, current_content, content_hash FROM receipts "
+                "WHERE id = ?",
+                (receipt_id,),
+            ).fetchone()
+            if row is None:
+                raise ValueError("Receipt was not found")
+            if row["status"] != "review_required":
+                raise ValueError("Only a review-required receipt can be recalculated")
+            connection.execute(
+                """
+                UPDATE receipts
+                SET status = ?, contribution_cents = ?, parsed_json = ?,
+                    calculation_json = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    stored_status,
+                    stored_contribution_cents,
+                    parsed_json,
+                    calculation_json,
+                    now,
+                    row["id"],
+                ),
+            )
+            connection.execute(
+                """
+                INSERT INTO receipt_versions (
+                    receipt_id, event_type, content, content_hash,
+                    parsed_json, calculation_json, observed_at
+                ) VALUES (?, 'recalculated', ?, ?, ?, ?, ?)
+                """,
+                (
+                    row["id"],
+                    row["current_content"],
+                    row["content_hash"],
+                    parsed_json,
+                    calculation_json,
+                    now,
+                ),
+            )
+            self._audit(
+                connection,
+                event_type="receipt_recalculated",
+                actor_id=actor_id,
+                receipt_id=row["id"],
+                period_id=row["period_id"],
+                details={
+                    "previous_status": row["status"],
+                    "status": stored_status,
+                    "contribution_cents": stored_contribution_cents,
+                    "reason": calculation.reason,
+                },
+                created_at=now,
+            )
+        return stored_status, stored_contribution_cents
+
     def get_receipt_by_id(self, receipt_id: int) -> sqlite3.Row | None:
         return self._connection.execute(
             "SELECT * FROM receipts WHERE id = ?", (receipt_id,)
@@ -651,8 +731,9 @@ class ReceiptStore:
     def reject_receipt(self, message_id: str, actor_id: str, reason: str) -> None:
         """Reject a receipt, or reverse one that was already approved.
 
-        Only `approval_pending` and `approved` receipts can be rejected; no
-        other status is contributing money to reverse. Blocked once the
+        Only `approval_pending`, `approved`, and `review_required` receipts can
+        be rejected -- the last so an unreadable receipt can be closed out with
+        a reason instead of sitting in review forever. Blocked once the
         receipt is swept into a payout (`record_payout`), or if it belongs to a
         bot-era ticket that was finalized (`ticket_finalizations`), so money
         already handed out is never silently un-counted.
@@ -669,9 +750,10 @@ class ReceiptStore:
             ).fetchone()
             if row is None:
                 raise ValueError("Receipt message was not found")
-            if row["status"] not in ("approval_pending", "approved"):
+            if row["status"] not in REJECTABLE_STATUSES:
                 raise ValueError(
-                    "Only an approval-pending or approved receipt can be rejected"
+                    "Only an approval-pending, approved, or review-required receipt "
+                    "can be rejected"
                 )
             if row["payout_id"] is not None:
                 raise ValueError("This receipt has already been paid out and can't be rejected")

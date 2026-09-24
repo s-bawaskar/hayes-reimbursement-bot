@@ -77,6 +77,9 @@
             <div class="mt-1 text-sm text-ink dark:text-night">{{ row['rejected_by'] }}</div>
             <div class="mt-3 text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Reason</div>
             <div class="mt-1 text-sm text-ink dark:text-night">{{ row['reject_reason'] }}</div>
+          {% elif row['review_reason'] %}
+            <div class="text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Needs Review Because</div>
+            <div class="mt-1 text-sm text-caution-800 dark:text-caution-200">{{ row['review_reason'] }}</div>
           {% endif %}
           <div class="mt-3 text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Receipt Text</div>
           <pre class="mt-1 whitespace-pre-wrap break-words rounded-md border border-rule bg-paper-raised p-3 font-mono text-xs text-ink dark:border-graphite-600 dark:bg-graphite-900 dark:text-night">{{ row['content'] }}</pre>
