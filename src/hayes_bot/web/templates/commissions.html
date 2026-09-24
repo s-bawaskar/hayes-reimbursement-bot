@@ -115,6 +115,7 @@
               <span class="text-xs text-ink-muted dark:text-night-muted">{{ pending['summary'] }}</span>
               {% if can_approve_changes %}
               <form method="post" action="{{ url_for('pending_change_approve', pending_id=pending['id']) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <input type="hidden" name="week" value="{{ week_value }}">
                 <button type="submit"
                         class="rounded-md bg-safety-600 px-3 py-1.5 text-xs font-semibold text-paper-raised shadow-sm transition-colors hover:bg-safety-800">
@@ -122,6 +123,7 @@
                 </button>
               </form>
               <form method="post" action="{{ url_for('pending_change_reject', pending_id=pending['id']) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <input type="hidden" name="week" value="{{ week_value }}">
                 <button type="submit"
                         class="rounded-md border border-rule bg-paper px-3 py-1.5 text-xs font-semibold text-ink shadow-sm transition-colors hover:bg-paper-raised dark:border-graphite-600 dark:bg-graphite-700 dark:text-night dark:hover:bg-graphite-600">
@@ -131,6 +133,7 @@
               {% endif %}
             {% else %}
             <form method="post" action="{{ url_for('commission_toggle_paid', commission_id=row['id']) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
               <input type="hidden" name="week" value="{{ week_value }}">
               {% if row['paid'] %}
                 <button type="submit"
@@ -146,6 +149,7 @@
             </form>
             {% if row['fine_imposed'] == 1 %}
             <form method="post" action="{{ url_for('commission_set_fine', commission_id=row['id']) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
               <input type="hidden" name="week" value="{{ week_value }}">
               <button type="submit" name="decision" value="waive"
                       class="rounded-md border border-rule bg-paper px-3 py-1.5 text-xs font-semibold text-ink shadow-sm transition-colors hover:bg-paper-raised dark:border-graphite-600 dark:bg-graphite-700 dark:text-night dark:hover:bg-graphite-600">
@@ -154,6 +158,7 @@
             </form>
             {% elif row['fine_imposed'] == 0 %}
             <form method="post" action="{{ url_for('commission_set_fine', commission_id=row['id']) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
               <input type="hidden" name="week" value="{{ week_value }}">
               <button type="submit" name="decision" value="impose"
                       class="rounded-md bg-hazard-600 px-3 py-1.5 text-xs font-semibold text-paper-raised shadow-sm transition-colors hover:bg-hazard-800">
@@ -162,6 +167,7 @@
             </form>
             {% elif fine_eligible %}
             <form method="post" action="{{ url_for('commission_set_fine', commission_id=row['id']) }}" class="flex flex-nowrap gap-2">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
               <input type="hidden" name="week" value="{{ week_value }}">
               <button type="submit" name="decision" value="impose"
                       class="rounded-md bg-hazard-600 px-3 py-1.5 text-xs font-semibold text-paper-raised shadow-sm transition-colors hover:bg-hazard-800">
@@ -183,6 +189,7 @@
             {% if is_admin_user %}
             <form method="post" action="{{ url_for('commission_delete', commission_id=row['id']) }}"
                   onsubmit="return confirm('Delete {{ row['ingame_name'] }}\'s commission due for this week? This can\'t be undone.');">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
               <input type="hidden" name="week" value="{{ week_value }}">
               <button type="submit"
                       class="rounded-md p-1.5 text-ink-faint transition-colors hover:bg-hazard-100 hover:text-hazard-700 dark:hover:bg-hazard-900/40 dark:hover:text-hazard-300"
@@ -225,6 +232,7 @@
   <div class="w-full max-w-sm animate-modal-in rounded-lg bg-paper-raised p-6 shadow-xl dark:bg-graphite-800">
     <h2 class="font-display text-base font-semibold text-ink dark:text-night">Edit <span id="edit-commission-name"></span>'s Amount Due</h2>
     <form id="edit-commission-form" method="post" action="" class="mt-4 space-y-4">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="week" value="{{ week_value }}">
       <div>
         <label for="edit-commission-amount" class="block text-sm font-medium text-ink-muted dark:text-night-muted">Amount Due</label>

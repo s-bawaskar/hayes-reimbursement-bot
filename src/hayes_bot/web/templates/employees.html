@@ -158,6 +158,7 @@
     <h2 class="font-display text-base font-semibold text-ink dark:text-night">Add Employee</h2>
     <p class="mt-1 text-sm text-ink-muted dark:text-night-muted">Paste the character block below. Status, dates, and NOC can be set afterward.</p>
     <form method="post" action="{{ url_for('employee_record_create') }}" class="mt-4 space-y-4">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <textarea name="paste_text" rows="6" required
                 placeholder="Character Name : Dmitri Sarkaar&#10;Character ID : 2501&#10;Phone Number : 177-2962&#10;Rockstar License : aea0c8f9deba3032636ab71b546cd2bac8d5c433&#10;Discord : 706477292737527829"
                 class="block w-full resize-none rounded-md border border-rule p-3 font-mono text-xs text-ink shadow-sm transition-colors focus:border-steel-500 focus:outline-none focus:ring-2 focus:ring-steel-500/30 dark:border-graphite-600 dark:bg-graphite-900 dark:text-night dark:placeholder-graphite-500 dark:focus:border-steel-400"></textarea>
@@ -206,6 +207,7 @@
     <h2 class="font-display text-base font-semibold text-ink dark:text-night">Fill Missing Details</h2>
     <p class="mt-1 text-sm text-ink-muted dark:text-night-muted">Paste one or many character blocks. Each is matched by Character ID (the name must match too), and only blank Phone, Rockstar License, and Discord fields are filled. Nothing already set is overwritten.</p>
     <form method="post" action="{{ url_for('employee_records_fill_missing') }}" class="mt-4 space-y-4">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <textarea name="paste_text" rows="10" required
                 placeholder="1. **Character Name :** Ajay Vagh **Character ID :** 9282 **Phone Number :** ... **Rockstar License :** ... **Discord :** ...&#10;2. **Character Name :** ..."
                 class="block w-full resize-none rounded-md border border-rule p-3 font-mono text-xs text-ink shadow-sm transition-colors focus:border-steel-500 focus:outline-none focus:ring-2 focus:ring-steel-500/30 dark:border-graphite-600 dark:bg-graphite-900 dark:text-night dark:placeholder-graphite-500 dark:focus:border-steel-400"></textarea>
@@ -252,6 +254,7 @@
   <div class="w-full max-w-sm animate-modal-in rounded-lg bg-paper-raised p-6 shadow-xl dark:bg-graphite-800">
     <h2 class="font-display text-base font-semibold text-ink dark:text-night">Update <span id="edit-employee-name"></span></h2>
     <form id="edit-employee-form" method="post" action="" class="mt-4 space-y-4">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <div class="grid grid-cols-2 gap-3">
         <div>
           <label for="edit-employee-status" class="block text-sm font-medium text-ink-muted dark:text-night-muted">Status</label>
@@ -365,6 +368,7 @@
       license, and history. It can't be undone from here.
     </p>
     <form id="delete-employee-form" method="post" action="" class="mt-5 flex justify-end gap-2">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <button type="button" id="delete-employee-modal-cancel"
               class="rounded-md border border-rule bg-paper-raised px-3 py-2 text-sm font-semibold text-ink shadow-sm transition-colors hover:bg-paper dark:border-graphite-600 dark:bg-graphite-700 dark:text-night dark:hover:bg-graphite-600">
         Cancel

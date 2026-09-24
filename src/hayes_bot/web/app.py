@@ -207,12 +207,38 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
     # True` on login, which switches it to an actual persistent cookie valid
     # for this long.
     app.permanent_session_lifetime = timedelta(days=30)
-    # There are no CSRF tokens on the POST forms, so keep the session cookie
-    # off cross-site POSTs. Lax still sends it on Discord's top-level redirect
-    # back to /callback, so the OAuth state check keeps working.
+    # Every POST form also carries a CSRF token (see `check_csrf_token`); Lax
+    # is a second layer that keeps the cookie off cross-site POSTs while still
+    # sending it on Discord's top-level redirect back to /callback, so the
+    # OAuth state check keeps working.
     app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
     app.config["SESSION_COOKIE_SECURE"] = settings.discord_redirect_uri.startswith("https://")
     app.jinja_env.filters["ist"] = _format_ist
+
+    def csrf_token() -> str:
+        """This session's CSRF token, created on first use."""
+        token = session.get("csrf_token")
+        if not token:
+            token = secrets.token_urlsafe(32)
+            session["csrf_token"] = token
+        return token
+
+    app.jinja_env.globals["csrf_token"] = csrf_token
+
+    @app.before_request
+    def check_csrf_token():
+        """Reject a POST whose form token doesn't match the session's.
+
+        Every state-changing route is a POST, so this one check covers them
+        all; a form built on another site can't know the token.
+        """
+        if request.method != "POST" or not settings.hayes_csrf_enabled:
+            return None
+        expected = session.get("csrf_token")
+        submitted = request.form.get("csrf_token", "")
+        if not expected or not secrets.compare_digest(expected, submitted):
+            return ("This form has expired. Go back, reload the page, and try again.", 400)
+        return None
     app.jinja_env.filters["ist_date"] = _format_ist_date
     app.jinja_env.filters["ist_time"] = _format_ist_time
 

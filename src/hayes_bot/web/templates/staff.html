@@ -72,6 +72,7 @@
           {% if row['can_edit'] %}
             <form method="post" action="{{ url_for('staff_update', discord_id=profile['discord_id']) }}"
                   id="row-form-{{ loop.index }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
               <select name="role"
                       class="block w-full rounded-md border border-rule py-1.5 pl-3 pr-8 shadow-sm transition-colors focus:border-steel-500 focus:outline-none focus:ring-2 focus:ring-steel-500/30 dark:border-graphite-600 dark:bg-graphite-900 dark:text-night dark:focus:border-steel-400 sm:text-sm">
                 {% for choice in role_choices %}
@@ -137,6 +138,7 @@
       This can't be undone.
     </p>
     <form id="delete-profile-form" method="post" action="" class="mt-5 flex justify-end gap-2">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <button type="button" id="delete-profile-modal-cancel"
               class="rounded-md border border-rule bg-paper-raised px-3 py-2 text-sm font-semibold text-ink shadow-sm transition-colors hover:bg-paper dark:border-graphite-600 dark:bg-graphite-700 dark:text-night dark:hover:bg-graphite-600">
         Cancel

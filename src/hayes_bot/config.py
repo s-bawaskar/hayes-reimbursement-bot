@@ -20,6 +20,10 @@ class Settings(BaseSettings):
     # very first approver (there's no one else to approve them).
     hayes_sarkaar_discord_ids: str = ""
 
+    # Reject any POST without the session's CSRF token. Only ever turned off
+    # by tests that aren't about CSRF, so they can post forms directly.
+    hayes_csrf_enabled: bool = True
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

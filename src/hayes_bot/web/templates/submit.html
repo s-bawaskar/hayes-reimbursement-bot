@@ -16,6 +16,7 @@
   {% endif %}
 
   <form method="post" action="{{ url_for('submit_receipt') }}" class="mt-6 space-y-6" id="submit-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <div class="rounded-lg border border-rule bg-paper-raised p-5 shadow-sm transition-colors dark:border-graphite-600 dark:bg-graphite-800">
       <label for="content" class="block text-sm font-medium text-ink-muted dark:text-night-muted">Receipt text</label>
       <textarea id="content" name="content" rows="8" placeholder="Repairs: Door x1&#10;Discount: -100%"

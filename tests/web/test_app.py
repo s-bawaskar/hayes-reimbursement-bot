@@ -1,4 +1,6 @@
+import re
 from datetime import datetime
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -17,6 +19,8 @@ def settings(**overrides) -> Settings:
         "discord_client_secret": "secret-456",
         "discord_redirect_uri": "http://localhost:5000/callback",
         "flask_secret_key": "test-secret",
+        # Tests post forms directly; the CSRF check has its own tests below.
+        "hayes_csrf_enabled": False,
     }
     defaults.update(overrides)
     return Settings(_env_file=None, **defaults)
@@ -2159,3 +2163,68 @@ def test_commission_reminder_banner_is_hidden_once_paid(tmp_path) -> None:
     finally:
         patcher.stop()
         store.close()
+
+
+def test_post_without_a_csrf_token_is_rejected(tmp_path) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "user-1")
+    app = create_app(settings(hayes_csrf_enabled=True), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="user-1")
+
+    response = client.post("/submit", data={"content": "Repairs: Door x1\nDiscount: -100%"})
+
+    assert response.status_code == 400
+    assert store.list_receipts_by_submitter("user-1") == []
+    store.close()
+
+
+def test_post_with_a_wrong_csrf_token_is_rejected(tmp_path) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "user-1")
+    app = create_app(settings(hayes_csrf_enabled=True), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="user-1")
+    client.get("/submit")  # creates the session's real token
+
+    response = client.post(
+        "/submit",
+        data={"content": "Repairs: Door x1\nDiscount: -100%", "csrf_token": "forged"},
+    )
+
+    assert response.status_code == 400
+    assert store.list_receipts_by_submitter("user-1") == []
+    store.close()
+
+
+def test_post_with_the_token_from_the_rendered_form_succeeds(tmp_path) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "user-1")
+    app = create_app(settings(hayes_csrf_enabled=True), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="user-1")
+
+    page = client.get("/submit").data.decode()
+    token = re.search(r'name="csrf_token" value="([^"]+)"', page).group(1)
+    response = client.post(
+        "/submit",
+        data={"content": "Repairs: Door x1\nDiscount: -100%", "csrf_token": token},
+    )
+
+    assert response.status_code in (200, 302)
+    assert len(store.list_receipts_by_submitter("user-1")) == 1
+    store.close()
+
+
+def test_every_post_form_in_the_templates_carries_the_csrf_token() -> None:
+    templates = Path(__file__).resolve().parents[2] / "src" / "hayes_bot" / "web" / "templates"
+    missing = []
+    for template in templates.glob("*.html"):
+        text = template.read_text(encoding="utf-8")
+        for match in re.finditer(r"<form\b[^>]*>", text):
+            if 'method="post"' not in match.group(0).lower():
+                continue
+            following = text[match.end() : match.end() + 200]
+            if 'name="csrf_token"' not in following:
+                missing.append(f"{template.name}: {match.group(0)[:60]}")
+    assert missing == []
