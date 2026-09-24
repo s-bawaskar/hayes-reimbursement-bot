@@ -145,3 +145,33 @@ def test_fetch_discord_user_raises_when_username_is_missing() -> None:
     with patch("hayes_bot.web.discord_oauth.urllib.request.urlopen", return_value=mock_response):
         with pytest.raises(DiscordOAuthError, match="username"):
             fetch_discord_user("token-abc")
+
+
+def test_discord_calls_use_a_timeout() -> None:
+    mock_response = mock_json_response({"access_token": "token-1"})
+
+    with patch(
+        "hayes_bot.web.discord_oauth.urllib.request.urlopen", return_value=mock_response
+    ) as urlopen:
+        exchange_code_for_token("auth-code-1", settings())
+
+    assert urlopen.call_args.kwargs["timeout"] > 0
+
+
+@pytest.mark.parametrize(
+    "error", [urllib.error.URLError("connection refused"), TimeoutError("timed out")]
+)
+def test_exchange_code_for_token_wraps_network_errors(error: Exception) -> None:
+    with patch("hayes_bot.web.discord_oauth.urllib.request.urlopen", side_effect=error):
+        with pytest.raises(DiscordOAuthError, match="token exchange failed"):
+            exchange_code_for_token("auth-code-1", settings())
+
+
+def test_fetch_discord_user_raises_on_a_non_json_body() -> None:
+    response = MagicMock()
+    response.__enter__.return_value = response
+    response.read.return_value = b"<html>Cloudflare</html>"
+
+    with patch("hayes_bot.web.discord_oauth.urllib.request.urlopen", return_value=response):
+        with pytest.raises(DiscordOAuthError, match="user lookup failed"):
+            fetch_discord_user("access-token-1")

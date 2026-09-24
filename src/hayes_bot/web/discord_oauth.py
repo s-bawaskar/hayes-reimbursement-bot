@@ -41,6 +41,8 @@ SCOPE = "identify"
 # token endpoint, not a guess. Any descriptive, non-default value clears it.
 USER_AGENT = "hayes-vip-reimbursement (web OAuth2 client)"
 
+REQUEST_TIMEOUT_SECONDS = 10
+
 
 class DiscordOAuthError(RuntimeError):
     """Raised when Discord's OAuth2 API returns something we can't use."""
@@ -109,7 +111,13 @@ def fetch_discord_user(access_token: str) -> AuthenticatedUser:
 def _call(request: urllib.request.Request, *, what: str) -> dict[str, object]:
     request.add_header("User-Agent", USER_AGENT)
     try:
-        with urllib.request.urlopen(request) as response:
-            return json.loads(response.read())
+        # Without a timeout a stalled Discord connection pins a gunicorn worker forever.
+        with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT_SECONDS) as response:
+            payload = json.loads(response.read())
     except urllib.error.HTTPError as error:
         raise DiscordOAuthError(f"Discord {what} failed with status {error.code}") from error
+    except (urllib.error.URLError, TimeoutError, ValueError) as error:
+        raise DiscordOAuthError(f"Discord {what} failed: {error}") from error
+    if not isinstance(payload, dict):
+        raise DiscordOAuthError(f"Discord {what} returned an unexpected response")
+    return payload
