@@ -1125,3 +1125,46 @@ def test_reject_receipt_is_blocked_on_a_finalized_legacy_ticket(tmp_path, via: s
     assert unchanged["status"] == "approved"
     assert unchanged["contribution_cents"] > 0
     store.close()
+
+
+def test_fill_missing_employee_details_fills_only_blank_fields(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    blank_id = store.create_employee_record(
+        character_name="Ajay Vagh", character_id="9282", phone_number="766-5584",
+        date_joined="2026-09-01", actor_id="boss-1",
+    )
+    complete_id = store.create_employee_record(
+        character_name="Dino James", character_id="1684", rockstar_license="keep-me",
+        phone_number="1", discord_id="2", date_joined="2026-09-01", actor_id="boss-1",
+    )
+    store.create_employee_record(
+        character_name="Someone Else", character_id="7084",
+        date_joined="2026-09-01", actor_id="boss-1",
+    )
+
+    result = store.fill_missing_employee_details(
+        [
+            {"character_name": "ajay vagh", "character_id": "9282",
+             "phone_number": "000-0000", "rockstar_license": "lic-1", "discord_id": "d-1"},
+            {"character_name": "Dino James", "character_id": "1684",
+             "rockstar_license": "overwrite-attempt"},
+            {"character_name": "Akash Patil", "character_id": "7084", "rockstar_license": "x"},
+            {"character_name": "Nobody", "character_id": "1", "rockstar_license": "y"},
+        ],
+        actor_id="admin-1",
+    )
+
+    filled = store.get_employee_record(blank_id)
+    assert filled["rockstar_license"] == "lic-1"
+    assert filled["discord_id"] == "d-1"
+    assert filled["phone_number"] == "766-5584"  # already set, not overwritten
+    assert store.get_employee_record(complete_id)["rockstar_license"] == "keep-me"
+    assert result["updated"] == ["ajay vagh (CID 9282)"]
+    assert result["unchanged"] == ["Dino James (CID 1684)"]
+    assert len(result["name_mismatch"]) == 1
+    assert result["not_found"] == ["Nobody (CID 1)"]
+    audit = store._connection.execute(
+        "SELECT event_type, actor_id FROM audit_events ORDER BY id DESC"
+    ).fetchone()
+    assert audit["event_type"] == "employee_record_details_filled"
+    assert audit["actor_id"] == "admin-1"

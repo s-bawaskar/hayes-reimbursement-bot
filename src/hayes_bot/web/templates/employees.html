@@ -7,10 +7,18 @@
     <h1 class="font-display text-2xl font-semibold tracking-tight text-ink dark:text-night">Employee Records</h1>
     <p class="mt-1 text-sm text-ink-muted dark:text-night-muted">Who's joined, left, resigned, been fired or terminated, and why.</p>
   </div>
-  <button type="button" id="add-employee-open"
-          class="rounded-md bg-steel-600 px-4 py-2 text-sm font-semibold text-paper-raised shadow-sm transition-colors hover:bg-steel-700">
-    Add Employee
-  </button>
+  <div class="flex flex-wrap gap-2">
+    {% if is_admin_user %}
+    <button type="button" id="fill-missing-open"
+            class="rounded-md border border-rule bg-paper-raised px-4 py-2 text-sm font-semibold text-ink shadow-sm transition-colors hover:bg-paper dark:border-graphite-600 dark:bg-graphite-700 dark:text-night dark:hover:bg-graphite-600">
+      Fill Missing Details
+    </button>
+    {% endif %}
+    <button type="button" id="add-employee-open"
+            class="rounded-md bg-steel-600 px-4 py-2 text-sm font-semibold text-paper-raised shadow-sm transition-colors hover:bg-steel-700">
+      Add Employee
+    </button>
+  </div>
 </div>
 
 <form method="get" action="{{ url_for('employee_records') }}" class="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center">
@@ -191,6 +199,54 @@
     });
   })();
 </script>
+
+{% if is_admin_user %}
+<div id="fill-missing-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/50 px-4">
+  <div class="w-full max-w-lg animate-modal-in rounded-lg bg-paper-raised p-6 shadow-xl dark:bg-graphite-800">
+    <h2 class="font-display text-base font-semibold text-ink dark:text-night">Fill Missing Details</h2>
+    <p class="mt-1 text-sm text-ink-muted dark:text-night-muted">Paste one or many character blocks. Each is matched by Character ID (the name must match too), and only blank Phone, Rockstar License, and Discord fields are filled. Nothing already set is overwritten.</p>
+    <form method="post" action="{{ url_for('employee_records_fill_missing') }}" class="mt-4 space-y-4">
+      <textarea name="paste_text" rows="10" required
+                placeholder="1. **Character Name :** Ajay Vagh **Character ID :** 9282 **Phone Number :** ... **Rockstar License :** ... **Discord :** ...&#10;2. **Character Name :** ..."
+                class="block w-full resize-none rounded-md border border-rule p-3 font-mono text-xs text-ink shadow-sm transition-colors focus:border-steel-500 focus:outline-none focus:ring-2 focus:ring-steel-500/30 dark:border-graphite-600 dark:bg-graphite-900 dark:text-night dark:placeholder-graphite-500 dark:focus:border-steel-400"></textarea>
+      <div class="flex justify-end gap-2">
+        <button type="button" id="fill-missing-modal-cancel"
+                class="rounded-md border border-rule bg-paper-raised px-3 py-2 text-sm font-semibold text-ink shadow-sm transition-colors hover:bg-paper dark:border-graphite-600 dark:bg-graphite-700 dark:text-night dark:hover:bg-graphite-600">
+          Cancel
+        </button>
+        <button type="submit"
+                class="rounded-md bg-steel-600 px-3 py-2 text-sm font-semibold text-paper-raised shadow-sm transition-colors hover:bg-steel-700">
+          Fill Missing
+        </button>
+      </div>
+    </form>
+  </div>
+</div>
+<script>
+  (function () {
+    var modal = document.getElementById("fill-missing-modal");
+    var openButton = document.getElementById("fill-missing-open");
+    var cancelButton = document.getElementById("fill-missing-modal-cancel");
+    if (!openButton || !modal) {
+      return;
+    }
+    function closeModal() {
+      modal.classList.add("hidden");
+      modal.classList.remove("flex");
+    }
+    openButton.addEventListener("click", function () {
+      modal.classList.remove("hidden");
+      modal.classList.add("flex");
+    });
+    cancelButton.addEventListener("click", closeModal);
+    modal.addEventListener("click", function (event) {
+      if (event.target === modal) {
+        closeModal();
+      }
+    });
+  })();
+</script>
+{% endif %}
 
 <div id="edit-employee-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/50 px-4">
   <div class="w-full max-w-sm animate-modal-in rounded-lg bg-paper-raised p-6 shadow-xl dark:bg-graphite-800">

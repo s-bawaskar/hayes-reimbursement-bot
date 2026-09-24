@@ -1300,6 +1300,81 @@ class ReceiptStore:
             )
             return record_id
 
+    def fill_missing_employee_details(
+        self, records: list[dict[str, str]], *, actor_id: str
+    ) -> dict[str, list[str]]:
+        """Fill blank phone/license/Discord fields from pasted records.
+
+        Matched on Character ID, and only when the character name agrees too --
+        a CID typo would otherwise write someone's license onto the wrong
+        person. Never overwrites a field that already has a value. Returns
+        labels under "updated", "unchanged", "not_found", and "name_mismatch"
+        for the caller to report.
+        """
+        fillable = ("phone_number", "rockstar_license", "discord_id")
+        result: dict[str, list[str]] = {
+            "updated": [],
+            "unchanged": [],
+            "not_found": [],
+            "name_mismatch": [],
+        }
+        now = datetime.now().astimezone().isoformat()
+        with self._transaction() as connection:
+            for record in records:
+                name = record.get("character_name", "").strip()
+                cid = record.get("character_id", "").strip()
+                label = f"{name or '?'} (CID {cid or '?'})"
+                rows = (
+                    connection.execute(
+                        "SELECT * FROM employee_records WHERE TRIM(character_id) = ?", (cid,)
+                    ).fetchall()
+                    if cid
+                    else []
+                )
+                if not rows:
+                    result["not_found"].append(label)
+                    continue
+                matching = [
+                    row for row in rows if row["character_name"].strip().lower() == name.lower()
+                ]
+                if not matching:
+                    result["name_mismatch"].append(
+                        f"{label}, on record as {rows[0]['character_name']}"
+                    )
+                    continue
+                any_filled = False
+                for row in matching:
+                    filled = {
+                        field: record[field].strip()
+                        for field in fillable
+                        if record.get(field, "").strip() and not (row[field] or "").strip()
+                    }
+                    if not filled:
+                        continue
+                    any_filled = True
+                    assignments = ", ".join(f"{field} = ?" for field in filled)
+                    connection.execute(
+                        f"UPDATE employee_records SET {assignments}, updated_by = ?, "
+                        "updated_at = ? WHERE id = ?",
+                        (*filled.values(), actor_id, now, row["id"]),
+                    )
+                    self._audit(
+                        connection,
+                        event_type="employee_record_details_filled",
+                        actor_id=actor_id,
+                        receipt_id=None,
+                        period_id=None,
+                        details={
+                            "employee_record_id": row["id"],
+                            "character_name": row["character_name"],
+                            "character_id": row["character_id"],
+                            "filled": filled,
+                        },
+                        created_at=now,
+                    )
+                result["updated" if any_filled else "unchanged"].append(label)
+        return result
+
     def list_employee_records(
         self, *, search: str | None = None, status: str | None = None
     ) -> list[sqlite3.Row]:

@@ -1,4 +1,4 @@
-from hayes_bot.parsing import parse_employee_record
+from hayes_bot.parsing import parse_employee_record, parse_employee_records
 
 
 def test_parses_the_standard_pasted_block() -> None:
@@ -42,3 +42,45 @@ def test_skips_unrecognized_lines_and_missing_fields() -> None:
 
 def test_empty_text_returns_an_empty_dict() -> None:
     assert parse_employee_record("") == {}
+
+
+def test_parses_a_numbered_bold_list_with_one_record_per_line() -> None:
+    text = (
+        "1. **Character Name :** Ajay Vagh **Character ID :** 9282 "
+        "**Phone Number :** 766-5584 **Rockstar License :** 3324abc "
+        "**Discord :** 1190883954807541860\n"
+        "2. **Character Name :** Akash Patil **Character ID :** 7084 "
+        "**Phone Number :** 117-8996 **Rockstar License :** e4d0def "
+        "**Discord :** 1132981620773769297"
+    )
+
+    records = parse_employee_records(text)
+
+    assert records == [
+        {
+            "character_name": "Ajay Vagh",
+            "character_id": "9282",
+            "phone_number": "766-5584",
+            "rockstar_license": "3324abc",
+            "discord_id": "1190883954807541860",
+        },
+        {
+            "character_name": "Akash Patil",
+            "character_id": "7084",
+            "phone_number": "117-8996",
+            "rockstar_license": "e4d0def",
+            "discord_id": "1132981620773769297",
+        },
+    ]
+
+
+def test_parses_several_line_per_field_blocks() -> None:
+    text = (
+        "Character Name : Dmitri Sarkaar\nCharacter ID : 2501\n\n"
+        "Character Name : Dino James\nCharacter ID : 1684\nRockstar License : a35e"
+    )
+
+    records = parse_employee_records(text)
+
+    assert [record["character_name"] for record in records] == ["Dmitri Sarkaar", "Dino James"]
+    assert records[1]["rockstar_license"] == "a35e"

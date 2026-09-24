@@ -9,6 +9,8 @@
 
 from __future__ import annotations
 
+import re
+
 _FIELD_ALIASES = {
     "character name": "character_name",
     "name": "character_name",
@@ -43,3 +45,37 @@ def parse_employee_record(text: str) -> dict[str, str]:
             continue
         fields[key] = value.strip()
     return fields
+
+
+_LABEL_PATTERN = re.compile(
+    r"(?<![A-Za-z])("
+    + "|".join(sorted((re.escape(label) for label in _FIELD_ALIASES), key=len, reverse=True))
+    + r")[ \t]*:",
+    re.IGNORECASE,
+)
+_TRAILING_LIST_NUMBER = re.compile(r"\s*\d+\.\s*$")
+
+
+def parse_employee_records(text: str) -> list[dict[str, str]]:
+    """Parse many employee records pasted at once.
+
+    Handles both the one-field-per-line block and a numbered list with every
+    field on one line (``1. **Character Name :** Ajay Vagh **Character ID :**
+    9282 ...``) -- Discord bold markers and list numbers are stripped. A new
+    record starts each time a Character Name label appears again.
+    """
+    text = text.replace("**", "")
+    matches = list(_LABEL_PATTERN.finditer(text))
+    records: list[dict[str, str]] = []
+    current: dict[str, str] = {}
+    for index, match in enumerate(matches):
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
+        key = _FIELD_ALIASES[match.group(1).lower()]
+        value = _TRAILING_LIST_NUMBER.sub("", text[match.end() : end]).strip()
+        if key == "character_name" and current:
+            records.append(current)
+            current = {}
+        current[key] = value
+    if current:
+        records.append(current)
+    return records

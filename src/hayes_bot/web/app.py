@@ -37,7 +37,7 @@ from flask import Flask, flash, redirect, render_template, request, session, url
 
 from hayes_bot.calculation import calculate_receipt
 from hayes_bot.config import Settings
-from hayes_bot.parsing import parse_employee_record, parse_receipt
+from hayes_bot.parsing import parse_employee_record, parse_employee_records, parse_receipt
 from hayes_bot.storage import (
     DEFAULT_WEEKLY_COMMISSION_CENTS,
     EMPLOYEE_STATUSES,
@@ -1291,6 +1291,27 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
             return redirect(url_for("employee_records"))
 
         flash(f"Added {fields.get('character_name', 'employee')} to the roster.")
+        return redirect(url_for("employee_records"))
+
+    @app.post("/employees/fill-missing")
+    @require_login
+    @require_root
+    def employee_records_fill_missing():
+        user = _session_user()
+        assert user is not None
+        records = parse_employee_records(request.form.get("paste_text", ""))
+        if not records:
+            flash("No employee records found in the pasted text.")
+            return redirect(url_for("employee_records"))
+        result = store.fill_missing_employee_details(records, actor_id=user.discord_id)
+        flash(
+            f"Filled missing details for {len(result['updated'])} record(s); "
+            f"{len(result['unchanged'])} already complete."
+        )
+        if result["not_found"]:
+            flash("No record with that CID: " + ", ".join(result["not_found"]))
+        if result["name_mismatch"]:
+            flash("Skipped, name doesn't match the CID: " + "; ".join(result["name_mismatch"]))
         return redirect(url_for("employee_records"))
 
     @app.post("/employees/<int:record_id>/update")

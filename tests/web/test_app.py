@@ -2014,3 +2014,44 @@ def test_parse_dollars_to_cents_rounds_exactly(typed: str, cents: int) -> None:
 def test_parse_dollars_to_cents_rejects_bad_input_with_value_error(typed: str) -> None:
     with pytest.raises(ValueError):
         _parse_dollars_to_cents(typed)
+
+
+def test_employee_records_fill_missing_fills_blank_licenses_for_root(tmp_path) -> None:
+    store = make_store(tmp_path)
+    record_id = store.create_employee_record(
+        character_name="Ajay Vagh", character_id="9282",
+        date_joined="2026-09-01", actor_id="boss-1",
+    )
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="admin-1")
+
+    assert b"Fill Missing Details" in client.get("/employees").data
+    response = client.post(
+        "/employees/fill-missing",
+        data={
+            "paste_text": "1. **Character Name :** Ajay Vagh **Character ID :** 9282 "
+            "**Rockstar License :** 33246d4e **Discord :** 1190883954807541860"
+        },
+    )
+
+    assert response.status_code == 302
+    assert store.get_employee_record(record_id)["rockstar_license"] == "33246d4e"
+    store.close()
+
+
+def test_employee_records_fill_missing_requires_root(tmp_path) -> None:
+    store = make_store(tmp_path)
+    approve_profile(store, "boss-1", ingame_name="A Boss")
+    store.set_profile_role("boss-1", "Boss", actor_id="test-setup")
+    app = create_app(settings(), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="boss-1")
+
+    response = client.post(
+        "/employees/fill-missing",
+        data={"paste_text": "Character Name : X\nCharacter ID : 1\nRockstar License : y"},
+    )
+
+    assert response.status_code == 403
+    store.close()
