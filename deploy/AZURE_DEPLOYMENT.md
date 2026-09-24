@@ -109,8 +109,12 @@ in with Discord, fills in an in-game name + CID once, and sits at `pending` unti
 ### Automatic (`hayes-bot-deploy.timer`)
 
 Every 5 minutes, `scripts/auto_deploy.sh` runs as a `systemd` oneshot: it fetches
-`origin/main`, and if there are new commits, fast-forwards, reinstalls the package, and
-restarts `hayes-web`. If it's already up to date it's a no-op. Nothing runs if the pull
+`origin/main`, and if there are new commits, runs the test suite against them first (in a
+throwaway `git worktree`, so the live checkout isn't touched), then fast-forwards,
+reinstalls the package, and restarts `hayes-web`. If it's already up to date it's a no-op.
+If the tests fail, nothing is deployed and the log says `tests FAILED for <sha>`; that
+commit is recorded in `/var/lib/hayes-bot/deploy-failed-rev` so it isn't re-tested every
+5 minutes, and the next push is tested fresh. Nothing runs if the pull
 wouldn't be a clean fast-forward (e.g. the VM's checkout has diverged) -- the script
 aborts before touching the running service, so a bad state on the VM never gets silently
 overwritten.
