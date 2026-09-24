@@ -1,3 +1,4 @@
+from datetime import datetime
 from unittest.mock import patch
 
 import pytest
@@ -6,6 +7,7 @@ from hayes_bot.config import Settings
 from hayes_bot.storage import ReceiptStore
 from hayes_bot.web.app import _parse_dollars_to_cents, create_app
 from hayes_bot.web.auth import AuthenticatedUser
+from hayes_bot.workflow import IST
 
 
 def settings(**overrides) -> Settings:
@@ -2055,3 +2057,105 @@ def test_employee_records_fill_missing_requires_root(tmp_path) -> None:
 
     assert response.status_code == 403
     store.close()
+
+
+# 2026-09-20 is a Sunday; 2026-09-13 starts the week before it.
+_SUNDAY_EVENING = datetime(2026, 9, 20, 18, 30, tzinfo=IST)
+
+
+def _commission_client(tmp_path, now: datetime):
+    store = make_store(tmp_path)
+    approve_profile(store, "user-1")
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="user-1")
+    patcher = patch("hayes_bot.web.app._now_ist", return_value=now)
+    patcher.start()
+    return store, client, patcher
+
+
+def _mark_week_paid(store: ReceiptStore, starts_on: str, ends_on: str) -> None:
+    period_id = store.create_period(starts_on, ends_on)
+    store.ensure_commission_payments_for_period(period_id, amount_due_cents=50000)
+    for row in store.list_commission_payments(period_id):
+        store.set_commission_paid(row["id"], True, actor_id="admin-1")
+
+
+def test_my_submissions_shows_this_weeks_commission_as_pending(tmp_path) -> None:
+    store, client, patcher = _commission_client(
+        tmp_path, datetime(2026, 9, 16, 12, 0, tzinfo=IST)
+    )
+    try:
+        page = client.get("/my-submissions").data
+        assert b"This Week&#39;s Commission" in page or b"This Week's Commission" in page
+        assert b"Pending" in page
+        assert b"earlier week" not in page
+    finally:
+        patcher.stop()
+        store.close()
+
+
+def test_my_submissions_shows_paid_commission_and_earlier_unpaid_weeks(tmp_path) -> None:
+    store, client, patcher = _commission_client(
+        tmp_path, datetime(2026, 9, 16, 12, 0, tzinfo=IST)
+    )
+    try:
+        last_week = store.create_period("2026-09-07", "2026-09-13")
+        store.ensure_commission_payments_for_period(last_week, amount_due_cents=50000)
+        _mark_week_paid(store, "2026-09-14", "2026-09-20")
+
+        page = client.get("/my-submissions").data
+        assert b"Paid" in page
+        assert b"1 earlier week unpaid" in page
+        assert b"$500.00" in page
+    finally:
+        patcher.stop()
+        store.close()
+
+
+def test_my_submissions_hides_the_commission_card_for_exempt_roles(tmp_path) -> None:
+    store, client, patcher = _commission_client(
+        tmp_path, datetime(2026, 9, 16, 12, 0, tzinfo=IST)
+    )
+    try:
+        store.set_profile_role("user-1", "Manager", actor_id="test-setup")
+        page = client.get("/my-submissions").data
+        assert b"Commission" not in page.split(b"<main", 1)[1]
+    finally:
+        patcher.stop()
+        store.close()
+
+
+def test_commission_reminder_banner_shows_on_sunday_evening_when_unpaid(tmp_path) -> None:
+    store, client, patcher = _commission_client(tmp_path, _SUNDAY_EVENING)
+    try:
+        assert b"is still pending" in client.get("/submit").data
+    finally:
+        patcher.stop()
+        store.close()
+
+
+@pytest.mark.parametrize(
+    "now",
+    [
+        datetime(2026, 9, 20, 17, 59, tzinfo=IST),  # Sunday, before 6 PM
+        datetime(2026, 9, 19, 20, 0, tzinfo=IST),  # Saturday evening
+    ],
+)
+def test_commission_reminder_banner_is_hidden_outside_sunday_evening(tmp_path, now) -> None:
+    store, client, patcher = _commission_client(tmp_path, now)
+    try:
+        assert b"is still pending" not in client.get("/submit").data
+    finally:
+        patcher.stop()
+        store.close()
+
+
+def test_commission_reminder_banner_is_hidden_once_paid(tmp_path) -> None:
+    store, client, patcher = _commission_client(tmp_path, _SUNDAY_EVENING)
+    try:
+        _mark_week_paid(store, "2026-09-14", "2026-09-20")
+        assert b"is still pending" not in client.get("/submit").data
+    finally:
+        patcher.stop()
+        store.close()

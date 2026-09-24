@@ -321,6 +321,15 @@
         {% endif %}
       </header>
 
+      {% if commission_reminder_cents %}
+        <div class="w-full px-4 pt-4 sm:px-6 lg:px-8">
+          <div role="status" class="flex flex-wrap items-center justify-between gap-2 rounded-md border border-caution-300 bg-caution-100 px-4 py-3 text-sm text-caution-800 dark:border-caution-800 dark:bg-caution-900/40 dark:text-caution-200">
+            <span>Your commission for this week (<span class="font-mono font-semibold">${{ '%.2f' % (commission_reminder_cents / 100) }}</span>) is still pending. Pay it before the week closes at midnight.</span>
+            <a href="{{ url_for('my_submissions') }}" class="font-semibold underline underline-offset-2">View status</a>
+          </div>
+        </div>
+      {% endif %}
+
       {% with messages = get_flashed_messages() %}
         {% if messages %}
           <div class="w-full px-4 pt-4 sm:px-6 lg:px-8">

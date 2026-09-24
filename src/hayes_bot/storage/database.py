@@ -1104,6 +1104,37 @@ class ReceiptStore:
             ),
         )
 
+    def commission_status_for(self, discord_id: str, period_id: int) -> dict[str, object]:
+        """One staff member's commission standing, for their own view.
+
+        `current` is their due for `period_id` (None if they have no row for
+        it). `overdue_*` covers unpaid dues from weeks that started before
+        this one -- a due paid in advance for a later week isn't counted.
+        """
+        current = self._connection.execute(
+            "SELECT amount_due_cents, paid, paid_at FROM commission_payments "
+            "WHERE discord_id = ? AND period_id = ?",
+            (discord_id, period_id),
+        ).fetchone()
+        overdue = self._connection.execute(
+            """
+            SELECT COUNT(*) AS weeks,
+                   COALESCE(SUM(commission_payments.amount_due_cents), 0) AS total,
+                   COALESCE(MAX(commission_payments.fine_imposed = 1), 0) AS fined
+            FROM commission_payments
+            JOIN periods ON periods.id = commission_payments.period_id
+            WHERE commission_payments.discord_id = ? AND commission_payments.paid = 0
+              AND periods.starts_on < (SELECT starts_on FROM periods WHERE id = ?)
+            """,
+            (discord_id, period_id),
+        ).fetchone()
+        return {
+            "current": current,
+            "overdue_weeks": int(overdue["weeks"]),
+            "overdue_cents": int(overdue["total"]),
+            "overdue_fined": bool(overdue["fined"]),
+        }
+
     def pending_commission_total_cents(self) -> int:
         """All-time sum of unpaid commission dues, across every period."""
         row = self._connection.execute(

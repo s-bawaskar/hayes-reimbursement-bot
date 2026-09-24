@@ -39,6 +39,7 @@ from hayes_bot.calculation import calculate_receipt
 from hayes_bot.config import Settings
 from hayes_bot.parsing import parse_employee_record, parse_employee_records, parse_receipt
 from hayes_bot.storage import (
+    COMMISSION_EXEMPT_ROLES,
     DEFAULT_WEEKLY_COMMISSION_CENTS,
     EMPLOYEE_STATUSES,
     NOC_STATUSES,
@@ -86,6 +87,16 @@ def _parse_dollars_to_cents(value: str, *, field_label: str = "Amount") -> int:
     if dollars * 100 > _MAX_CENTS:
         raise ValueError(f"{field_label} is too large")
     return int((dollars * 100).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+
+
+def _now_ist() -> datetime:
+    """Current time in IST; a seam for tests that need a specific weekday/hour."""
+    return datetime.now().astimezone(IST)
+
+
+# The Sunday-evening "commission still pending" banner starts at this IST hour
+# and runs until the week closes at midnight.
+_COMMISSION_REMINDER_HOUR = 18
 
 
 def _commission_week_window(week_param: str | None) -> PeriodWindow:
@@ -232,7 +243,21 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
             discord_avatar_url(user.discord_id, user.avatar) if user is not None else None
         )
         profile_role_label = profile["role"] if profile is not None and profile["role"] else None
+        commission_reminder = None
+        now_ist = _now_ist()
+        if (
+            profile is not None
+            and profile["status"] == "approved"
+            and profile["role"] not in COMMISSION_EXEMPT_ROLES
+            and now_ist.weekday() == 6
+            and now_ist.hour >= _COMMISSION_REMINDER_HOUR
+        ):
+            status = _commission_status(profile["discord_id"])
+            current = status["current"]
+            if current is not None and not current["paid"]:
+                commission_reminder = current["amount_due_cents"]
         return {
+            "commission_reminder_cents": commission_reminder,
             "current_user": user,
             "is_admin_user": is_admin_user,
             "display_name": display_name,
@@ -501,14 +526,35 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
                 }
             )
         payouts = store.list_payouts(user.discord_id)
+        profile = store.get_profile(user.discord_id)
+        commission = (
+            _commission_status(user.discord_id)
+            if profile is not None and profile["role"] not in COMMISSION_EXEMPT_ROLES
+            else None
+        )
         return render_template(
             "my_submissions.html",
+            commission=commission,
             unpaid_rows=[row for row in rows if not row["paid"]],
             paid_rows=[row for row in rows if row["paid"]],
             paid_total_cents=store.paid_total_cents(user.discord_id),
             unpaid_total_cents=store.unpaid_total_cents(user.discord_id),
             payouts=payouts,
         )
+
+    def _commission_status(discord_id: str) -> dict[str, object]:
+        """This week's commission standing for one staff member.
+
+        Commission dues are otherwise only created when someone opens
+        Commission Management, so make sure this week's exist first --
+        otherwise a staff member would see nothing until an admin looked.
+        """
+        window = period_for_timestamp(_now_ist())
+        period_id = store.create_period(window.starts_on.isoformat(), window.ends_on.isoformat())
+        store.ensure_commission_payments_for_period(
+            period_id, amount_due_cents=DEFAULT_WEEKLY_COMMISSION_CENTS
+        )
+        return store.commission_status_for(discord_id, period_id)
 
     def _review_reason(receipt: sqlite3.Row) -> str | None:
         """Why the calculation sent a receipt to review, from its stored result."""

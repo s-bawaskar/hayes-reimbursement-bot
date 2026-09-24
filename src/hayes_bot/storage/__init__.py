@@ -1,6 +1,7 @@
 """SQLite persistence for reimbursement workflow data."""
 
 from .database import (
+    COMMISSION_EXEMPT_ROLES,
     DEFAULT_WEEKLY_COMMISSION_CENTS,
     EMPLOYEE_STATUSES,
     NOC_STATUSES,
@@ -12,6 +13,7 @@ from .database import (
 )
 
 __all__ = [
+    "COMMISSION_EXEMPT_ROLES",
     "DEFAULT_WEEKLY_COMMISSION_CENTS",
     "EMPLOYEE_STATUSES",
     "NOC_STATUSES",
