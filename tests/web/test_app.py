@@ -2279,3 +2279,65 @@ def test_admin_payout_undo_rejects_a_payout_belonging_to_someone_else(tmp_path) 
     assert response.status_code == 400
     assert len(store.list_payouts("user-2")) == 1
     store.close()
+
+
+def test_pending_change_goes_back_to_pending_when_applying_it_fails(tmp_path) -> None:
+    store = make_store(tmp_path)
+    _make_manager_and_boss(store)
+    pending_id = store.create_pending_change(
+        area="tow_truck",
+        action="create",
+        target_id=None,
+        payload={
+            "discord_id": "no-such-profile",
+            "deposit_cents": 15000,
+            "paid": False,
+            "date_assigned": "2026-09-20",
+            "truck_model": "MLT Flatbed Tow Truck",
+            "truck_number": "TOW-1",
+        },
+        summary="Add tow truck assignment for nobody",
+        requested_by="manager-1",
+    )
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="boss-1")
+
+    client.post(f"/pending-changes/{pending_id}/approve")
+
+    assert store.list_tow_trucks() == []
+    assert store.get_pending_change(pending_id)["status"] == "pending"
+    store.close()
+
+
+def test_approving_an_already_approved_change_does_not_apply_it_again(tmp_path) -> None:
+    store = make_store(tmp_path)
+    _make_manager_and_boss(store)
+    approve_profile(store, "employee-1", username="emp-disc", ingame_name="An Employee")
+    pending = store.create_pending_change(
+        area="tow_truck",
+        action="create",
+        target_id=None,
+        payload={
+            "discord_id": "employee-1",
+            "deposit_cents": 15000,
+            "paid": False,
+            "date_assigned": "2026-09-20",
+            "truck_model": "MLT Flatbed Tow Truck",
+            "truck_number": "TOW-1",
+        },
+        summary="Add tow truck assignment for An Employee",
+        requested_by="manager-1",
+    )
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="boss-1")
+    # A second approver that loaded the row while it was still pending.
+    stale_row = store.get_pending_change(pending)
+    client.post(f"/pending-changes/{pending}/approve")
+
+    with patch.object(store, "get_pending_change", return_value=stale_row):
+        client.post(f"/pending-changes/{pending}/approve")
+
+    assert len(store.list_tow_trucks()) == 1
+    store.close()

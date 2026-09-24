@@ -1631,15 +1631,33 @@ class ReceiptStore:
             (area,),
         ).fetchall()
 
+    def reopen_pending_change(self, pending_id: int, *, actor_id: str, reason: str) -> None:
+        """Put an approved change back to pending after applying it failed."""
+        now = datetime.now().astimezone().isoformat()
+        with self._transaction() as connection:
+            connection.execute(
+                "UPDATE pending_changes SET status = 'pending', resolved_by = NULL, "
+                "resolved_at = NULL WHERE id = ? AND status = 'approved'",
+                (pending_id,),
+            )
+            self._audit(
+                connection,
+                event_type="change_approval_reverted",
+                actor_id=actor_id,
+                receipt_id=None,
+                period_id=None,
+                details={"pending_change_id": pending_id, "reason": reason},
+                created_at=now,
+            )
+
     def resolve_pending_change(self, pending_id: int, *, approved: bool, actor_id: str) -> None:
         """Mark a pending change approved or rejected.
 
         Only ever updates `pending_changes` itself -- it never performs the
-        underlying mutation. Callers apply an approved change's
-        `payload_json` first, through the same store methods a Boss/Sarkaar's
-        own immediate edit would use, and only call this once that's
-        succeeded (so a failed apply leaves the request pending rather than
-        marked approved but never actually acted on).
+        underlying mutation. The check-and-update runs in one transaction, so
+        of two concurrent approvals only one gets through; callers approve
+        first, then apply the change's `payload_json`, and call
+        `reopen_pending_change` if that apply fails.
         """
         now = datetime.now().astimezone().isoformat()
         with self._transaction() as connection:

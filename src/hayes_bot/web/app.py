@@ -1308,12 +1308,19 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
         if pending["status"] != "pending":
             flash("This change has already been resolved.")
             return _redirect_for_pending(pending)
+        # Claim the change before applying it: resolving is atomic, so if two
+        # approvers click at once only one of them goes on to apply it.
+        try:
+            store.resolve_pending_change(pending_id, approved=True, actor_id=user.discord_id)
+        except ValueError:
+            flash("This change has already been resolved.")
+            return _redirect_for_pending(pending)
         try:
             _apply_pending_change(pending, actor_id=user.discord_id)
         except ValueError as error:
+            store.reopen_pending_change(pending_id, actor_id=user.discord_id, reason=str(error))
             flash(str(error))
             return _redirect_for_pending(pending)
-        store.resolve_pending_change(pending_id, approved=True, actor_id=user.discord_id)
         flash(f"Approved: {pending['summary']}.")
         return _redirect_for_pending(pending)
 
