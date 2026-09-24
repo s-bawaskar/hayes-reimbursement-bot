@@ -183,3 +183,14 @@ def test_bare_repairs_header_with_no_following_lines_requires_review() -> None:
 
     assert parsed.repair_lines == ()
     assert "repairs" in parsed.percentage_error.lower()
+
+
+def test_parses_the_tyr_abbreviation_as_tyre() -> None:
+    parsed = parse_receipt(
+        """Repairs: Engine(Ext) x1 $860, Body(Ext) x1 $710, Door x1 $100, Win x6 $360, Tyr x2 $80
+Sub $2110 -100% ($2110)"""
+    )
+
+    assert parsed.percentage_error is None
+    assert parsed.repair_lines[-1].repair_type is RepairType.TYRE
+    assert parsed.repair_lines[-1].quantity == 2

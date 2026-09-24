@@ -54,6 +54,7 @@ _REPAIR_ALIASES = {
     "win": RepairType.WINDOW,
     "tyre": RepairType.TYRE,
     "tire": RepairType.TYRE,
+    "tyr": RepairType.TYRE,
     "motor oil": RepairType.MOTOR_OIL,
     "oil": RepairType.MOTOR_OIL,
     "radiator": RepairType.RADIATOR,
