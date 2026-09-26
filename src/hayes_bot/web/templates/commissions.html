@@ -70,8 +70,8 @@
       </tr>
       {% set ns.prev_role = row['role'] %}
       {% endif %}
-      {# A due is fine-eligible once its week has ended and it's still unpaid -- computed here from columns that already exist, not stored. #}
-      {% set fine_eligible = (not row['paid']) and today >= week_end %}
+      {# A due is fine-eligible once its week has ended (Monday 00:00 IST, i.e. Sunday is still payable) and it's still unpaid -- computed here from columns that already exist, not stored. #}
+      {% set fine_eligible = (not row['paid']) and today > week_end %}
       {% set pending = pending_by_target.get(row['id']) %}
       <tr class="transition-colors hover:bg-paper dark:hover:bg-graphite-700/50">
         <td class="px-4 py-3 align-middle text-sm font-medium text-ink dark:text-night">{{ row['ingame_name'] }}</td>
