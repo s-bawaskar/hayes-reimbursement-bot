@@ -47,9 +47,20 @@
   </div>
 
   <div class="rounded-lg border border-rule bg-paper-raised p-5 shadow-sm dark:border-graphite-600 dark:bg-graphite-800">
-    <div class="text-sm font-medium text-ink-muted dark:text-night-muted">Pending Commission</div>
-    <div class="mt-1 font-mono text-3xl font-semibold text-caution-800 dark:text-caution-300">
-      ${{ '%.2f' % (stats['pending_commission_cents'] / 100) }}
+    <div class="flex items-center justify-between gap-2">
+      <div class="text-sm font-medium text-ink-muted dark:text-night-muted">Pending Commission</div>
+      <div class="flex rounded-md border border-rule text-xs dark:border-graphite-600" role="tablist">
+        <button type="button" role="tab" data-commission-tab="this" aria-selected="true"
+          class="rounded-l-md px-2 py-0.5 font-medium">This Week</button>
+        <button type="button" role="tab" data-commission-tab="last" aria-selected="false"
+          class="rounded-r-md px-2 py-0.5 font-medium">Last Week</button>
+      </div>
+    </div>
+    <div data-commission-panel="this" class="mt-1 font-mono text-3xl font-semibold text-caution-800 dark:text-caution-300">
+      ${{ '%.2f' % (stats['pending_commission_this_week_cents'] / 100) }}
+    </div>
+    <div data-commission-panel="last" hidden class="mt-1 font-mono text-3xl font-semibold text-hazard-700 dark:text-hazard-300">
+      ${{ '%.2f' % (stats['pending_commission_last_week_cents'] / 100) }}
     </div>
   </div>
 
@@ -58,4 +69,24 @@
     <div class="mt-1 font-mono text-3xl font-semibold text-ink dark:text-night">{{ stats['open_tickets'] }}</div>
   </div>
 </div>
+<script>
+  (() => {
+    const tabs = document.querySelectorAll("[data-commission-tab]");
+    const active = ["bg-caution-100", "text-caution-800", "dark:bg-caution-900/40", "dark:text-caution-200"];
+    const idle = ["text-ink-muted", "dark:text-night-muted"];
+    function select(name) {
+      tabs.forEach((tab) => {
+        const on = tab.dataset.commissionTab === name;
+        tab.setAttribute("aria-selected", on);
+        tab.classList.remove(...(on ? idle : active));
+        tab.classList.add(...(on ? active : idle));
+      });
+      document.querySelectorAll("[data-commission-panel]").forEach((panel) => {
+        panel.hidden = panel.dataset.commissionPanel !== name;
+      });
+    }
+    tabs.forEach((tab) => tab.addEventListener("click", () => select(tab.dataset.commissionTab)));
+    select("this");
+  })();
+</script>
 {% endblock %}

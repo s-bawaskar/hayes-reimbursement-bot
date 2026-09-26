@@ -824,6 +824,15 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
         all_time_totals = store.payout_totals_by_author()
         period_top = _top_current_staff_payout(period_totals)
         all_time_top = _top_current_staff_payout(all_time_totals)
+        # Make sure this week's dues exist even if nobody has opened
+        # Commission Management yet, so the card isn't a misleading $0.
+        store.ensure_commission_payments_for_period(
+            store.create_period(
+                week_window.starts_on.isoformat(), week_window.ends_on.isoformat()
+            ),
+            amount_due_cents=DEFAULT_WEEKLY_COMMISSION_CENTS,
+        )
+        last_week_starts_on = week_window.starts_on - timedelta(days=7)
 
         stats = {
             "active_staff": len(store.list_employee_records(status="Active")),
@@ -835,7 +844,14 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
                 _display_name_for(all_time_top["author_id"]) if all_time_top else None
             ),
             "all_time_top_cents": all_time_top["total_cents"] if all_time_top else 0,
-            "pending_commission_cents": store.pending_commission_total_cents(),
+            "pending_commission_this_week_cents": store.pending_commission_cents_for_week(
+                week_window.starts_on.isoformat(),
+                exclude_discord_ids=settings.sarkaar_discord_ids,
+            ),
+            "pending_commission_last_week_cents": store.pending_commission_cents_for_week(
+                last_week_starts_on.isoformat(),
+                exclude_discord_ids=settings.sarkaar_discord_ids,
+            ),
             "open_tickets": len(store.registered_channel_ids()),
         }
         return render_template("dashboard.html", stats=stats, week_window=week_window)

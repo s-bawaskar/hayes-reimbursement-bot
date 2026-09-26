@@ -999,6 +999,33 @@ def test_ensure_commission_payments_exempts_leadership_and_is_idempotent(tmp_pat
     store.close()
 
 
+def test_pending_commission_for_week_skips_leadership_root_and_other_weeks(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    for discord_id, cid in (("mech-1", "1"), ("mech-2", "2"), ("promoted-1", "3"), ("root-1", "4")):
+        store.create_profile(
+            discord_id, username=discord_id, ingame_name=discord_id, cid=cid, status="approved"
+        )
+    last_week = store.create_period("2026-09-14", "2026-09-20")
+    this_week = store.create_period("2026-09-21", "2026-09-27")
+    store.ensure_commission_payments_for_period(last_week, amount_due_cents=1_500_000)
+    store.ensure_commission_payments_for_period(this_week, amount_due_cents=1_500_000)
+    # Promoted after their dues were created -- still shouldn't count.
+    store.set_profile_role("promoted-1", "Manager", actor_id="root-1")
+    paid = next(
+        row for row in store.list_commission_payments(this_week) if row["discord_id"] == "mech-2"
+    )
+    store.set_commission_paid(paid["id"], True, actor_id="root-1")
+
+    assert store.pending_commission_cents_for_week(
+        "2026-09-21", exclude_discord_ids={"root-1"}
+    ) == 1_500_000
+    assert store.pending_commission_cents_for_week(
+        "2026-09-14", exclude_discord_ids={"root-1"}
+    ) == 3_000_000
+    assert store.pending_commission_cents_for_week("2026-09-07") == 0
+    store.close()
+
+
 def test_payout_totals_since_compares_instants_not_offset_strings(tmp_path) -> None:
     store = ReceiptStore(tmp_path / "hayes.sqlite3")
     for author_id, paid_at in (

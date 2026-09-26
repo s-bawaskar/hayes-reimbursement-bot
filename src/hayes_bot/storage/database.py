@@ -6,7 +6,7 @@ import hashlib
 import json
 import sqlite3
 import threading
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -1140,11 +1140,35 @@ class ReceiptStore:
             "overdue_fined": bool(overdue["fined"]),
         }
 
-    def pending_commission_total_cents(self) -> int:
-        """All-time sum of unpaid commission dues, across every period."""
+    def pending_commission_cents_for_week(
+        self, starts_on: str, *, exclude_discord_ids: Iterable[str] = ()
+    ) -> int:
+        """Sum of unpaid commission dues for the week starting `starts_on`.
+
+        Skips `COMMISSION_EXEMPT_ROLES` by their *current* role (a due created
+        before someone was promoted would otherwise still count) plus any
+        `exclude_discord_ids` -- the hardcoded Sarkaar admins, whose profile
+        role may not say "Sarkaar".
+        """
+        excluded = tuple(exclude_discord_ids)
+        role_placeholders = ",".join("?" for _ in COMMISSION_EXEMPT_ROLES)
+        id_clause = (
+            f"AND commission_payments.discord_id NOT IN ({','.join('?' for _ in excluded)})"
+            if excluded
+            else ""
+        )
         row = self._connection.execute(
-            "SELECT COALESCE(SUM(amount_due_cents), 0) AS total FROM commission_payments "
-            "WHERE paid = 0"
+            f"""
+            SELECT COALESCE(SUM(commission_payments.amount_due_cents), 0) AS total
+            FROM commission_payments
+            JOIN periods ON periods.id = commission_payments.period_id
+            JOIN profiles ON profiles.discord_id = commission_payments.discord_id
+            WHERE commission_payments.paid = 0
+              AND periods.starts_on = ?
+              AND COALESCE(profiles.role, '') NOT IN ({role_placeholders})
+              {id_clause}
+            """,
+            (starts_on, *COMMISSION_EXEMPT_ROLES, *excluded),
         ).fetchone()
         assert row is not None
         return int(row["total"])
