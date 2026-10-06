@@ -588,6 +588,84 @@ class ReceiptStore:
             )
         return stored_status, stored_contribution_cents
 
+    def approve_receipt_with_amount(
+        self, receipt_id: int, amount_cents: int, *, actor_id: str, note: str = ""
+    ) -> None:
+        """Approve a review-required receipt at an amount an admin worked out
+        by hand, for when the parser still can't read it. The manual amount,
+        who set it and why are kept in `calculation_json` (`manual`) so the
+        receipt shows it was hand-approved, not calculated."""
+        if amount_cents < 0:
+            raise ValueError("Amount can't be negative")
+        note = note.strip()
+        now = datetime.now().astimezone().isoformat()
+        with self._transaction() as connection:
+            row = connection.execute(
+                "SELECT id, period_id, status, current_content, content_hash, "
+                "parsed_json, calculation_json FROM receipts WHERE id = ?",
+                (receipt_id,),
+            ).fetchone()
+            if row is None:
+                raise ValueError("Receipt was not found")
+            if row["status"] != "review_required":
+                raise ValueError("Only a review-required receipt can be approved by hand")
+            previous_reason = None
+            if row["calculation_json"]:
+                previous_reason = json.loads(row["calculation_json"]).get("reason")
+            calculation_json = json.dumps(
+                {
+                    "status": "eligible",
+                    "contribution_cents": amount_cents,
+                    "reason": None,
+                    "manual": {
+                        "amount_cents": amount_cents,
+                        "approved_by": actor_id,
+                        "approved_at": now,
+                        "note": note,
+                        "review_reason": previous_reason,
+                    },
+                },
+                sort_keys=True,
+            )
+            connection.execute(
+                """
+                UPDATE receipts
+                SET status = 'approved', contribution_cents = ?, calculation_json = ?,
+                    updated_at = ?
+                WHERE id = ?
+                """,
+                (amount_cents, calculation_json, now, row["id"]),
+            )
+            connection.execute(
+                """
+                INSERT INTO receipt_versions (
+                    receipt_id, event_type, content, content_hash,
+                    parsed_json, calculation_json, observed_at
+                ) VALUES (?, 'manually_approved', ?, ?, ?, ?, ?)
+                """,
+                (
+                    row["id"],
+                    row["current_content"],
+                    row["content_hash"],
+                    row["parsed_json"] or "{}",
+                    calculation_json,
+                    now,
+                ),
+            )
+            self._audit(
+                connection,
+                event_type="receipt_manually_approved",
+                actor_id=actor_id,
+                receipt_id=row["id"],
+                period_id=row["period_id"],
+                details={
+                    "amount_cents": amount_cents,
+                    "note": note,
+                    "review_reason": previous_reason,
+                },
+                created_at=now,
+            )
+
     def get_receipt_by_id(self, receipt_id: int) -> sqlite3.Row | None:
         return self._connection.execute(
             "SELECT * FROM receipts WHERE id = ?", (receipt_id,)

@@ -689,6 +689,9 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
                 store.get_rejection(receipt["id"]) if receipt["status"] == "rejected" else None
             )
             paid = receipt["payout_id"] is not None
+            manual = None
+            if receipt["status"] == "approved" and receipt["calculation_json"]:
+                manual = json.loads(receipt["calculation_json"]).get("manual")
             rows.append(
                 {
                     "id": receipt["id"],
@@ -704,6 +707,10 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
                         _display_name_for(rejection["actor_id"]) if rejection else None
                     ),
                     "reject_reason": rejection["reason"] if rejection else None,
+                    "manual_approved_by": (
+                        _display_name_for(manual["approved_by"]) if manual else None
+                    ),
+                    "manual_note": manual["note"] if manual else None,
                 }
             )
         payouts = []
@@ -778,12 +785,38 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
             )
         elif status == "review_required":
             flash(
-                f"Receipt #{receipt_id} still can't be read automatically -- "
-                "reject it with a reason"
+                f"Receipt #{receipt_id} still can't be read automatically. "
+                "Use Set Amount to approve it by hand, or reject it with a reason."
             )
         else:
             flash(f"Receipt #{receipt_id} recalculated: not eligible ($0)")
         return redirect(url_for("admin_submitter", discord_id=receipt["author_id"]))
+
+    @app.post("/admin/approve-amount/<int:receipt_id>")
+    @require_login
+    @require_root
+    def admin_approve_amount(receipt_id: int):
+        user = _session_user()
+        assert user is not None
+        receipt = store.get_receipt_by_id(receipt_id)
+        if receipt is None:
+            return ("Receipt not found.", 404)
+        back = redirect(url_for("admin_submitter", discord_id=receipt["author_id"]))
+        try:
+            amount_cents = _parse_dollars_to_cents(
+                request.form.get("amount", ""), field_label="Amount"
+            )
+            store.approve_receipt_with_amount(
+                receipt_id,
+                amount_cents,
+                actor_id=user.discord_id,
+                note=request.form.get("note", ""),
+            )
+        except ValueError as error:
+            flash(str(error))
+            return back
+        flash(f"Receipt #{receipt_id} approved for ${amount_cents / 100:.2f}.")
+        return back
 
     @app.post("/admin/submitter/<discord_id>/payout")
     @require_login
