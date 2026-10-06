@@ -12,6 +12,7 @@ import urllib.request
 from collections.abc import Iterable
 from datetime import date, datetime, timedelta
 
+from hayes_bot.config import DEFAULT_WEBHOOK_AVATAR_URL, DEFAULT_WEBHOOK_USERNAME
 from hayes_bot.storage import (
     COMMISSION_EXEMPT_ROLES,
     DEFAULT_WEEKLY_COMMISSION_CENTS,
@@ -29,11 +30,15 @@ def post_message(
     *,
     role_ids: Iterable[str] = (),
     user_ids: Iterable[str] = (),
+    username: str = DEFAULT_WEBHOOK_USERNAME,
+    avatar_url: str = DEFAULT_WEBHOOK_AVATAR_URL,
 ) -> None:
     """Post one message. Only the given roles/users can be pinged by it,
     whatever else ends up in the text (no @everyone, no stray mentions)."""
     payload = {
         "content": content,
+        "username": username,
+        "avatar_url": avatar_url,
         "allowed_mentions": {
             "parse": [],
             "roles": list(role_ids),

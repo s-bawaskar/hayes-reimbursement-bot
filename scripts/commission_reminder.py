@@ -18,7 +18,11 @@ import os
 from datetime import datetime
 from pathlib import Path
 
-from hayes_bot.config import DEFAULT_REMINDER_ROLE_ID
+from hayes_bot.config import (
+    DEFAULT_REMINDER_ROLE_ID,
+    DEFAULT_WEBHOOK_AVATAR_URL,
+    DEFAULT_WEBHOOK_USERNAME,
+)
 from hayes_bot.discord_webhook import post_message, reminder_message, unpaid_staff_names
 from hayes_bot.storage import ReceiptStore
 from hayes_bot.workflow import IST, period_for_timestamp
@@ -52,7 +56,14 @@ def run(
 
     if not webhook_url:
         return f"HAYES_REMINDER_WEBHOOK_URL not set; would have posted:\n{content}"
-    post_message(webhook_url, content, role_ids=[role_id])
+    post_message(
+        webhook_url,
+        content,
+        role_ids=[role_id],
+        username=os.environ.get("HAYES_WEBHOOK_USERNAME", "").strip() or DEFAULT_WEBHOOK_USERNAME,
+        avatar_url=os.environ.get("HAYES_WEBHOOK_AVATAR_URL", "").strip()
+        or DEFAULT_WEBHOOK_AVATAR_URL,
+    )
     state_file.parent.mkdir(parents=True, exist_ok=True)
     state_file.write_text(week)
     return f"posted reminder for week of {week} ({len(names)} unpaid)"

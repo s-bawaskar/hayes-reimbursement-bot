@@ -1618,7 +1618,14 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
         sent = 0
         try:
             for message in messages:
-                post_message(webhook_url, message, role_ids=role_ids, user_ids=user_ids)
+                post_message(
+                    webhook_url,
+                    message,
+                    role_ids=role_ids,
+                    user_ids=user_ids,
+                    username=settings.hayes_webhook_username,
+                    avatar_url=settings.hayes_webhook_avatar_url,
+                )
                 sent += 1
         except (OSError, RuntimeError) as error:
             flash(f"Discord didn't accept the message ({error}). Sent {sent} of {len(messages)}.")

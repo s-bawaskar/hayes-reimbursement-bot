@@ -5,6 +5,11 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 # The staff role the commission reminder tags.
 DEFAULT_REMINDER_ROLE_ID = "998649460705988688"
 
+# Name and picture the staff-channel webhook posts under (overriding the
+# webhook's own name, which only a channel admin can change in Discord).
+DEFAULT_WEBHOOK_USERNAME = "Hayes Auto Body Shop"
+DEFAULT_WEBHOOK_AVATAR_URL = "https://www.hayesvip.shop/static/hayes-logo.png"
+
 
 class Settings(BaseSettings):
     hayes_database_path: str = "data/hayes.sqlite3"
@@ -31,6 +36,8 @@ class Settings(BaseSettings):
     # the Discord Hook panel post through it. Unset, the panel can't send.
     hayes_reminder_webhook_url: str = ""
     hayes_reminder_role_id: str = DEFAULT_REMINDER_ROLE_ID
+    hayes_webhook_username: str = DEFAULT_WEBHOOK_USERNAME
+    hayes_webhook_avatar_url: str = DEFAULT_WEBHOOK_AVATAR_URL
 
     model_config = SettingsConfigDict(
         env_file=".env",
