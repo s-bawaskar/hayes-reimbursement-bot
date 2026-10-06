@@ -139,7 +139,7 @@ def test_post_only_allows_pinging_the_role() -> None:
     payload = json.loads(request.data)
     assert payload["allowed_mentions"] == {"parse": [], "roles": [ROLE_ID], "users": []}
     assert payload["username"] == "Hayes Auto Body Shop"
-    assert payload["avatar_url"].endswith("/static/hayes-logo.png")
+    assert payload["avatar_url"].endswith("/static/favicon.png")
     assert request.get_header("User-agent").startswith("hayes-commission-reminder")
 
 

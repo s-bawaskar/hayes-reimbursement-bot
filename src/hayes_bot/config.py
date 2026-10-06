@@ -8,7 +8,7 @@ DEFAULT_REMINDER_ROLE_ID = "998649460705988688"
 # Name and picture the staff-channel webhook posts under (overriding the
 # webhook's own name, which only a channel admin can change in Discord).
 DEFAULT_WEBHOOK_USERNAME = "Hayes Auto Body Shop"
-DEFAULT_WEBHOOK_AVATAR_URL = "https://www.hayesvip.shop/static/hayes-logo.png"
+DEFAULT_WEBHOOK_AVATAR_URL = "https://www.hayesvip.shop/static/favicon.png"
 
 
 class Settings(BaseSettings):
