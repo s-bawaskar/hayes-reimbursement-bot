@@ -92,6 +92,12 @@ FLASK_SECRET_KEY=replace-with-a-long-random-value
 # profiles table -- bootstraps the first approver. Without at least one real ID
 # here, no one can ever reach /staff to approve anyone.
 HAYES_SARKAAR_DISCORD_IDS=replace-with-your-discord-id
+
+# Optional: Discord webhook for the Sunday 6 PM IST commission reminder (see
+# "Commission reminder" below). Unset, the reminder only logs.
+HAYES_REMINDER_WEBHOOK_URL=https://discord.com/api/webhooks/...
+# Optional: role tagged by the reminder. Defaults to the staff role.
+# HAYES_REMINDER_ROLE_ID=998649460705988688
 ```
 
 `DISCORD_CLIENT_ID`/`DISCORD_CLIENT_SECRET`/`DISCORD_REDIRECT_URI` come from a Discord
@@ -212,6 +218,30 @@ The next timer run picks up the env file fresh; no restart necessary. Verify wit
 ```bash
 sudo systemctl start hayes-web-healthcheck.service
 journalctl -u hayes-web-healthcheck -n 5 --no-pager
+```
+
+## Commission reminder
+
+Every Sunday at 6 PM IST, `scripts/commission_reminder.py` posts to the
+`HAYES_REMINDER_WEBHOOK_URL` webhook. It tags the staff role (`HAYES_REMINDER_ROLE_ID`,
+default `998649460705988688`) and either lists who still hasn't paid this week's
+commission or says everyone has. It follows the same rules as the site's Sunday banner:
+approved staff only, no Manager/Boss/Sarkaar, none of the `HAYES_SARKAAR_DISCORD_IDS`.
+It posts at most once per week, and only on Sunday from 6 PM IST, so a catch-up run after
+a reboot on Monday doesn't post a stale reminder.
+
+```bash
+sudo cp deploy/systemd/hayes-web-reminder.service /etc/systemd/system/
+sudo cp deploy/systemd/hayes-web-reminder.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now hayes-web-reminder.timer
+systemctl list-timers hayes-web-reminder.timer --no-pager
+```
+
+To send a test post right away (any day; doesn't count as this week's reminder):
+
+```bash
+sudo systemd-run --wait --pipe -p User=hayesbot -p EnvironmentFile=/etc/hayes-bot.env   /opt/hayes-bot/.venv/bin/python /opt/hayes-bot/scripts/commission_reminder.py   --database /var/lib/hayes-bot/hayes.sqlite3 --state-file /tmp/reminder-test --force
 ```
 
 ## Azure cost reminder

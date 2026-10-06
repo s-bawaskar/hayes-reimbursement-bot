@@ -1,0 +1,11 @@
+[Unit]
+Description=Post the weekly HAYES VIP commission reminder to Discord
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=hayesbot
+Group=hayesbot
+WorkingDirectory=/opt/hayes-bot
+EnvironmentFile=/etc/hayes-bot.env
+ExecStart=/opt/hayes-bot/.venv/bin/python /opt/hayes-bot/scripts/commission_reminder.py --database /var/lib/hayes-bot/hayes.sqlite3 --state-file /var/lib/hayes-bot/commission_reminder_last_week

@@ -1,0 +1,11 @@
+[Unit]
+Description=Post the commission reminder every Sunday at 6 PM IST
+
+[Timer]
+OnCalendar=Sun *-*-* 18:00:00 Asia/Kolkata
+# A run missed while the VM was down is caught up at boot; the script itself
+# skips it unless it's still Sunday evening IST, so no stale Monday reminder.
+Persistent=true
+
+[Install]
+WantedBy=timers.target
