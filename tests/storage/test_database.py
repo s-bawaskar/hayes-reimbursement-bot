@@ -1314,3 +1314,35 @@ def test_outstanding_commissions_lists_every_unpaid_week_up_to_this_one(tmp_path
         ("mech-1", "2026-09-21"),
     ]
     store.close()
+
+
+def test_list_profiles_orders_pending_then_boss_manager_sarkaar_then_rest(tmp_path) -> None:
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    people = [
+        ("u-mech", "Zed Mech", "approved", "Mechanic"),
+        ("u-mgr", "Bea Manager", "approved", "Manager"),
+        ("u-new", "New Person", "pending", ""),
+        ("u-boss", "Carl Boss", "approved", "Boss"),
+        ("u-root", "Ann Root", "approved", "Sarkaar"),
+        ("u-old", "Gone Guy", "disabled", "Veteran Mechanic"),
+        ("u-intern", "Ian Intern", "approved", "Intern Mechanic"),
+        ("u-vet", "Vic Vet", "approved", "Veteran Mechanic"),
+    ]
+    for i, (discord_id, name, status, role) in enumerate(people):
+        store.create_profile(
+            discord_id, username=discord_id, ingame_name=name, cid=str(i), status=status
+        )
+        if role:
+            store.set_profile_role(discord_id, role, actor_id="test")
+
+    assert [p["discord_id"] for p in store.list_profiles()] == [
+        "u-new",
+        "u-boss",
+        "u-root",
+        "u-mgr",
+        "u-vet",
+        "u-mech",
+        "u-intern",
+        "u-old",
+    ]
+    store.close()

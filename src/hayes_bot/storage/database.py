@@ -46,12 +46,12 @@ def profile_role_rank(role: str) -> int:
     return PROFILE_ROLES.index(role) if role in PROFILE_ROLES else 0
 
 
-# Employee Records' own sort order -- deliberately different from
-# `profile_role_rank`'s Staff Management hierarchy (where Sarkaar outranks
-# Boss): here Boss sorts first on its own, Sarkaar and Manager tie for
+# The order staff are *listed* in (Employee Records and Staff Management) --
+# deliberately different from `profile_role_rank`'s permission hierarchy
+# (where Sarkaar outranks Boss): here Boss sorts first on its own, Sarkaar and Manager tie for
 # second (each tuple below is a tie-group, broken only by name), and the
 # remaining positions keep their usual seniority below that.
-_EMPLOYEE_RECORD_POSITION_TIERS: tuple[tuple[str, ...], ...] = (
+_POSITION_DISPLAY_TIERS: tuple[tuple[str, ...], ...] = (
     ("Boss",),
     ("Sarkaar", "Manager"),
     ("Veteran Mechanic",),
@@ -63,12 +63,12 @@ _EMPLOYEE_RECORD_POSITION_TIERS: tuple[tuple[str, ...], ...] = (
 )
 
 
-def _employee_record_position_rank(position: str) -> int:
+def position_display_rank(position: str) -> int:
     """Sort key for a position under Employee Records' own hierarchy above."""
-    for tier_index, positions in enumerate(_EMPLOYEE_RECORD_POSITION_TIERS):
+    for tier_index, positions in enumerate(_POSITION_DISPLAY_TIERS):
         if position in positions:
             return tier_index
-    return len(_EMPLOYEE_RECORD_POSITION_TIERS)
+    return len(_POSITION_DISPLAY_TIERS)
 
 
 # Employee Records' status sort order: currently employed first, then
@@ -229,9 +229,20 @@ class ReceiptStore:
             clauses.append("status = ?")
             params.append(status)
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-        return self._connection.execute(
+        rows = self._connection.execute(
             f"SELECT * FROM profiles {where} ORDER BY created_at DESC", params
         ).fetchall()
+        # Pending sign-ups first (they need action), then active staff by
+        # position -- Boss, Manager/Sarkaar, then seniority -- then disabled.
+        status_order = {"pending": 0, "approved": 1, "disabled": 2}
+        return sorted(
+            rows,
+            key=lambda row: (
+                status_order.get(row["status"], 3),
+                position_display_rank(row["role"] or ""),
+                (row["ingame_name"] or "").lower(),
+            ),
+        )
 
     def set_profile_status(self, discord_id: str, status: str, *, actor_id: str) -> None:
         if status not in ("pending", "approved", "disabled"):
@@ -1654,13 +1665,13 @@ class ReceiptStore:
         ).fetchall()
         # Status order first (see `_employee_record_status_rank`), then
         # Employee Records' own leadership hierarchy (not the same ordering
-        # as `profile_role_rank` -- see `_employee_record_position_rank`),
+        # as `profile_role_rank` -- see `position_display_rank`),
         # then alphabetical within a tier.
         return sorted(
             rows,
             key=lambda row: (
                 _employee_record_status_rank(row["status"]),
-                _employee_record_position_rank(row["position"] or ""),
+                position_display_rank(row["position"] or ""),
                 row["character_name"].lower(),
             ),
         )
