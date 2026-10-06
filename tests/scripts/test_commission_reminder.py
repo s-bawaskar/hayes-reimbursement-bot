@@ -124,7 +124,7 @@ def test_long_list_stays_within_discord_limit() -> None:
     content = reminder_message(ROLE_ID, names)
 
     assert len(content) <= 2000
-    assert "more" in content.splitlines()[-1]
+    assert "more" in content.splitlines()[-3]
 
 
 def test_post_only_allows_pinging_the_role() -> None:
