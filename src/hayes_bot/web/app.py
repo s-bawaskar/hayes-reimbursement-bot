@@ -40,6 +40,7 @@ from hayes_bot.config import Settings
 from hayes_bot.parsing import parse_employee_record, parse_employee_records, parse_receipt
 from hayes_bot.storage import (
     COMMISSION_EXEMPT_ROLES,
+    COMMISSION_WAIVE_REASONS,
     DEFAULT_WEEKLY_COMMISSION_CENTS,
     EMPLOYEE_STATUSES,
     NOC_STATUSES,
@@ -281,7 +282,7 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
         ):
             status = _commission_status(profile["discord_id"])
             current = status["current"]
-            if current is not None and not current["paid"]:
+            if current is not None and not current["paid"] and not current["waived"]:
                 commission_reminder = current["amount_due_cents"]
         return {
             "commission_reminder_cents": commission_reminder,
@@ -844,14 +845,14 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
                 _display_name_for(all_time_top["author_id"]) if all_time_top else None
             ),
             "all_time_top_cents": all_time_top["total_cents"] if all_time_top else 0,
-            "pending_commission_this_week_cents": store.pending_commission_cents_for_week(
+            "pending_commission_this_week_cents": store.unpaid_commission_for_week(
                 week_window.starts_on.isoformat(),
                 exclude_discord_ids=settings.sarkaar_discord_ids,
-            ),
-            "pending_commission_last_week_cents": store.pending_commission_cents_for_week(
+            )[1],
+            "pending_commission_last_week_cents": store.unpaid_commission_for_week(
                 last_week_starts_on.isoformat(),
                 exclude_discord_ids=settings.sarkaar_discord_ids,
-            ),
+            )[1],
             "open_tickets": len(store.registered_channel_ids()),
         }
         return render_template("dashboard.html", stats=stats, week_window=week_window)
@@ -1115,7 +1116,14 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
         # Totals reflect the whole week regardless of the search box, so
         # filtering the table never makes the bottom summary look wrong.
         all_rows_this_week = rows if search is None else store.list_commission_payments(period_id)
-        total_due_cents = sum(row["amount_due_cents"] for row in all_rows_this_week)
+        # A waived due isn't owed, so it's left out of Total Due and shown
+        # on its own instead.
+        total_due_cents = sum(
+            row["amount_due_cents"] for row in all_rows_this_week if not row["waived"]
+        )
+        total_waived_cents = sum(
+            row["amount_due_cents"] for row in all_rows_this_week if row["waived"]
+        )
         total_collected_cents = sum(
             row["amount_due_cents"] for row in all_rows_this_week if row["paid"]
         )
@@ -1124,8 +1132,18 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
         current_window = period_for_timestamp(now_ist)
         furthest_allowed = current_window.starts_on + timedelta(days=7)
         unpaid_mentions = "\n".join(
-            f"<@{row['discord_id']}>" for row in rows if not row["paid"]
+            f"<@{row['discord_id']}>" for row in rows if not row["paid"] and not row["waived"]
         )
+        # Payments made on Monday for the week just ended are easy to mark
+        # against the current week by mistake, since that's where this page
+        # opens. Point out last week's leftovers so they get marked there.
+        last_week_start = current_window.starts_on - timedelta(days=7)
+        last_week_unpaid_count = 0
+        if window.starts_on == current_window.starts_on:
+            last_week_unpaid_count, _ = store.unpaid_commission_for_week(
+                last_week_start.isoformat(),
+                exclude_discord_ids=settings.sarkaar_discord_ids,
+            )
         is_root, rank = _actor_rank(settings, store, user.discord_id)
         pending_by_target = {
             p["target_id"]: p for p in store.list_pending_changes("commission")
@@ -1148,6 +1166,10 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
             total_due_cents=total_due_cents,
             total_collected_cents=total_collected_cents,
             total_remaining_cents=total_remaining_cents,
+            total_waived_cents=total_waived_cents,
+            last_week_unpaid_count=last_week_unpaid_count,
+            last_week_value=last_week_start.isoformat(),
+            waive_reasons=COMMISSION_WAIVE_REASONS,
             pending_by_target=pending_by_target,
             can_approve_changes=is_root or rank >= _BOSS_RANK,
         )
@@ -1161,6 +1183,9 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
         row = store.get_commission_payment(commission_id)
         if row is None:
             return ("Commission due not found.", 404)
+        if row["waived"]:
+            flash("This commission is waived. Undo the waive before marking it paid.")
+            return redirect(url_for("commission_management", week=request.form.get("week", "")))
         new_paid = not bool(row["paid"])
         if _needs_approval(user.discord_id):
             if store.pending_change_for_target("commission", commission_id) is not None:
@@ -1229,6 +1254,64 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
             else f"Waived a fine for {row['ingame_name']}."
         )
         return redirect(url_for("commission_management", week=request.form.get("week", "")))
+
+    @app.post("/commissions/<int:commission_id>/waive")
+    @require_login
+    @require_staff_access
+    def commission_waive(commission_id: int):
+        user = _session_user()
+        assert user is not None
+        week = request.form.get("week", "")
+        row = store.get_commission_payment(commission_id)
+        if row is None:
+            return ("Commission due not found.", 404)
+        undo = request.form.get("undo") == "1"
+        reason = request.form.get("reason", "")
+        note = request.form.get("note", "").strip()
+        if _needs_approval(user.discord_id):
+            if store.pending_change_for_target("commission", commission_id) is not None:
+                flash("This commission due already has a change waiting for approval.")
+                return redirect(url_for("commission_management", week=week))
+            if undo:
+                store.create_pending_change(
+                    area="commission",
+                    action="unwaive",
+                    target_id=commission_id,
+                    payload={},
+                    summary=f"Undo the waive on {row['ingame_name']}'s commission",
+                    requested_by=user.discord_id,
+                )
+            else:
+                if reason not in COMMISSION_WAIVE_REASONS or (reason == "Other" and not note):
+                    flash("Pick a reason, and add a note if the reason is Other.")
+                    return redirect(url_for("commission_management", week=week))
+                store.create_pending_change(
+                    area="commission",
+                    action="waive",
+                    target_id=commission_id,
+                    payload={"reason": reason, "note": note},
+                    summary=(
+                        f"Waive {row['ingame_name']}'s commission ({reason}"
+                        f"{': ' + note if note else ''})"
+                    ),
+                    requested_by=user.discord_id,
+                )
+            flash("Submitted for approval.")
+            return redirect(url_for("commission_management", week=week))
+        try:
+            if undo:
+                store.unwaive_commission(commission_id, actor_id=user.discord_id)
+            else:
+                store.waive_commission(commission_id, reason, note, actor_id=user.discord_id)
+        except ValueError as error:
+            flash(str(error))
+            return redirect(url_for("commission_management", week=week))
+        flash(
+            f"Undid the waive on {row['ingame_name']}'s commission."
+            if undo
+            else f"Waived {row['ingame_name']}'s commission ({reason})."
+        )
+        return redirect(url_for("commission_management", week=week))
 
     @app.post("/commissions/<int:commission_id>/update")
     @require_login
@@ -1302,6 +1385,12 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
                 store.set_commission_fine(
                     pending["target_id"], payload["decision"] == "impose", actor_id=actor_id
                 )
+            elif pending["action"] == "waive":
+                store.waive_commission(
+                    pending["target_id"], payload["reason"], payload["note"], actor_id=actor_id
+                )
+            elif pending["action"] == "unwaive":
+                store.unwaive_commission(pending["target_id"], actor_id=actor_id)
             elif pending["action"] == "update":
                 store.update_commission_amount(
                     pending["target_id"], payload["amount_cents"], actor_id=actor_id

@@ -136,3 +136,22 @@ def test_post_only_allows_pinging_the_role() -> None:
     payload = json.loads(request.data)
     assert payload["allowed_mentions"] == {"parse": [], "roles": [ROLE_ID]}
     assert request.get_header("User-agent").startswith("hayes-commission-reminder")
+
+
+def test_waived_staff_are_left_out(tmp_path) -> None:
+    staffed_database(tmp_path / "hayes.sqlite3")
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    window = period_for_timestamp(SUNDAY_6PM)
+    period_id = store.create_period(window.starts_on.isoformat(), window.ends_on.isoformat())
+    store.ensure_commission_payments_for_period(period_id, amount_due_cents=100)
+    alice = next(
+        r for r in store.list_commission_payments(period_id) if r["discord_id"] == "u-alice"
+    )
+    store.waive_commission(alice["id"], "LOA", actor_id="test")
+    store.close()
+
+    _, post = run_reminder(tmp_path)
+
+    content = post.call_args.args[1]
+    assert "Alice" not in content
+    assert "Bob" in content

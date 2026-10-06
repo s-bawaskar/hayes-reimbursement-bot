@@ -1016,13 +1016,89 @@ def test_pending_commission_for_week_skips_leadership_root_and_other_weeks(tmp_p
     )
     store.set_commission_paid(paid["id"], True, actor_id="root-1")
 
-    assert store.pending_commission_cents_for_week(
+    assert store.unpaid_commission_for_week(
         "2026-09-21", exclude_discord_ids={"root-1"}
-    ) == 1_500_000
-    assert store.pending_commission_cents_for_week(
+    ) == (1, 1_500_000)
+    assert store.unpaid_commission_for_week(
         "2026-09-14", exclude_discord_ids={"root-1"}
-    ) == 3_000_000
-    assert store.pending_commission_cents_for_week("2026-09-07") == 0
+    ) == (2, 3_000_000)
+    assert store.unpaid_commission_for_week("2026-09-07") == (0, 0)
+    store.close()
+
+
+def _commission_week(tmp_path):
+    store = ReceiptStore(tmp_path / "hayes.sqlite3")
+    for discord_id, cid in (("mech-1", "1"), ("mech-2", "2")):
+        store.create_profile(
+            discord_id, username=discord_id, ingame_name=discord_id, cid=cid, status="approved"
+        )
+    period_id = store.create_period("2026-09-21", "2026-09-27")
+    store.ensure_commission_payments_for_period(period_id, amount_due_cents=1_500_000)
+    dues = {row["discord_id"]: row for row in store.list_commission_payments(period_id)}
+    return store, period_id, dues
+
+
+def test_unpaid_commission_skips_disabled_accounts(tmp_path) -> None:
+    store, _, _ = _commission_week(tmp_path)
+    store.set_profile_status("mech-2", "disabled", actor_id="root-1")
+
+    assert store.unpaid_commission_for_week("2026-09-21") == (1, 1_500_000)
+    store.close()
+
+
+def test_waived_commission_is_settled_but_not_paid(tmp_path) -> None:
+    store, period_id, dues = _commission_week(tmp_path)
+
+    store.waive_commission(dues["mech-1"]["id"], "LOA", actor_id="root-1")
+
+    due = store.get_commission_payment(dues["mech-1"]["id"])
+    assert (due["waived"], due["paid"], due["waive_reason"]) == (1, 0, "LOA")
+    assert store.unpaid_commission_for_week("2026-09-21") == (1, 1_500_000)
+    assert not store.has_unpaid_commission_dues("mech-1")
+    next_week = store.create_period("2026-09-28", "2026-10-04")
+    assert store.commission_status_for("mech-1", next_week)["overdue_weeks"] == 0
+    events = [e["event_type"] for e in store.list_audit_events(limit=50)]
+    assert "commission_waived" in events
+    store.close()
+
+
+def test_unwaive_makes_the_commission_owed_again(tmp_path) -> None:
+    store, _, dues = _commission_week(tmp_path)
+    store.waive_commission(dues["mech-1"]["id"], "Other", "Joined Saturday", actor_id="root-1")
+
+    store.unwaive_commission(dues["mech-1"]["id"], actor_id="root-1")
+
+    due = store.get_commission_payment(dues["mech-1"]["id"])
+    assert (due["waived"], due["waive_reason"], due["waive_note"]) == (0, None, None)
+    assert store.unpaid_commission_for_week("2026-09-21") == (2, 3_000_000)
+    store.close()
+
+
+@pytest.mark.parametrize(
+    ("reason", "note", "message"),
+    [
+        ("Holiday", "", "Pick a reason"),
+        ("Other", "  ", "Add a note"),
+        ("LOA", "x" * 201, "under 200"),
+    ],
+)
+def test_waive_rejects_bad_reasons(tmp_path, reason, note, message) -> None:
+    store, _, dues = _commission_week(tmp_path)
+
+    with pytest.raises(ValueError, match=message):
+        store.waive_commission(dues["mech-1"]["id"], reason, note, actor_id="root-1")
+    store.close()
+
+
+def test_waive_refuses_a_paid_or_already_waived_due(tmp_path) -> None:
+    store, _, dues = _commission_week(tmp_path)
+    store.set_commission_paid(dues["mech-1"]["id"], True, actor_id="root-1")
+    store.waive_commission(dues["mech-2"]["id"], "LOA", actor_id="root-1")
+
+    with pytest.raises(ValueError, match="already paid"):
+        store.waive_commission(dues["mech-1"]["id"], "LOA", actor_id="root-1")
+    with pytest.raises(ValueError, match="already waived"):
+        store.waive_commission(dues["mech-2"]["id"], "LOA", actor_id="root-1")
     store.close()
 
 

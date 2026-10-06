@@ -35,6 +35,11 @@
         {% if current['paid_at'] %}
           <div class="mt-1 text-xs text-ink-muted dark:text-night-muted">{{ current['paid_at'] | ist }}</div>
         {% endif %}
+      {% elif current['waived'] %}
+        {{ tag('Waived · ' ~ current['waive_reason'], 'neutral') }}
+        {% if current['waive_note'] %}
+          <div class="mt-1 text-xs text-ink-muted dark:text-night-muted">{{ current['waive_note'] }}</div>
+        {% endif %}
       {% else %}
         {{ tag('Pending', 'caution') }}
         <div class="mt-1 text-xs text-ink-muted dark:text-night-muted">Due by Sunday midnight</div>

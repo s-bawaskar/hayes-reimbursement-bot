@@ -45,7 +45,7 @@ def unpaid_staff_names(
     )
     names = []
     for row in store.list_commission_payments(period_id):
-        if row["paid"] or row["role"] in COMMISSION_EXEMPT_ROLES:
+        if row["paid"] or row["waived"] or row["role"] in COMMISSION_EXEMPT_ROLES:
             continue
         if row["discord_id"] in exclude_discord_ids:
             continue

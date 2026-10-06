@@ -2341,3 +2341,135 @@ def test_approving_an_already_approved_change_does_not_apply_it_again(tmp_path) 
 
     assert len(store.list_tow_trucks()) == 1
     store.close()
+
+
+def _waive_setup(tmp_path, actor: str):
+    store = make_store(tmp_path)
+    _make_manager_and_boss(store)
+    approve_profile(store, "employee-1", username="emp-disc", ingame_name="An Employee")
+    period_id = store.create_period("2026-09-14", "2026-09-20")
+    store.ensure_commission_payments_for_period(period_id, amount_due_cents=150000)
+    due = store.list_commission_payments(period_id, search="An Employee")[0]
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id=actor)
+    return store, client, due
+
+
+def test_boss_waives_a_commission_with_a_reason(tmp_path) -> None:
+    store, client, due = _waive_setup(tmp_path, "boss-1")
+
+    response = client.post(
+        f"/commissions/{due['id']}/waive",
+        data={"week": "2026-09-14", "reason": "LOA", "note": "Away all week"},
+        follow_redirects=True,
+    )
+
+    assert response.status_code == 200
+    waived = store.get_commission_payment(due["id"])
+    assert (waived["waived"], waived["waive_reason"], waived["waive_note"]) == (
+        1,
+        "LOA",
+        "Away all week",
+    )
+    page = client.get("/commissions?week=2026-09-14").data
+    assert "Waived · LOA".encode() in page
+    assert b"Undo Waive" in page
+    store.close()
+
+
+def test_waive_with_other_and_no_note_is_refused(tmp_path) -> None:
+    store, client, due = _waive_setup(tmp_path, "boss-1")
+
+    response = client.post(
+        f"/commissions/{due['id']}/waive",
+        data={"week": "2026-09-14", "reason": "Other", "note": ""},
+        follow_redirects=True,
+    )
+
+    assert b"Add a note" in response.data
+    assert store.get_commission_payment(due["id"])["waived"] == 0
+    store.close()
+
+
+def test_boss_can_undo_a_waive(tmp_path) -> None:
+    store, client, due = _waive_setup(tmp_path, "boss-1")
+    store.waive_commission(due["id"], "LOA", actor_id="boss-1")
+
+    client.post(f"/commissions/{due['id']}/waive", data={"week": "2026-09-14", "undo": "1"})
+
+    assert store.get_commission_payment(due["id"])["waived"] == 0
+    store.close()
+
+
+def test_a_waived_commission_cant_be_marked_paid(tmp_path) -> None:
+    store, client, due = _waive_setup(tmp_path, "boss-1")
+    store.waive_commission(due["id"], "LOA", actor_id="boss-1")
+
+    response = client.post(
+        f"/commissions/{due['id']}/toggle-paid",
+        data={"week": "2026-09-14"},
+        follow_redirects=True,
+    )
+
+    assert b"Undo the waive" in response.data
+    assert store.get_commission_payment(due["id"])["paid"] == 0
+    store.close()
+
+
+def test_manager_waive_queues_and_applies_once_boss_approves(tmp_path) -> None:
+    store, client, due = _waive_setup(tmp_path, "manager-1")
+
+    client.post(
+        f"/commissions/{due['id']}/waive",
+        data={"week": "2026-09-14", "reason": "LOA", "note": ""},
+    )
+
+    assert store.get_commission_payment(due["id"])["waived"] == 0
+    pending = store.list_pending_changes("commission")
+    assert [p["action"] for p in pending] == ["waive"]
+
+    set_logged_in_session(client, discord_id="boss-1")
+    client.post(f"/pending-changes/{pending[0]['id']}/approve", data={"week": "2026-09-14"})
+
+    assert store.get_commission_payment(due["id"])["waive_reason"] == "LOA"
+    store.close()
+
+
+def test_commission_page_warns_about_last_weeks_unpaid_dues(tmp_path) -> None:
+    from datetime import timedelta
+
+    from hayes_bot.workflow import period_for_timestamp
+
+    store = make_store(tmp_path)
+    approve_profile(store, "employee-1", username="emp-disc", ingame_name="An Employee")
+    this_week = period_for_timestamp(datetime.now().astimezone(IST))
+    last_start = this_week.starts_on - timedelta(days=7)
+    last_week = store.create_period(
+        last_start.isoformat(), (last_start + timedelta(days=6)).isoformat()
+    )
+    store.ensure_commission_payments_for_period(last_week, amount_due_cents=150000)
+    app = create_app(settings(hayes_sarkaar_discord_ids="admin-1"), store)
+    client = app.test_client()
+    set_logged_in_session(client, discord_id="admin-1")
+
+    assert b"still unpaid for <strong>last week</strong>" in client.get("/commissions").data
+
+    due = store.list_commission_payments(last_week)[0]
+    store.waive_commission(due["id"], "LOA", actor_id="admin-1")
+    assert b"still unpaid for <strong>last week</strong>" not in client.get("/commissions").data
+    store.close()
+
+
+def test_commission_reminder_banner_is_hidden_once_waived(tmp_path) -> None:
+    store, client, patcher = _commission_client(tmp_path, _SUNDAY_EVENING)
+    try:
+        period_id = store.create_period("2026-09-14", "2026-09-20")
+        store.ensure_commission_payments_for_period(period_id, amount_due_cents=50000)
+        for row in store.list_commission_payments(period_id):
+            store.waive_commission(row["id"], "LOA", actor_id="admin-1")
+        assert b"is still pending" not in client.get("/submit").data
+        assert "Waived · LOA".encode() in client.get("/my-submissions").data
+    finally:
+        patcher.stop()
+        store.close()

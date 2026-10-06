@@ -502,6 +502,23 @@ def _apply_pending_changes_table(connection: sqlite3.Connection) -> None:
     _execute_script_in_transaction(connection, _PENDING_CHANGES_SCHEMA)
 
 
+def _apply_commission_waive_columns(connection: sqlite3.Connection) -> None:
+    """Let an admin waive one week's commission due, with a reason.
+
+    Separate from `paid` on purpose: a waived due was never collected, so it
+    mustn't count towards "Collected So Far" or get a `paid_at`. It's settled
+    all the same -- nothing owed, nothing to fine. `waive_reason` is one of
+    `COMMISSION_WAIVE_REASONS`; `waive_note` is free text (required for Other).
+    """
+    connection.execute(
+        "ALTER TABLE commission_payments ADD COLUMN waived INTEGER NOT NULL DEFAULT 0"
+    )
+    connection.execute("ALTER TABLE commission_payments ADD COLUMN waive_reason TEXT")
+    connection.execute("ALTER TABLE commission_payments ADD COLUMN waive_note TEXT")
+    connection.execute("ALTER TABLE commission_payments ADD COLUMN waived_by TEXT")
+    connection.execute("ALTER TABLE commission_payments ADD COLUMN waived_at TEXT")
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "baseline schema", _apply_baseline_schema),
     Migration(2, "decouple ticket from channel_id", _apply_ticket_decoupling),
@@ -536,6 +553,11 @@ MIGRATIONS: tuple[Migration, ...] = (
         14,
         "add pending_changes table for the Manager approval queue",
         _apply_pending_changes_table,
+    ),
+    Migration(
+        15,
+        "add waived/waive_reason/waive_note/waived_by/waived_at to commission_payments",
+        _apply_commission_waive_columns,
     ),
 )
 

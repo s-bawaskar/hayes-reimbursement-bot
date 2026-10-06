@@ -110,6 +110,10 @@ DEFAULT_WEEKLY_COMMISSION_CENTS = 1_500_000  # $15,000
 # automatically, rather than showing as an outstanding debt to collect.
 COMMISSION_EXEMPT_ROLES: tuple[str, ...] = ("Manager", "Boss", "Sarkaar")
 
+# Why a week's commission due was waived. "Other" must come with a note.
+COMMISSION_WAIVE_REASONS: tuple[str, ...] = ("LOA", "Other")
+_WAIVE_NOTE_MAX_LENGTH = 200
+
 # An employee_records row's status -- "Active" is everyone currently on
 # staff; the rest are the distinct ways someone stops being on staff, kept
 # separate (not merged into one "inactive" bucket) because the reason and
@@ -307,8 +311,8 @@ class ReceiptStore:
 
     def has_unpaid_commission_dues(self, discord_id: str) -> bool:
         row = self._connection.execute(
-            "SELECT EXISTS(SELECT 1 FROM commission_payments WHERE discord_id = ? AND paid = 0) "
-            "AS has_unpaid",
+            "SELECT EXISTS(SELECT 1 FROM commission_payments "
+            "WHERE discord_id = ? AND paid = 0 AND waived = 0) AS has_unpaid",
             (discord_id,),
         ).fetchone()
         return bool(row["has_unpaid"])
@@ -1103,7 +1107,7 @@ class ReceiptStore:
         return sorted(
             rows,
             key=lambda row: (
-                0 if row["paid"] else 1,
+                0 if row["paid"] or row["waived"] else 1,
                 -profile_role_rank(row["role"]),
                 row["ingame_name"].lower(),
             ),
@@ -1114,11 +1118,12 @@ class ReceiptStore:
 
         `current` is their due for `period_id` (None if they have no row for
         it). `overdue_*` covers unpaid dues from weeks that started before
-        this one -- a due paid in advance for a later week isn't counted.
+        this one -- a due paid in advance for a later week isn't counted,
+        and neither is a waived one.
         """
         current = self._connection.execute(
-            "SELECT amount_due_cents, paid, paid_at FROM commission_payments "
-            "WHERE discord_id = ? AND period_id = ?",
+            "SELECT amount_due_cents, paid, paid_at, waived, waive_reason, waive_note "
+            "FROM commission_payments WHERE discord_id = ? AND period_id = ?",
             (discord_id, period_id),
         ).fetchone()
         overdue = self._connection.execute(
@@ -1129,6 +1134,7 @@ class ReceiptStore:
             FROM commission_payments
             JOIN periods ON periods.id = commission_payments.period_id
             WHERE commission_payments.discord_id = ? AND commission_payments.paid = 0
+              AND commission_payments.waived = 0
               AND periods.starts_on < (SELECT starts_on FROM periods WHERE id = ?)
             """,
             (discord_id, period_id),
@@ -1140,11 +1146,14 @@ class ReceiptStore:
             "overdue_fined": bool(overdue["fined"]),
         }
 
-    def pending_commission_cents_for_week(
+    def unpaid_commission_for_week(
         self, starts_on: str, *, exclude_discord_ids: Iterable[str] = ()
-    ) -> int:
-        """Sum of unpaid commission dues for the week starting `starts_on`.
+    ) -> tuple[int, int]:
+        """(count, total cents) of unpaid commission dues for the week
+        starting `starts_on`.
 
+        Only approved staff count -- a disabled or pending account's leftover
+        due isn't money anyone is still collecting. Waived dues don't count.
         Skips `COMMISSION_EXEMPT_ROLES` by their *current* role (a due created
         before someone was promoted would otherwise still count) plus any
         `exclude_discord_ids` -- the hardcoded Sarkaar admins, whose profile
@@ -1159,11 +1168,14 @@ class ReceiptStore:
         )
         row = self._connection.execute(
             f"""
-            SELECT COALESCE(SUM(commission_payments.amount_due_cents), 0) AS total
+            SELECT COUNT(*) AS count,
+                   COALESCE(SUM(commission_payments.amount_due_cents), 0) AS total
             FROM commission_payments
             JOIN periods ON periods.id = commission_payments.period_id
             JOIN profiles ON profiles.discord_id = commission_payments.discord_id
             WHERE commission_payments.paid = 0
+              AND commission_payments.waived = 0
+              AND profiles.status = 'approved'
               AND periods.starts_on = ?
               AND COALESCE(profiles.role, '') NOT IN ({role_placeholders})
               {id_clause}
@@ -1171,7 +1183,7 @@ class ReceiptStore:
             (starts_on, *COMMISSION_EXEMPT_ROLES, *excluded),
         ).fetchone()
         assert row is not None
-        return int(row["total"])
+        return int(row["count"]), int(row["total"])
 
     def get_commission_payment(self, commission_id: int) -> sqlite3.Row | None:
         return self._connection.execute(
@@ -1246,6 +1258,93 @@ class ReceiptStore:
                 details={
                     "commission_id": commission_id,
                     "discord_id": row["discord_id"],
+                },
+                created_at=now,
+            )
+
+    def waive_commission(
+        self, commission_id: int, reason: str, note: str = "", *, actor_id: str
+    ) -> None:
+        """Waive one week's due (e.g. the staff member was on LOA).
+
+        A waived due is settled without being collected: it stops counting as
+        unpaid, overdue or fine-eligible, but isn't marked paid. Only an unpaid
+        due can be waived.
+        """
+        note = note.strip()
+        if reason not in COMMISSION_WAIVE_REASONS:
+            raise ValueError("Pick a reason for waiving this commission.")
+        if reason == "Other" and not note:
+            raise ValueError("Add a note explaining why this commission is waived.")
+        if len(note) > _WAIVE_NOTE_MAX_LENGTH:
+            raise ValueError(f"Keep the note under {_WAIVE_NOTE_MAX_LENGTH} characters.")
+        now = datetime.now().astimezone().isoformat()
+        with self._transaction() as connection:
+            row = connection.execute(
+                "SELECT * FROM commission_payments WHERE id = ?", (commission_id,)
+            ).fetchone()
+            if row is None:
+                raise ValueError("Commission due not found")
+            if row["paid"]:
+                raise ValueError("This commission is already paid, so there's nothing to waive.")
+            if row["waived"]:
+                raise ValueError("This commission is already waived.")
+            connection.execute(
+                """
+                UPDATE commission_payments
+                SET waived = 1, waive_reason = ?, waive_note = ?, waived_by = ?,
+                    waived_at = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (reason, note or None, actor_id, now, now, commission_id),
+            )
+            self._audit(
+                connection,
+                event_type="commission_waived",
+                actor_id=actor_id,
+                receipt_id=None,
+                period_id=row["period_id"],
+                details={
+                    "commission_id": commission_id,
+                    "discord_id": row["discord_id"],
+                    "amount_due_cents": row["amount_due_cents"],
+                    "reason": reason,
+                    "note": note,
+                },
+                created_at=now,
+            )
+
+    def unwaive_commission(self, commission_id: int, *, actor_id: str) -> None:
+        """Undo a waive, so the due is owed (unpaid) again."""
+        now = datetime.now().astimezone().isoformat()
+        with self._transaction() as connection:
+            row = connection.execute(
+                "SELECT * FROM commission_payments WHERE id = ?", (commission_id,)
+            ).fetchone()
+            if row is None:
+                raise ValueError("Commission due not found")
+            if not row["waived"]:
+                raise ValueError("This commission isn't waived.")
+            connection.execute(
+                """
+                UPDATE commission_payments
+                SET waived = 0, waive_reason = NULL, waive_note = NULL, waived_by = NULL,
+                    waived_at = NULL, updated_at = ?
+                WHERE id = ?
+                """,
+                (now, commission_id),
+            )
+            self._audit(
+                connection,
+                event_type="commission_unwaived",
+                actor_id=actor_id,
+                receipt_id=None,
+                period_id=row["period_id"],
+                details={
+                    "commission_id": commission_id,
+                    "discord_id": row["discord_id"],
+                    "previous_reason": row["waive_reason"],
+                    "previous_note": row["waive_note"],
                 },
                 created_at=now,
             )

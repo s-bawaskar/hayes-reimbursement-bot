@@ -35,6 +35,13 @@
   {% endif %}
 </div>
 
+{% if last_week_unpaid_count %}
+<div role="status" class="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-md border border-caution-300 bg-caution-100 px-4 py-3 text-sm text-caution-800 dark:border-caution-800 dark:bg-caution-900/40 dark:text-caution-200">
+  <span>{{ last_week_unpaid_count }} staff member{{ 's' if last_week_unpaid_count != 1 }} still unpaid for <strong>last week</strong>. If someone pays last week&rsquo;s commission, mark it on last week&rsquo;s page, not this one.</span>
+  <a href="{{ url_for('commission_management', week=last_week_value) }}" class="font-semibold underline underline-offset-2">Open last week &rarr;</a>
+</div>
+{% endif %}
+
 <form method="get" action="{{ url_for('commission_management') }}" class="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center">
   <input type="hidden" name="week" value="{{ week_value }}">
   <input type="text" name="q" value="{{ search }}" placeholder="Search name, CID, or Discord ID"
@@ -71,7 +78,7 @@
       {% set ns.prev_role = row['role'] %}
       {% endif %}
       {# A due is fine-eligible once its week has ended (Monday 00:00 IST, i.e. Sunday is still payable) and it's still unpaid -- computed here from columns that already exist, not stored. #}
-      {% set fine_eligible = (not row['paid']) and today > week_end %}
+      {% set fine_eligible = (not row['paid']) and (not row['waived']) and today > week_end %}
       {% set pending = pending_by_target.get(row['id']) %}
       <tr class="transition-colors hover:bg-paper dark:hover:bg-graphite-700/50">
         <td class="px-4 py-3 align-middle text-sm font-medium text-ink dark:text-night">{{ row['ingame_name'] }}</td>
@@ -96,10 +103,16 @@
           <div class="flex flex-col items-start gap-1">
             {% if row['paid'] %}
               {{ tag('Paid', 'green') }}
+            {% elif row['waived'] %}
+              {{ tag('Waived · ' ~ row['waive_reason'], 'neutral') }}
+              {% if row['waive_note'] %}
+                <span class="max-w-[14rem] text-xs text-ink-muted dark:text-night-muted">{{ row['waive_note'] }}</span>
+              {% endif %}
             {% else %}
               {{ tag('Unpaid', 'caution') }}
             {% endif %}
-            {% if row['fine_imposed'] == 1 %}
+            {% if row['waived'] %}
+            {% elif row['fine_imposed'] == 1 %}
               {{ tag('Fined', 'hazard') }}
             {% elif row['fine_imposed'] == 0 %}
               {{ tag('No Fine', 'neutral') }}
@@ -131,6 +144,15 @@
                 </button>
               </form>
               {% endif %}
+            {% elif row['waived'] %}
+            <form method="post" action="{{ url_for('commission_waive', commission_id=row['id']) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <input type="hidden" name="week" value="{{ week_value }}">
+              <input type="hidden" name="undo" value="1">
+              <button type="submit" class="rounded-md border border-rule bg-paper px-3 py-1.5 text-xs font-semibold text-ink shadow-sm transition-colors hover:bg-paper-raised dark:border-graphite-600 dark:bg-graphite-700 dark:text-night dark:hover:bg-graphite-600">
+                Undo Waive
+              </button>
+            </form>
             {% else %}
             <form method="post" action="{{ url_for('commission_toggle_paid', commission_id=row['id']) }}">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -179,6 +201,13 @@
               </button>
             </form>
             {% endif %}
+            {% if not row['paid'] %}
+            <button type="button" class="waive-commission-open rounded-md border border-rule bg-paper px-3 py-1.5 text-xs font-semibold text-ink shadow-sm transition-colors hover:bg-paper-raised dark:border-graphite-600 dark:bg-graphite-700 dark:text-night dark:hover:bg-graphite-600"
+                    data-waive-url="{{ url_for('commission_waive', commission_id=row['id']) }}"
+                    data-name="{{ row['ingame_name'] }}">
+              Waive
+            </button>
+            {% endif %}
             <button type="button" class="edit-commission-open rounded-md border border-rule bg-paper px-3 py-1.5 text-xs font-semibold text-ink shadow-sm transition-colors hover:bg-paper-raised dark:border-graphite-600 dark:bg-graphite-700 dark:text-night dark:hover:bg-graphite-600"
                     data-update-url="{{ url_for('commission_update', commission_id=row['id']) }}"
                     data-name="{{ row['ingame_name'] }}"
@@ -213,7 +242,7 @@
 </div>
 {% endif %}
 
-<div class="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-3">
+<div class="mt-6 grid grid-cols-1 gap-4 {{ 'sm:grid-cols-2 lg:grid-cols-4' if total_waived_cents else 'sm:grid-cols-3' }}">
   <div class="rounded-lg border border-rule bg-paper-raised p-5 shadow-sm dark:border-graphite-600 dark:bg-graphite-800">
     <div class="text-sm font-medium text-ink-muted dark:text-night-muted">Total Due This Week</div>
     <div class="mt-1 font-mono text-2xl font-semibold text-ink dark:text-night">${{ '%.2f' % (total_due_cents / 100) }}</div>
@@ -225,6 +254,45 @@
   <div class="rounded-lg border border-rule bg-paper-raised p-5 shadow-sm dark:border-graphite-600 dark:bg-graphite-800">
     <div class="text-sm font-medium text-ink-muted dark:text-night-muted">Remaining</div>
     <div class="mt-1 font-mono text-2xl font-semibold {{ 'text-caution-800 dark:text-caution-300' if total_remaining_cents > 0 else 'text-ink dark:text-night' }}">${{ '%.2f' % (total_remaining_cents / 100) }}</div>
+  </div>
+  {% if total_waived_cents %}
+  <div class="rounded-lg border border-rule bg-paper-raised p-5 shadow-sm dark:border-graphite-600 dark:bg-graphite-800">
+    <div class="text-sm font-medium text-ink-muted dark:text-night-muted">Waived</div>
+    <div class="mt-1 font-mono text-2xl font-semibold text-ink-muted dark:text-night-muted">${{ '%.2f' % (total_waived_cents / 100) }}</div>
+  </div>
+  {% endif %}
+</div>
+
+<div id="waive-commission-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/50 px-4">
+  <div class="w-full max-w-sm animate-modal-in rounded-lg bg-paper-raised p-6 shadow-xl dark:bg-graphite-800">
+    <h2 class="font-display text-base font-semibold text-ink dark:text-night">Waive <span id="waive-commission-name"></span>&rsquo;s Commission</h2>
+    <p class="mt-1 text-sm text-ink-muted dark:text-night-muted">This week only. It won&rsquo;t count as owed, overdue or fine-eligible.</p>
+    <form id="waive-commission-form" method="post" action="" class="mt-4 space-y-4">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="week" value="{{ week_value }}">
+      <div>
+        <label for="waive-commission-reason" class="block text-sm font-medium text-ink-muted dark:text-night-muted">Reason</label>
+        <select id="waive-commission-reason" name="reason" required class="mt-1 block w-full rounded-md border border-rule px-3 py-2 shadow-sm transition-colors focus:border-steel-500 focus:outline-none focus:ring-2 focus:ring-steel-500/30 dark:border-graphite-600 dark:bg-graphite-900 dark:text-night dark:focus:border-steel-400 sm:text-sm">
+          {% for reason in waive_reasons %}
+          <option value="{{ reason }}">{{ reason }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <label for="waive-commission-note" class="block text-sm font-medium text-ink-muted dark:text-night-muted">Note <span id="waive-commission-note-hint">(optional)</span></label>
+        <input type="text" id="waive-commission-note" name="note" maxlength="200" class="mt-1 block w-full rounded-md border border-rule px-3 py-2 shadow-sm transition-colors focus:border-steel-500 focus:outline-none focus:ring-2 focus:ring-steel-500/30 dark:border-graphite-600 dark:bg-graphite-900 dark:text-night dark:focus:border-steel-400 sm:text-sm">
+      </div>
+      <div class="mt-2 flex justify-end gap-2">
+        <button type="button" id="waive-commission-modal-cancel"
+                class="rounded-md border border-rule bg-paper-raised px-3 py-2 text-sm font-semibold text-ink shadow-sm transition-colors hover:bg-paper dark:border-graphite-600 dark:bg-graphite-700 dark:text-night dark:hover:bg-graphite-600">
+          Cancel
+        </button>
+        <button type="submit"
+                class="rounded-md bg-steel-600 px-3 py-2 text-sm font-semibold text-paper-raised shadow-sm transition-colors hover:bg-steel-700">
+          Waive Commission
+        </button>
+      </div>
+    </form>
   </div>
 </div>
 
@@ -316,6 +384,38 @@
       button.addEventListener("click", function () {
         openEditModal(button);
       });
+    });
+    var waiveModal = document.getElementById("waive-commission-modal");
+    var waiveForm = document.getElementById("waive-commission-form");
+    var waiveReason = document.getElementById("waive-commission-reason");
+    var waiveNote = document.getElementById("waive-commission-note");
+    var waiveNoteHint = document.getElementById("waive-commission-note-hint");
+    function syncWaiveNote() {
+      var needsNote = waiveReason.value === "Other";
+      waiveNote.required = needsNote;
+      waiveNoteHint.textContent = needsNote ? "(required)" : "(optional)";
+    }
+    function closeWaiveModal() {
+      waiveModal.classList.add("hidden");
+      waiveModal.classList.remove("flex");
+    }
+    document.querySelectorAll(".waive-commission-open").forEach(function (button) {
+      button.addEventListener("click", function () {
+        waiveForm.setAttribute("action", button.dataset.waiveUrl);
+        document.getElementById("waive-commission-name").textContent = button.dataset.name;
+        waiveReason.selectedIndex = 0;
+        waiveNote.value = "";
+        syncWaiveNote();
+        waiveModal.classList.remove("hidden");
+        waiveModal.classList.add("flex");
+      });
+    });
+    waiveReason.addEventListener("change", syncWaiveNote);
+    document.getElementById("waive-commission-modal-cancel").addEventListener("click", closeWaiveModal);
+    waiveModal.addEventListener("click", function (event) {
+      if (event.target === waiveModal) {
+        closeWaiveModal();
+      }
     });
     if (editCancelButton) {
       editCancelButton.addEventListener("click", closeEditModal);
