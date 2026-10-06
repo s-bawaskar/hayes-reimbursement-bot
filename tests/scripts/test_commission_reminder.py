@@ -160,3 +160,10 @@ def test_waived_staff_are_left_out(tmp_path) -> None:
     content = post.call_args.args[1]
     assert "Alice" not in content
     assert "Bob" in content
+
+
+def test_role_tag_sits_on_its_own_line_at_the_end() -> None:
+    for names in ([], ["Alice", "Bob"]):
+        content = reminder_message(ROLE_ID, names)
+        assert content.endswith(f"\n\n<@&{ROLE_ID}>")
+        assert content.count(f"<@&{ROLE_ID}>") == 1

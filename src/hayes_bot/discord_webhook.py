@@ -109,11 +109,12 @@ def unpaid_staff_names(
 
 def reminder_message(role_id: str, unpaid_names: list[str]) -> str:
     """The Sunday reminder: tags the staff role, lists who hasn't paid."""
-    mention = f"<@&{role_id}>"
+    # The role tag goes on its own line at the end, after a blank line.
+    footer = f"\n\n<@&{role_id}>"
     if not unpaid_names:
-        return f"{mention} ✅ All commissions for this week are paid. Thank you!"
+        return f"✅ All commissions for this week are paid. Thank you!{footer}"
     header = (
-        f"{mention} ⏰ Weekly commission is due **tonight by midnight IST**. "
+        "⏰ Weekly commission is due **tonight by midnight IST**. "
         "Anything unpaid becomes fine-eligible from Monday 00:00.\n"
         f"Still pending ({len(unpaid_names)}):"
     )
@@ -122,11 +123,11 @@ def reminder_message(role_id: str, unpaid_names: list[str]) -> str:
         line = f"• {name}"
         remaining = len(unpaid_names) - index
         # Leave room for the "...and N more" line inside Discord's limit.
-        if len("\n".join([*lines, line])) > DISCORD_MESSAGE_LIMIT - 30:
+        if len("\n".join([*lines, line])) > DISCORD_MESSAGE_LIMIT - 30 - len(footer):
             lines.append(f"…and {remaining} more")
             break
         lines.append(line)
-    return "\n".join(lines)
+    return "\n".join(lines) + footer
 
 
 def _money(cents: int) -> str:

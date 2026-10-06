@@ -1683,7 +1683,7 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
         content = request.form.get("content", "").strip()
         tag_role = request.form.get("tag_role") == "1"
         if tag_role:
-            content = f"<@&{settings.hayes_reminder_role_id}> {content}".strip()
+            content = f"{content}\n\n<@&{settings.hayes_reminder_role_id}>"
         if not request.form.get("content", "").strip():
             flash("Write a message first.")
             return redirect(url_for("discord_hook"))

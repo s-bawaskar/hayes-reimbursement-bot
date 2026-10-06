@@ -2538,7 +2538,7 @@ def test_custom_message_with_role_tag(tmp_path) -> None:
     with patch("hayes_bot.web.app.post_message") as post:
         client.post("/discord-hook/custom", data={"content": "Meeting at 9", "tag_role": "1"})
 
-    assert post.call_args.args[1] == "<@&998649460705988688> Meeting at 9"
+    assert post.call_args.args[1] == "Meeting at 9\n\n<@&998649460705988688>"
     assert post.call_args.kwargs["role_ids"] == ["998649460705988688"]
     store.close()
 
