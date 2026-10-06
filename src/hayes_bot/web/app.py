@@ -1184,6 +1184,9 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
             total_collected_cents=total_collected_cents,
             total_remaining_cents=total_remaining_cents,
             total_waived_cents=total_waived_cents,
+            week_unpaid_count=sum(
+                1 for row in all_rows_this_week if not row["paid"] and not row["waived"]
+            ),
             last_week_unpaid_count=last_week_unpaid_count,
             last_week_value=last_week_start.isoformat(),
             waive_reasons=COMMISSION_WAIVE_REASONS,
@@ -1378,6 +1381,23 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
 
         flash("Commission due updated.")
         return redirect(url_for("commission_management", week=request.form.get("week", "")))
+
+    @app.post("/commissions/mark-all-paid")
+    @require_login
+    @require_root
+    def commission_mark_all_paid():
+        user = _session_user()
+        assert user is not None
+        window = _commission_week_window(request.form.get("week"))
+        period_id = store.create_period(window.starts_on.isoformat(), window.ends_on.isoformat())
+        marked = store.mark_all_commissions_paid(period_id, actor_id=user.discord_id)
+        flash(
+            f"Marked {marked} commission due{'s' if marked != 1 else ''} paid for the week of "
+            f"{window.starts_on:%d %b}."
+            if marked
+            else "Nothing to mark: every due this week is already paid or waived."
+        )
+        return redirect(url_for("commission_management", week=window.starts_on.isoformat()))
 
     @app.post("/commissions/<int:commission_id>/delete")
     @require_login

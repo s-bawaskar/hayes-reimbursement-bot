@@ -1233,6 +1233,44 @@ class ReceiptStore:
                 created_at=now,
             )
 
+    def mark_all_commissions_paid(self, period_id: int, *, actor_id: str) -> int:
+        """Mark every unpaid, unwaived due in `period_id` paid in one go --
+        for catching up a week whose payments were collected off the site.
+        Each due gets its own audit entry, same as marking it one by one.
+        Returns how many were marked."""
+        now = datetime.now().astimezone().isoformat()
+        with self._transaction() as connection:
+            rows = connection.execute(
+                "SELECT * FROM commission_payments "
+                "WHERE period_id = ? AND paid = 0 AND waived = 0",
+                (period_id,),
+            ).fetchall()
+            for row in rows:
+                connection.execute(
+                    """
+                    UPDATE commission_payments
+                    SET paid = 1, paid_at = ?, marked_by = ?, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (now, actor_id, now, row["id"]),
+                )
+                self._audit(
+                    connection,
+                    event_type="commission_marked_paid",
+                    actor_id=actor_id,
+                    receipt_id=None,
+                    period_id=period_id,
+                    details={
+                        "commission_id": row["id"],
+                        "discord_id": row["discord_id"],
+                        "amount_due_cents": row["amount_due_cents"],
+                        "fine_cents": row["fine_cents"],
+                        "bulk": True,
+                    },
+                    created_at=now,
+                )
+        return len(rows)
+
     def set_commission_fine(self, commission_id: int, imposed: bool, *, actor_id: str) -> None:
         """Add one fine to a late commission due, or clear its fines.
 

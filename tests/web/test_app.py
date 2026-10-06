@@ -2569,3 +2569,33 @@ def test_impose_fine_twice_adds_four_thousand(tmp_path) -> None:
     assert b"+ $4000.00 fine" in page
     assert b"Add $2,000 Fine" in page
     store.close()
+
+
+def test_root_marks_a_whole_week_paid_but_leaves_waived_dues(tmp_path) -> None:
+    store, client, due = _waive_setup(tmp_path, "admin-1")
+    period_id = due["period_id"]
+    rows = store.list_commission_payments(period_id)
+    waived = next(r for r in rows if r["discord_id"] == "employee-1")
+    store.waive_commission(waived["id"], "LOA", actor_id="admin-1")
+    # Picked up by the page's ensure step, so this week has one unpaid due.
+    approve_profile(store, "employee-2", username="emp2", ingame_name="Another Employee")
+
+    assert b"Mark All 1 Unpaid as Paid" in client.get("/commissions?week=2026-09-14").data
+    response = client.post(
+        "/commissions/mark-all-paid", data={"week": "2026-09-14"}, follow_redirects=True
+    )
+
+    assert b"paid for the week of 14 Sep" in response.data
+    after = {r["discord_id"]: r for r in store.list_commission_payments(period_id)}
+    assert after["employee-1"]["paid"] == 0 and after["employee-1"]["waived"] == 1
+    assert all(r["paid"] for d, r in after.items() if d != "employee-1")
+    assert b"Unpaid as Paid" not in client.get("/commissions?week=2026-09-14").data
+    store.close()
+
+
+def test_mark_all_paid_is_root_only(tmp_path) -> None:
+    store, client, due = _waive_setup(tmp_path, "boss-1")
+
+    assert client.post("/commissions/mark-all-paid", data={"week": "2026-09-14"}).status_code == 403
+    assert store.get_commission_payment(due["id"])["paid"] == 0
+    store.close()
