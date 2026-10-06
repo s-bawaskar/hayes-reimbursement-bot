@@ -110,6 +110,9 @@ DEFAULT_WEEKLY_COMMISSION_CENTS = 1_500_000  # $15,000
 # automatically, rather than showing as an outstanding debt to collect.
 COMMISSION_EXEMPT_ROLES: tuple[str, ...] = ("Manager", "Boss", "Sarkaar")
 
+# What one "Impose Fine" click adds on top of a late week's commission due.
+COMMISSION_FINE_CENTS = 200_000  # $2,000
+
 # Why a week's commission due was waived. "Other" must come with a note.
 COMMISSION_WAIVE_REASONS: tuple[str, ...] = ("LOA", "Other")
 _WAIVE_NOTE_MAX_LENGTH = 200
@@ -1122,15 +1125,17 @@ class ReceiptStore:
         and neither is a waived one.
         """
         current = self._connection.execute(
-            "SELECT amount_due_cents, paid, paid_at, waived, waive_reason, waive_note "
-            "FROM commission_payments WHERE discord_id = ? AND period_id = ?",
+            "SELECT amount_due_cents, fine_cents, paid, paid_at, waived, waive_reason, "
+            "waive_note FROM commission_payments WHERE discord_id = ? AND period_id = ?",
             (discord_id, period_id),
         ).fetchone()
         overdue = self._connection.execute(
             """
             SELECT COUNT(*) AS weeks,
-                   COALESCE(SUM(commission_payments.amount_due_cents), 0) AS total,
-                   COALESCE(MAX(commission_payments.fine_imposed = 1), 0) AS fined
+                   COALESCE(SUM(
+                       commission_payments.amount_due_cents + commission_payments.fine_cents
+                   ), 0) AS total,
+                   COALESCE(MAX(commission_payments.fine_cents > 0), 0) AS fined
             FROM commission_payments
             JOIN periods ON periods.id = commission_payments.period_id
             WHERE commission_payments.discord_id = ? AND commission_payments.paid = 0
@@ -1150,7 +1155,7 @@ class ReceiptStore:
         self, starts_on: str, *, exclude_discord_ids: Iterable[str] = ()
     ) -> tuple[int, int]:
         """(count, total cents) of unpaid commission dues for the week
-        starting `starts_on`.
+        starting `starts_on`. The total includes any fines on those dues.
 
         Only approved staff count -- a disabled or pending account's leftover
         due isn't money anyone is still collecting. Waived dues don't count.
@@ -1169,7 +1174,9 @@ class ReceiptStore:
         row = self._connection.execute(
             f"""
             SELECT COUNT(*) AS count,
-                   COALESCE(SUM(commission_payments.amount_due_cents), 0) AS total
+                   COALESCE(SUM(
+                       commission_payments.amount_due_cents + commission_payments.fine_cents
+                   ), 0) AS total
             FROM commission_payments
             JOIN periods ON periods.id = commission_payments.period_id
             JOIN profiles ON profiles.discord_id = commission_payments.discord_id
@@ -1227,12 +1234,13 @@ class ReceiptStore:
             )
 
     def set_commission_fine(self, commission_id: int, imposed: bool, *, actor_id: str) -> None:
-        """Record an admin's fine decision for a late commission due.
+        """Add one fine to a late commission due, or clear its fines.
 
-        Doesn't check eligibility (unpaid + week ended) itself -- that's a UI
-        nudge for when to surface the Impose/Waive buttons, not a hard rule
-        this layer enforces, the same way `set_commission_paid` doesn't
-        second-guess an admin marking something paid early.
+        `imposed=True` adds `COMMISSION_FINE_CENTS` on top of whatever fines
+        the due already has, so each click is another $2,000. `imposed=False`
+        records "no fine" and clears any fines. A paid or waived due can't be
+        fined. Doesn't check that the week has ended -- that's a UI nudge for
+        when to surface the button, not a rule this layer enforces.
         """
         now = datetime.now().astimezone().isoformat()
         with self._transaction() as connection:
@@ -1241,13 +1249,17 @@ class ReceiptStore:
             ).fetchone()
             if row is None:
                 raise ValueError("Commission due not found")
+            if imposed and (row["paid"] or row["waived"]):
+                raise ValueError("A paid or waived commission can't be fined.")
+            fine_cents = row["fine_cents"] + COMMISSION_FINE_CENTS if imposed else 0
             connection.execute(
                 """
                 UPDATE commission_payments
-                SET fine_imposed = ?, fine_decided_by = ?, fine_decided_at = ?, updated_at = ?
+                SET fine_imposed = ?, fine_cents = ?, fine_decided_by = ?, fine_decided_at = ?,
+                    updated_at = ?
                 WHERE id = ?
                 """,
-                (1 if imposed else 0, actor_id, now, now, commission_id),
+                (1 if imposed else 0, fine_cents, actor_id, now, now, commission_id),
             )
             self._audit(
                 connection,
@@ -1258,7 +1270,56 @@ class ReceiptStore:
                 details={
                     "commission_id": commission_id,
                     "discord_id": row["discord_id"],
+                    "from_fine_cents": row["fine_cents"],
+                    "to_fine_cents": fine_cents,
                 },
+                created_at=now,
+            )
+
+    def outstanding_commissions(
+        self, *, through_starts_on: str, exclude_discord_ids: Iterable[str] = ()
+    ) -> list[sqlite3.Row]:
+        """Every unpaid, unwaived due up to and including the week starting
+        `through_starts_on`, for approved non-leadership staff -- one row per
+        (staff member, week), oldest week first. Advance weeks are left out.
+        """
+        excluded = tuple(exclude_discord_ids)
+        role_placeholders = ",".join("?" for _ in COMMISSION_EXEMPT_ROLES)
+        id_clause = (
+            f"AND commission_payments.discord_id NOT IN ({','.join('?' for _ in excluded)})"
+            if excluded
+            else ""
+        )
+        return self._connection.execute(
+            f"""
+            SELECT commission_payments.discord_id, profiles.ingame_name, periods.starts_on,
+                   commission_payments.amount_due_cents, commission_payments.fine_cents
+            FROM commission_payments
+            JOIN periods ON periods.id = commission_payments.period_id
+            JOIN profiles ON profiles.discord_id = commission_payments.discord_id
+            WHERE commission_payments.paid = 0
+              AND commission_payments.waived = 0
+              AND profiles.status = 'approved'
+              AND periods.starts_on <= ?
+              AND COALESCE(profiles.role, '') NOT IN ({role_placeholders})
+              {id_clause}
+            ORDER BY periods.starts_on, profiles.ingame_name COLLATE NOCASE
+            """,
+            (through_starts_on, *COMMISSION_EXEMPT_ROLES, *excluded),
+        ).fetchall()
+
+    def record_event(self, event_type: str, *, actor_id: str, details: dict[str, object]) -> None:
+        """Add an audit entry for something that isn't a row change, such as
+        a message sent to Discord from the site."""
+        now = datetime.now().astimezone().isoformat()
+        with self._transaction() as connection:
+            self._audit(
+                connection,
+                event_type=event_type,
+                actor_id=actor_id,
+                receipt_id=None,
+                period_id=None,
+                details=details,
                 created_at=now,
             )
 

@@ -26,6 +26,7 @@ isn't locked out of /staff by their own profile not being approved yet.
 from __future__ import annotations
 
 import json
+import re
 import secrets
 import sqlite3
 from collections.abc import Callable
@@ -37,9 +38,18 @@ from flask import Flask, flash, redirect, render_template, request, session, url
 
 from hayes_bot.calculation import calculate_receipt
 from hayes_bot.config import Settings
+from hayes_bot.discord_webhook import (
+    DISCORD_MESSAGE_LIMIT,
+    outstanding_by_staff,
+    post_message,
+    reminder_message,
+    unpaid_staff_names,
+    unpaid_tag_messages,
+)
 from hayes_bot.parsing import parse_employee_record, parse_employee_records, parse_receipt
 from hayes_bot.storage import (
     COMMISSION_EXEMPT_ROLES,
+    COMMISSION_FINE_CENTS,
     COMMISSION_WAIVE_REASONS,
     DEFAULT_WEEKLY_COMMISSION_CENTS,
     EMPLOYEE_STATUSES,
@@ -283,7 +293,7 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
             status = _commission_status(profile["discord_id"])
             current = status["current"]
             if current is not None and not current["paid"] and not current["waived"]:
-                commission_reminder = current["amount_due_cents"]
+                commission_reminder = current["amount_due_cents"] + current["fine_cents"]
         return {
             "commission_reminder_cents": commission_reminder,
             "current_user": user,
@@ -1118,14 +1128,21 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
         all_rows_this_week = rows if search is None else store.list_commission_payments(period_id)
         # A waived due isn't owed, so it's left out of Total Due and shown
         # on its own instead.
+        # Fines are owed on top of the due, so they count in every total.
         total_due_cents = sum(
-            row["amount_due_cents"] for row in all_rows_this_week if not row["waived"]
+            row["amount_due_cents"] + row["fine_cents"]
+            for row in all_rows_this_week
+            if not row["waived"]
         )
         total_waived_cents = sum(
-            row["amount_due_cents"] for row in all_rows_this_week if row["waived"]
+            row["amount_due_cents"] + row["fine_cents"]
+            for row in all_rows_this_week
+            if row["waived"]
         )
         total_collected_cents = sum(
-            row["amount_due_cents"] for row in all_rows_this_week if row["paid"]
+            row["amount_due_cents"] + row["fine_cents"]
+            for row in all_rows_this_week
+            if row["paid"]
         )
         total_remaining_cents = total_due_cents - total_collected_cents
         now_ist = datetime.now().astimezone(IST)
@@ -1170,6 +1187,7 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
             last_week_unpaid_count=last_week_unpaid_count,
             last_week_value=last_week_start.isoformat(),
             waive_reasons=COMMISSION_WAIVE_REASONS,
+            fine_cents=COMMISSION_FINE_CENTS,
             pending_by_target=pending_by_target,
             can_approve_changes=is_root or rank >= _BOSS_RANK,
         )
@@ -1238,20 +1256,26 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
                 target_id=commission_id,
                 payload={"decision": decision},
                 summary=(
-                    f"Impose a fine on {row['ingame_name']}"
+                    f"Add a ${COMMISSION_FINE_CENTS / 100:,.0f} fine for {row['ingame_name']}"
                     if decision == "impose"
-                    else f"Waive {row['ingame_name']}'s fine"
+                    else f"Clear {row['ingame_name']}'s fines"
                 ),
                 requested_by=user.discord_id,
             )
             flash("Submitted for approval.")
             return redirect(url_for("commission_management", week=request.form.get("week", "")))
-        store.set_commission_fine(commission_id, decision == "impose", actor_id=user.discord_id)
+        try:
+            store.set_commission_fine(
+                commission_id, decision == "impose", actor_id=user.discord_id
+            )
+        except ValueError as error:
+            flash(str(error))
+            return redirect(url_for("commission_management", week=request.form.get("week", "")))
 
         flash(
-            f"Imposed a fine on {row['ingame_name']}."
+            f"Added a ${COMMISSION_FINE_CENTS / 100:,.0f} fine for {row['ingame_name']}."
             if decision == "impose"
-            else f"Waived a fine for {row['ingame_name']}."
+            else f"Cleared fines for {row['ingame_name']}."
         )
         return redirect(url_for("commission_management", week=request.form.get("week", "")))
 
@@ -1547,6 +1571,109 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
 
         flash("Employee record deleted.")
         return redirect(url_for("employee_records"))
+
+    def _discord_hook_previews() -> dict[str, object]:
+        now_ist = _now_ist()
+        exclude = settings.sarkaar_discord_ids
+        role_id = settings.hayes_reminder_role_id
+        outstanding = outstanding_by_staff(store, now_ist, exclude_discord_ids=exclude)
+        return {
+            "reminder": reminder_message(
+                role_id, unpaid_staff_names(store, now_ist, exclude_discord_ids=exclude)
+            ),
+            "outstanding": outstanding,
+            "tag_messages": unpaid_tag_messages(outstanding),
+        }
+
+    def _send_to_discord(
+        kind: str, messages: list[str], *, role_ids=(), user_ids=()
+    ) -> bool:
+        """Post `messages` in order and audit it; flashes and returns False on failure."""
+        user = _session_user()
+        assert user is not None
+        webhook_url = settings.hayes_reminder_webhook_url.strip()
+        if not webhook_url:
+            flash("No Discord webhook is set up on the server (HAYES_REMINDER_WEBHOOK_URL).")
+            return False
+        sent = 0
+        try:
+            for message in messages:
+                post_message(webhook_url, message, role_ids=role_ids, user_ids=user_ids)
+                sent += 1
+        except (OSError, RuntimeError) as error:
+            flash(f"Discord didn't accept the message ({error}). Sent {sent} of {len(messages)}.")
+            ok = False
+        else:
+            ok = True
+        if sent:
+            store.record_event(
+                "discord_message_sent",
+                actor_id=user.discord_id,
+                details={"kind": kind, "messages": messages[:sent]},
+            )
+        return ok
+
+    @app.get("/discord-hook")
+    @require_login
+    @require_root
+    def discord_hook():
+        return render_template(
+            "discord_hook.html",
+            previews=_discord_hook_previews(),
+            webhook_configured=bool(settings.hayes_reminder_webhook_url.strip()),
+            role_id=settings.hayes_reminder_role_id,
+            message_limit=DISCORD_MESSAGE_LIMIT,
+        )
+
+    @app.post("/discord-hook/reminder")
+    @require_login
+    @require_root
+    def discord_hook_reminder():
+        message = _discord_hook_previews()["reminder"]
+        if _send_to_discord(
+            "reminder", [message], role_ids=[settings.hayes_reminder_role_id]
+        ):
+            flash("Reminder sent to Discord.")
+        return redirect(url_for("discord_hook"))
+
+    @app.post("/discord-hook/tag-unpaid")
+    @require_login
+    @require_root
+    def discord_hook_tag_unpaid():
+        previews = _discord_hook_previews()
+        if not previews["tag_messages"]:
+            flash("Nobody owes anything right now, so there's no one to tag.")
+            return redirect(url_for("discord_hook"))
+        user_ids = [entry["discord_id"] for entry in previews["outstanding"]]
+        if _send_to_discord("tag_unpaid", previews["tag_messages"], user_ids=user_ids):
+            flash(f"Tagged {len(user_ids)} people who still owe.")
+        return redirect(url_for("discord_hook"))
+
+    @app.post("/discord-hook/custom")
+    @require_login
+    @require_root
+    def discord_hook_custom():
+        content = request.form.get("content", "").strip()
+        tag_role = request.form.get("tag_role") == "1"
+        if tag_role:
+            content = f"<@&{settings.hayes_reminder_role_id}> {content}".strip()
+        if not request.form.get("content", "").strip():
+            flash("Write a message first.")
+            return redirect(url_for("discord_hook"))
+        if len(content) > DISCORD_MESSAGE_LIMIT:
+            flash(f"Discord messages can be at most {DISCORD_MESSAGE_LIMIT} characters.")
+            return redirect(url_for("discord_hook"))
+        # Pings only the staff role (if ticked) and people mentioned by ID;
+        # never @everyone/@here.
+        user_ids = re.findall(r"<@!?(\d+)>", content)
+        if _send_to_discord(
+            "custom",
+            [content],
+            role_ids=[settings.hayes_reminder_role_id] if tag_role else [],
+            user_ids=user_ids,
+        ):
+            flash("Message sent to Discord.")
+        return redirect(url_for("discord_hook"))
 
     @app.get("/audit-logs")
     @require_login

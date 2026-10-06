@@ -1271,3 +1271,46 @@ def test_fill_missing_employee_details_fills_only_blank_fields(tmp_path) -> None
     ).fetchone()
     assert audit["event_type"] == "employee_record_details_filled"
     assert audit["actor_id"] == "admin-1"
+
+
+def test_each_fine_adds_two_thousand_and_clearing_resets(tmp_path) -> None:
+    store, _, dues = _commission_week(tmp_path)
+    due_id = dues["mech-1"]["id"]
+
+    store.set_commission_fine(due_id, True, actor_id="root-1")
+    store.set_commission_fine(due_id, True, actor_id="root-1")
+
+    assert store.get_commission_payment(due_id)["fine_cents"] == 400_000
+    assert store.unpaid_commission_for_week("2026-09-21") == (2, 3_400_000)
+
+    store.set_commission_fine(due_id, False, actor_id="root-1")
+    due = store.get_commission_payment(due_id)
+    assert (due["fine_cents"], due["fine_imposed"]) == (0, 0)
+    store.close()
+
+
+def test_a_paid_due_cant_be_fined(tmp_path) -> None:
+    store, _, dues = _commission_week(tmp_path)
+    store.set_commission_paid(dues["mech-1"]["id"], True, actor_id="root-1")
+
+    with pytest.raises(ValueError, match="can't be fined"):
+        store.set_commission_fine(dues["mech-1"]["id"], True, actor_id="root-1")
+    store.close()
+
+
+def test_outstanding_commissions_lists_every_unpaid_week_up_to_this_one(tmp_path) -> None:
+    store, this_week, dues = _commission_week(tmp_path)
+    last_week = store.create_period("2026-09-14", "2026-09-20")
+    store.ensure_commission_payments_for_period(last_week, amount_due_cents=1_500_000)
+    advance = store.create_period("2026-09-28", "2026-10-04")
+    store.ensure_commission_payments_for_period(advance, amount_due_cents=1_500_000)
+    store.set_commission_paid(dues["mech-2"]["id"], True, actor_id="root-1")
+
+    rows = store.outstanding_commissions(through_starts_on="2026-09-21")
+
+    assert [(r["discord_id"], r["starts_on"]) for r in rows] == [
+        ("mech-1", "2026-09-14"),
+        ("mech-2", "2026-09-14"),
+        ("mech-1", "2026-09-21"),
+    ]
+    store.close()

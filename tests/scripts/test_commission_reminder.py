@@ -6,8 +6,9 @@ from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
-from commission_reminder import build_message, post_to_discord, run  # noqa: E402
+from commission_reminder import run  # noqa: E402
 
+from hayes_bot.discord_webhook import post_message, reminder_message  # noqa: E402
 from hayes_bot.storage import ReceiptStore  # noqa: E402
 from hayes_bot.workflow import IST, period_for_timestamp  # noqa: E402
 
@@ -48,7 +49,7 @@ def run_reminder(tmp_path: Path, **overrides) -> tuple[str, MagicMock]:
         "now_ist": SUNDAY_6PM,
     }
     kwargs.update(overrides)
-    with patch("commission_reminder.post_to_discord") as post:
+    with patch("commission_reminder.post_message") as post:
         result = run(**kwargs)
     return result, post
 
@@ -120,7 +121,7 @@ def test_without_webhook_logs_instead_of_posting(tmp_path) -> None:
 def test_long_list_stays_within_discord_limit() -> None:
     names = [f"Staff member number {i}" for i in range(200)]
 
-    content = build_message(ROLE_ID, names)
+    content = reminder_message(ROLE_ID, names)
 
     assert len(content) <= 2000
     assert "more" in content.splitlines()[-1]
@@ -129,12 +130,14 @@ def test_long_list_stays_within_discord_limit() -> None:
 def test_post_only_allows_pinging_the_role() -> None:
     response = MagicMock(status=204)
     response.__enter__.return_value = response
-    with patch("commission_reminder.urllib.request.urlopen", return_value=response) as urlopen:
-        post_to_discord(WEBHOOK, "hi @everyone", ROLE_ID)
+    with patch(
+        "hayes_bot.discord_webhook.urllib.request.urlopen", return_value=response
+    ) as urlopen:
+        post_message(WEBHOOK, "hi @everyone", role_ids=[ROLE_ID])
 
     request = urlopen.call_args.args[0]
     payload = json.loads(request.data)
-    assert payload["allowed_mentions"] == {"parse": [], "roles": [ROLE_ID]}
+    assert payload["allowed_mentions"] == {"parse": [], "roles": [ROLE_ID], "users": []}
     assert request.get_header("User-agent").startswith("hayes-commission-reminder")
 
 

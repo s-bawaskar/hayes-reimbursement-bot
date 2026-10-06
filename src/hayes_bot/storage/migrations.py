@@ -519,6 +519,19 @@ def _apply_commission_waive_columns(connection: sqlite3.Connection) -> None:
     connection.execute("ALTER TABLE commission_payments ADD COLUMN waived_at TEXT")
 
 
+def _apply_commission_fine_amount_column(connection: sqlite3.Connection) -> None:
+    """Fines become an amount, not just a yes/no: each "Impose Fine" adds a
+    fixed sum (`COMMISSION_FINE_CENTS`) on top of that week's due, and Mark
+    Paid settles both. Fines already imposed before this become one fine.
+    """
+    connection.execute(
+        "ALTER TABLE commission_payments ADD COLUMN fine_cents INTEGER NOT NULL DEFAULT 0"
+    )
+    connection.execute(
+        "UPDATE commission_payments SET fine_cents = 200000 WHERE fine_imposed = 1"
+    )
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "baseline schema", _apply_baseline_schema),
     Migration(2, "decouple ticket from channel_id", _apply_ticket_decoupling),
@@ -558,6 +571,11 @@ MIGRATIONS: tuple[Migration, ...] = (
         15,
         "add waived/waive_reason/waive_note/waived_by/waived_at to commission_payments",
         _apply_commission_waive_columns,
+    ),
+    Migration(
+        16,
+        "add fine_cents to commission_payments so fines stack by amount",
+        _apply_commission_fine_amount_column,
     ),
 )
 

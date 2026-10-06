@@ -2473,3 +2473,99 @@ def test_commission_reminder_banner_is_hidden_once_waived(tmp_path) -> None:
     finally:
         patcher.stop()
         store.close()
+
+
+def _hook_client(tmp_path, actor="admin-1", webhook="https://discord.com/api/webhooks/1/t"):
+    store = make_store(tmp_path)
+    approve_profile(store, "employee-1", username="emp-disc", ingame_name="An Employee")
+    app = create_app(
+        settings(hayes_sarkaar_discord_ids="admin-1", hayes_reminder_webhook_url=webhook),
+        store,
+    )
+    client = app.test_client()
+    set_logged_in_session(client, discord_id=actor)
+    return store, client
+
+
+def test_discord_hook_is_only_for_root(tmp_path) -> None:
+    store, client = _hook_client(tmp_path, actor="boss-1")
+    store.create_profile("boss-1", username="b", ingame_name="A Boss", cid="9", status="approved")
+    store.set_profile_role("boss-1", "Boss", actor_id="admin-1")
+
+    assert client.get("/discord-hook").status_code == 403
+    assert client.post("/discord-hook/custom", data={"content": "hi"}).status_code == 403
+    store.close()
+
+
+def test_discord_hook_page_previews_the_tag_message(tmp_path) -> None:
+    store, client = _hook_client(tmp_path)
+
+    page = client.get("/discord-hook").data.decode()
+
+    assert "Tag Everyone Who Hasn" in page
+    assert "&lt;@employee-1&gt; — **$15,000** (this week $15,000)" in page
+    store.close()
+
+
+def test_tag_unpaid_pings_only_the_people_who_owe(tmp_path) -> None:
+    store, client = _hook_client(tmp_path)
+
+    with patch("hayes_bot.web.app.post_message") as post:
+        response = client.post("/discord-hook/tag-unpaid", follow_redirects=True)
+
+    assert b"Tagged 1 people" in response.data
+    assert post.call_args.kwargs["user_ids"] == ["employee-1"]
+    assert "discord_message_sent" in [
+        e["event_type"] for e in store.list_audit_events(limit=10)
+    ]
+    store.close()
+
+
+def test_send_reminder_tags_the_staff_role(tmp_path) -> None:
+    store, client = _hook_client(tmp_path)
+
+    with patch("hayes_bot.web.app.post_message") as post:
+        client.post("/discord-hook/reminder")
+
+    assert post.call_args.kwargs["role_ids"] == ["998649460705988688"]
+    assert "<@&998649460705988688>" in post.call_args.args[1]
+    store.close()
+
+
+def test_custom_message_with_role_tag(tmp_path) -> None:
+    store, client = _hook_client(tmp_path)
+
+    with patch("hayes_bot.web.app.post_message") as post:
+        client.post("/discord-hook/custom", data={"content": "Meeting at 9", "tag_role": "1"})
+
+    assert post.call_args.args[1] == "<@&998649460705988688> Meeting at 9"
+    assert post.call_args.kwargs["role_ids"] == ["998649460705988688"]
+    store.close()
+
+
+def test_discord_hook_without_webhook_says_so(tmp_path) -> None:
+    store, client = _hook_client(tmp_path, webhook="")
+
+    with patch("hayes_bot.web.app.post_message") as post:
+        response = client.post(
+            "/discord-hook/custom", data={"content": "hello"}, follow_redirects=True
+        )
+
+    post.assert_not_called()
+    assert b"No Discord webhook is set up" in response.data
+    store.close()
+
+
+def test_impose_fine_twice_adds_four_thousand(tmp_path) -> None:
+    store, client, due = _waive_setup(tmp_path, "boss-1")
+
+    for _ in range(2):
+        client.post(
+            f"/commissions/{due['id']}/fine", data={"week": "2026-09-14", "decision": "impose"}
+        )
+
+    assert store.get_commission_payment(due["id"])["fine_cents"] == 400_000
+    page = client.get("/commissions?week=2026-09-14").data
+    assert b"+ $4000.00 fine" in page
+    assert b"Add $2,000 Fine" in page
+    store.close()

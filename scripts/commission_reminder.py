@@ -14,88 +14,16 @@ caught up on Monday after a reboot, can't post a stale or duplicate reminder.
 from __future__ import annotations
 
 import argparse
-import json
 import os
-import urllib.request
 from datetime import datetime
 from pathlib import Path
 
-from hayes_bot.storage import (
-    COMMISSION_EXEMPT_ROLES,
-    DEFAULT_WEEKLY_COMMISSION_CENTS,
-    ReceiptStore,
-)
+from hayes_bot.config import DEFAULT_REMINDER_ROLE_ID
+from hayes_bot.discord_webhook import post_message, reminder_message, unpaid_staff_names
+from hayes_bot.storage import ReceiptStore
 from hayes_bot.workflow import IST, period_for_timestamp
 
 REMINDER_HOUR_IST = 18
-DEFAULT_ROLE_ID = "998649460705988688"
-_DISCORD_MESSAGE_LIMIT = 2000
-_POST_TIMEOUT_SECONDS = 15
-
-
-def unpaid_staff_names(
-    store: ReceiptStore, now_ist: datetime, *, exclude_discord_ids: set[str]
-) -> list[str]:
-    """In-game names of approved, non-exempt staff with this week's due unpaid."""
-    window = period_for_timestamp(now_ist)
-    period_id = store.create_period(window.starts_on.isoformat(), window.ends_on.isoformat())
-    # Dues are otherwise only created when someone opens the site this week.
-    store.ensure_commission_payments_for_period(
-        period_id, amount_due_cents=DEFAULT_WEEKLY_COMMISSION_CENTS
-    )
-    names = []
-    for row in store.list_commission_payments(period_id):
-        if row["paid"] or row["waived"] or row["role"] in COMMISSION_EXEMPT_ROLES:
-            continue
-        if row["discord_id"] in exclude_discord_ids:
-            continue
-        profile = store.get_profile(row["discord_id"])
-        if profile is None or profile["status"] != "approved":
-            continue
-        names.append(row["ingame_name"])
-    return names
-
-
-def build_message(role_id: str, unpaid_names: list[str]) -> str:
-    mention = f"<@&{role_id}>"
-    if not unpaid_names:
-        return f"{mention} ✅ All commissions for this week are paid. Thank you!"
-    header = (
-        f"{mention} ⏰ Weekly commission is due **tonight by midnight IST**. "
-        "Anything unpaid becomes fine-eligible from Monday 00:00.\n"
-        f"Still pending ({len(unpaid_names)}):"
-    )
-    lines = [header]
-    for index, name in enumerate(unpaid_names):
-        line = f"• {name}"
-        remaining = len(unpaid_names) - index
-        # Leave room for the "...and N more" line inside Discord's limit.
-        if len("\n".join([*lines, line])) > _DISCORD_MESSAGE_LIMIT - 30:
-            lines.append(f"…and {remaining} more")
-            break
-        lines.append(line)
-    return "\n".join(lines)
-
-
-def post_to_discord(webhook_url: str, content: str, role_id: str) -> None:
-    payload = {
-        "content": content,
-        # Only this one role may be pinged, whatever ends up in the message.
-        "allowed_mentions": {"parse": [], "roles": [role_id]},
-    }
-    request = urllib.request.Request(
-        webhook_url,
-        data=json.dumps(payload).encode("utf-8"),
-        method="POST",
-        headers={
-            "Content-Type": "application/json",
-            # Discord's edge rejects urllib's default User-Agent.
-            "User-Agent": "hayes-commission-reminder (https://www.hayesvip.shop, 1.0)",
-        },
-    )
-    with urllib.request.urlopen(request, timeout=_POST_TIMEOUT_SECONDS) as response:
-        if response.status not in (200, 204):
-            raise RuntimeError(f"Discord webhook returned HTTP {response.status}")
 
 
 def run(
@@ -120,11 +48,11 @@ def run(
         names = unpaid_staff_names(store, now_ist, exclude_discord_ids=exclude_discord_ids)
     finally:
         store.close()
-    content = build_message(role_id, names)
+    content = reminder_message(role_id, names)
 
     if not webhook_url:
         return f"HAYES_REMINDER_WEBHOOK_URL not set; would have posted:\n{content}"
-    post_to_discord(webhook_url, content, role_id)
+    post_message(webhook_url, content, role_ids=[role_id])
     state_file.parent.mkdir(parents=True, exist_ok=True)
     state_file.write_text(week)
     return f"posted reminder for week of {week} ({len(names)} unpaid)"
@@ -152,7 +80,8 @@ def main() -> None:
             database=Path(args.database),
             state_file=Path(args.state_file),
             webhook_url=os.environ.get("HAYES_REMINDER_WEBHOOK_URL", "").strip(),
-            role_id=os.environ.get("HAYES_REMINDER_ROLE_ID", "").strip() or DEFAULT_ROLE_ID,
+            role_id=os.environ.get("HAYES_REMINDER_ROLE_ID", "").strip()
+            or DEFAULT_REMINDER_ROLE_ID,
             exclude_discord_ids=exclude,
             now_ist=datetime.now().astimezone(IST),
             force=args.force,

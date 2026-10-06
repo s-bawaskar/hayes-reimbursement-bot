@@ -2,6 +2,9 @@
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+# The staff role the commission reminder tags.
+DEFAULT_REMINDER_ROLE_ID = "998649460705988688"
+
 
 class Settings(BaseSettings):
     hayes_database_path: str = "data/hayes.sqlite3"
@@ -23,6 +26,11 @@ class Settings(BaseSettings):
     # Reject any POST without the session's CSRF token. Only ever turned off
     # by tests that aren't about CSRF, so they can post forms directly.
     hayes_csrf_enabled: bool = True
+
+    # Discord webhook for the staff channel: the Sunday commission reminder and
+    # the Discord Hook panel post through it. Unset, the panel can't send.
+    hayes_reminder_webhook_url: str = ""
+    hayes_reminder_role_id: str = DEFAULT_REMINDER_ROLE_ID
 
     model_config = SettingsConfigDict(
         env_file=".env",
