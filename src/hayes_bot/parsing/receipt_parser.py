@@ -5,8 +5,12 @@ Two receipt layouts are supported:
 1. Inline: ``Repairs: Door x1, Engine(Ext) x1`` -- comma-separated items on the
    same line as the "Repairs:" label.
 2. Labeled block: a bare ``Repairs:`` label followed by one item per line, e.g.
-   ``Engine: Minor ($350.00)``, until a blank line, a "By:" signature line, or
-   the end of the message.
+   ``Engine: Minor ($350.00)`` or ``Doors: 1 ($100.00)``, until a blank line, a
+   "By:" signature line, or the end of the message.
+
+Repair names may be singular or plural ("Door"/"Doors"). Any item whose name
+mentions a kit ("Repair Kit", "Kits") is kept as a $0 line rather than
+rejected, whatever severity it's written with.
 
 Anything that does not cleanly match either shape is reported as a review
 reason rather than guessed at.
@@ -30,6 +34,12 @@ _REPAIRS_HEADER_PATTERN = re.compile(
     re.IGNORECASE | re.MULTILINE,
 )
 _SIGNATURE_LINE_PATTERN = re.compile(r"^by\s*:", re.IGNORECASE)
+# Receipt fields that can follow the repairs list without a blank line; they
+# end it rather than being read as unknown repairs.
+_RECEIPT_FIELD_PATTERN = re.compile(
+    r"^(?:discount|sub\s*total|total|profit|customer|vehicle|notes?)\s*:",
+    re.IGNORECASE,
+)
 _INLINE_ITEM_PATTERN = re.compile(
     r"(?P<name>[A-Za-z][A-Za-z ]*?)\s*"
     r"(?:\(\s*(?P<severity>[A-Za-z]+)\s*\))?\s*"
@@ -40,24 +50,32 @@ _INLINE_ITEM_PATTERN = re.compile(
 )
 _LABELED_ITEM_PATTERN = re.compile(
     r"^(?P<name>[A-Za-z][A-Za-z ]*?)\s*:\s*"
-    r"(?:(?P<severity>[A-Za-z]+)\s*)?"
-    r"(?:[xX*]\s*(?P<quantity>\d+)\s*)?"
+    # A severity word, but never the "x" of a quantity like "x1".
+    r"(?:(?![xX]\s*\d)(?P<severity>[A-Za-z]+)\s*)?"
+    # Quantity, written "x1", "*1" or just "1".
+    r"(?:(?:[xX*]\s*)?(?P<quantity>\d+)\s*)?"
     r"(?:\(\s*\$\s*(?P<price>\d+(?:\.\d+)?)\s*\))?$",
     re.IGNORECASE,
 )
 
 _REPAIR_ALIASES = {
     "engine": RepairType.ENGINE,
+    "engines": RepairType.ENGINE,
     "body": RepairType.BODY,
     "door": RepairType.DOOR,
+    "doors": RepairType.DOOR,
     "window": RepairType.WINDOW,
+    "windows": RepairType.WINDOW,
     "win": RepairType.WINDOW,
     "tyre": RepairType.TYRE,
+    "tyres": RepairType.TYRE,
     "tire": RepairType.TYRE,
+    "tires": RepairType.TYRE,
     "tyr": RepairType.TYRE,
     "motor oil": RepairType.MOTOR_OIL,
     "oil": RepairType.MOTOR_OIL,
     "radiator": RepairType.RADIATOR,
+    "radiators": RepairType.RADIATOR,
 }
 _SEVERITY_ALIASES = {
     "min": Severity.MINOR,
@@ -105,12 +123,17 @@ def parse_receipt(text: str) -> ParsedReceipt:
 
 
 def _following_labeled_lines(text: str, header_match: re.Match[str]) -> list[str]:
-    """Lines after a bare 'Repairs:' label, up to a blank line or 'By:' signature."""
+    """Lines after a bare 'Repairs:' label, up to a blank line, a 'By:'
+    signature, or another receipt field such as 'Discount:'."""
     header_line_no = text.count("\n", 0, header_match.start())
     collected: list[str] = []
     for line in text.splitlines()[header_line_no + 1 :]:
         stripped = line.strip()
-        if not stripped or _SIGNATURE_LINE_PATTERN.match(stripped):
+        if (
+            not stripped
+            or _SIGNATURE_LINE_PATTERN.match(stripped)
+            or _RECEIPT_FIELD_PATTERN.match(stripped)
+        ):
             break
         collected.append(stripped)
     return collected
@@ -129,7 +152,11 @@ def _parse_inline_repair_lines(text: str) -> tuple[list[RepairLine], str | None]
         repair_type, error = _resolve_repair_type(match.group("name"))
         if error is not None:
             return [], error
-        severity, error = _resolve_severity(match.group("severity"))
+        severity, error = (
+            (None, None)
+            if repair_type is RepairType.KIT
+            else _resolve_severity(match.group("severity"))
+        )
         if error is not None:
             return [], error
 
@@ -155,7 +182,11 @@ def _parse_labeled_repair_lines(lines: list[str]) -> tuple[list[RepairLine], str
         repair_type, error = _resolve_repair_type(match.group("name"))
         if error is not None:
             return [], error
-        severity, error = _resolve_severity(match.group("severity"))
+        severity, error = (
+            (None, None)
+            if repair_type is RepairType.KIT
+            else _resolve_severity(match.group("severity"))
+        )
         if error is not None:
             return [], error
 
@@ -173,7 +204,9 @@ def _parse_labeled_repair_lines(lines: list[str]) -> tuple[list[RepairLine], str
 
 
 def _resolve_repair_type(name: str) -> tuple[RepairType | None, str | None]:
-    repair_name = name.strip().lower()
+    repair_name = " ".join(name.lower().split())
+    if re.search(r"\bkits?\b", repair_name):
+        return RepairType.KIT, None
     repair_type = _REPAIR_ALIASES.get(repair_name)
     if repair_type is None:
         return None, f"Unknown repair type: {repair_name}"

@@ -13,6 +13,7 @@ class RepairType(StrEnum):
     TYRE = "tyre"
     MOTOR_OIL = "motor_oil"
     RADIATOR = "radiator"
+    KIT = "kit"
 
 
 class Severity(StrEnum):

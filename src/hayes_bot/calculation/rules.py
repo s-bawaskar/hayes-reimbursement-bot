@@ -82,6 +82,8 @@ AUTHORITATIVE_RULESET = HayesRuleset(
             (RepairType.TYRE, None): (_material("Vulcanized Rubber", 1, 1500),),
             (RepairType.MOTOR_OIL, None): (_material("Motor Oil", 1, 28000),),
             (RepairType.RADIATOR, None): (),
+            # Repair kits are listed on some receipts but never reimbursed.
+            (RepairType.KIT, None): (),
         }
     ),
 )
