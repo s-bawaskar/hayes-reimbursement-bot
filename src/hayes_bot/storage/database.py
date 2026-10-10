@@ -1910,6 +1910,47 @@ class ReceiptStore:
             ).fetchone()
             if existing is not None:
                 return int(existing["id"]), False
+            # The same person submitting again while their earlier response is
+            # still undecided replaces it (the newest wins) instead of piling up.
+            earlier = (
+                connection.execute(
+                    """
+                    SELECT id, submitted_at FROM form_submissions
+                    WHERE form_type = ? AND character_id = ? AND status = 'New'
+                    ORDER BY submitted_at DESC, id DESC LIMIT 1
+                    """,
+                    (form_type, fields["character_id"]),
+                ).fetchone()
+                if fields["character_id"]
+                else None
+            )
+            if earlier is not None:
+                if submitted_at <= earlier["submitted_at"]:
+                    return int(earlier["id"]), False
+                connection.execute(
+                    """
+                    UPDATE form_submissions
+                    SET answers_json = ?, email = ?, discord_username = ?,
+                        character_name = ?, phone_number = ?, submitted_at = ?,
+                        received_at = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        json.dumps(answers),
+                        fields["email"],
+                        fields["discord_username"],
+                        fields["character_name"],
+                        fields["phone_number"],
+                        submitted_at,
+                        now,
+                        earlier["id"],
+                    ),
+                )
+                connection.execute(
+                    "DELETE FROM form_files WHERE submission_id = ?", (earlier["id"],)
+                )
+                self._insert_form_files(connection, int(earlier["id"]), files)
+                return int(earlier["id"]), False
             cursor = connection.execute(
                 """
                 INSERT INTO form_submissions (
@@ -1930,20 +1971,7 @@ class ReceiptStore:
                 ),
             )
             submission_id = int(cursor.lastrowid)
-            for file in files:
-                connection.execute(
-                    """
-                    INSERT INTO form_files (submission_id, question, filename, mime_type, data)
-                    VALUES (?, ?, ?, ?, ?)
-                    """,
-                    (
-                        submission_id,
-                        str(file["question"]),
-                        str(file["filename"]),
-                        str(file["mime_type"]),
-                        file["data"],
-                    ),
-                )
+            self._insert_form_files(connection, submission_id, files)
             self._audit(
                 connection,
                 event_type="form_submission_received",
@@ -1959,6 +1987,62 @@ class ReceiptStore:
                 created_at=now,
             )
             return submission_id, True
+
+    @staticmethod
+    def _insert_form_files(
+        connection: sqlite3.Connection, submission_id: int, files: list[dict[str, object]]
+    ) -> None:
+        for file in files:
+            connection.execute(
+                """
+                INSERT INTO form_files (submission_id, question, filename, mime_type, data)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    submission_id,
+                    str(file["question"]),
+                    str(file["filename"]),
+                    str(file["mime_type"]),
+                    file["data"],
+                ),
+            )
+
+    def remove_duplicate_form_submissions(self, form_type: str, *, actor_id: str) -> int:
+        """Delete older undecided responses from someone who has a newer
+        undecided one on the same form (matched by CID); returns how many."""
+        now = datetime.now().astimezone().isoformat()
+        with self._transaction() as connection:
+            rows = connection.execute(
+                """
+                SELECT id, character_id, character_name FROM form_submissions
+                WHERE form_type = ? AND status = 'New' AND character_id != ''
+                ORDER BY submitted_at DESC, id DESC
+                """,
+                (form_type,),
+            ).fetchall()
+            seen: set[str] = set()
+            removed = 0
+            for row in rows:
+                if row["character_id"] not in seen:
+                    seen.add(row["character_id"])
+                    continue
+                connection.execute("DELETE FROM form_submissions WHERE id = ?", (row["id"],))
+                removed += 1
+                self._audit(
+                    connection,
+                    event_type="form_submission_duplicate_removed",
+                    actor_id=actor_id,
+                    receipt_id=None,
+                    period_id=None,
+                    details={
+                        "form_submission_id": row["id"],
+                        "form_type": form_type,
+                        "character_name": row["character_name"],
+                        "character_id": row["character_id"],
+                    },
+                    created_at=now,
+                )
+            return removed
 
     def list_form_submissions(
         self, form_type: str, *, status: str | None = None, search: str | None = None

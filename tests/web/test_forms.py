@@ -165,3 +165,84 @@ def test_noc_needs_an_accepted_resignation(tmp_path) -> None:
     assert b"Accept the resignation before issuing a NOC" in response.data
     assert store.get_form_submission(sid)["noc_issued_at"] is None
     store.close()
+
+
+def test_a_newer_response_from_the_same_person_replaces_the_undecided_one(tmp_path) -> None:
+    store, client = _setup(tmp_path)
+    first = _resignation()
+    second = _resignation()
+    second["submitted_at"] = "2026-10-12T09:00:00+05:30"
+    second["answers"][5]["answer"] = "2026-10-20"
+    older = _resignation()
+    older["submitted_at"] = "2026-10-01T09:00:00+05:30"
+
+    _post(client, "resignation", first)
+    again = _post(client, "resignation", second)
+    _post(client, "resignation", older)
+
+    assert again.json["created"] is False
+    rows = store.list_form_submissions("resignation")
+    assert len(rows) == 1
+    assert rows[0]["submitted_at"] == "2026-10-12T09:00:00+05:30"
+    assert "2026-10-20" in rows[0]["answers_json"]
+    store.close()
+
+
+def test_a_new_response_after_a_decision_stays_separate(tmp_path) -> None:
+    store, client = _setup(tmp_path)
+    _post(client, "application", _resignation(cid="7001"))
+    sid = store.list_form_submissions("application")[0]["id"]
+    store.decide_form_submission(sid, status="Rejected", note="", actor_id="admin-1")
+    later = _resignation(cid="7001")
+    later["submitted_at"] = "2026-10-15T09:00:00+05:30"
+
+    _post(client, "application", later)
+
+    assert len(store.list_form_submissions("application")) == 2
+    store.close()
+
+
+def test_root_removes_existing_duplicates_and_others_cannot(tmp_path) -> None:
+    store, client = _setup(tmp_path)
+    for when in ("2026-10-01", "2026-10-05", "2026-10-09"):
+        store.create_form_submission(
+            form_type="application",
+            answers=[{"question": "Your Character ID", "answer": "7001"}],
+            files=[],
+            submitted_at=f"{when}T09:00:00+05:30",
+        )
+    # The intake merge keeps these apart only when written around it, so
+    # force three rows the way the old import could have left them.
+    store._connection.execute(
+        "UPDATE form_submissions SET status = 'New', character_id = '7001'"
+    )
+    store._connection.commit()
+
+    set_logged_in_session(client, discord_id="mgr-1")
+    assert client.post("/forms/applications/remove-duplicates").status_code == 403
+
+    set_logged_in_session(client, discord_id="admin-1")
+    response = client.post("/forms/applications/remove-duplicates", follow_redirects=True)
+    assert response.status_code == 200
+    rows = store.list_form_submissions("application")
+    assert [r["submitted_at"] for r in rows] == ["2026-10-09T09:00:00+05:30"]
+    store.close()
+
+
+def test_bulk_close_marks_selected_without_touching_the_roster(tmp_path) -> None:
+    store, client = _setup(tmp_path)
+    for minute, cid in enumerate(("7001", "7002", "7003")):
+        body = _resignation(cid=cid, name=f"Person {cid}")
+        body["submitted_at"] = f"2026-10-11T01:0{minute}:00+05:30"
+        _post(client, "application", body)
+    ids = [r["id"] for r in store.list_form_submissions("application")]
+    set_logged_in_session(client, discord_id="mgr-1")
+
+    client.post(
+        "/forms/applications/close", data={"decision": "accept", "ids": [str(i) for i in ids[:2]]}
+    )
+
+    statuses = sorted(r["status"] for r in store.list_form_submissions("application"))
+    assert statuses == ["Accepted", "Accepted", "New"]
+    assert store.find_employee_record_by_character_id("7001") is None
+    store.close()

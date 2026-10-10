@@ -1728,6 +1728,51 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
             search=search or "",
         )
 
+    @app.post("/forms/<slug>/close")
+    @require_login
+    @require_staff_access
+    def forms_close_selected(slug: str):
+        """Close several New responses at once as already decided elsewhere
+        (e.g. in the old Discord bot). Deliberately leaves Employee Records
+        alone -- unlike accepting one response on its own page."""
+        if slug not in _FORM_PAGES:
+            return ("Not found.", 404)
+        user = _session_user()
+        assert user is not None
+        decision = "Accepted" if request.form.get("decision") == "accept" else "Rejected"
+        closed = 0
+        for raw_id in request.form.getlist("ids"):
+            try:
+                store.decide_form_submission(
+                    int(raw_id),
+                    status=decision,
+                    note="Decided in Discord before the website",
+                    actor_id=user.discord_id,
+                )
+            except ValueError:
+                continue
+            closed += 1
+        flash(f"Marked {closed} response(s) {decision.lower()}." if closed else "Nothing selected.")
+        return redirect(url_for("forms_list", slug=slug))
+
+    @app.post("/forms/<slug>/remove-duplicates")
+    @require_login
+    @require_root
+    def forms_remove_duplicates(slug: str):
+        if slug not in _FORM_PAGES:
+            return ("Not found.", 404)
+        user = _session_user()
+        assert user is not None
+        removed = store.remove_duplicate_form_submissions(
+            _FORM_PAGES[slug][0], actor_id=user.discord_id
+        )
+        flash(
+            f"Removed {removed} older duplicate response(s)."
+            if removed
+            else "No duplicates found."
+        )
+        return redirect(url_for("forms_list", slug=slug))
+
     @app.get("/forms/submission/<int:submission_id>")
     @require_login
     @require_staff_access

@@ -2,9 +2,21 @@
 {% from "_macros.html" import tag %}
 {% block title %}{{ title }} — Hayes Auto Body Shop{% endblock %}
 {% block content %}
-<div>
-  <h1 class="font-display text-2xl font-semibold tracking-tight text-ink dark:text-night">{{ title }}</h1>
-  <p class="mt-1 text-sm text-ink-muted dark:text-night-muted">Responses from the Google Form, newest first, undecided ones on top.</p>
+<div class="flex flex-wrap items-center justify-between gap-3">
+  <div>
+    <h1 class="font-display text-2xl font-semibold tracking-tight text-ink dark:text-night">{{ title }}</h1>
+    <p class="mt-1 text-sm text-ink-muted dark:text-night-muted">Responses from the Google Form, newest first, undecided ones on top.</p>
+  </div>
+  {% if is_admin_user %}
+  <form method="post" action="{{ url_for('forms_remove_duplicates', slug=slug) }}"
+        onsubmit="return confirm('Delete older undecided responses when the same CID has a newer one?');">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button type="submit"
+            class="rounded-md border border-rule bg-paper-raised px-4 py-2 text-sm font-semibold text-ink shadow-sm transition-colors hover:bg-paper dark:border-graphite-600 dark:bg-graphite-700 dark:text-night dark:hover:bg-graphite-600">
+      Remove Duplicates
+    </button>
+  </form>
+  {% endif %}
 </div>
 
 <form method="get" action="{{ url_for('forms_list', slug=slug) }}" class="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center">
@@ -24,37 +36,62 @@
 </form>
 
 {% if rows %}
-<div class="mt-6 overflow-x-auto rounded-lg border border-rule shadow-sm dark:border-graphite-600">
-  <table class="min-w-full divide-y divide-rule dark:divide-graphite-600">
-    <thead class="bg-paper dark:bg-graphite-700/50">
-      <tr>
-        {% for heading in ("Name", "CID", "Discord", "Submitted", "Status") %}
-        <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">{{ heading }}</th>
+<form method="post" action="{{ url_for('forms_close_selected', slug=slug) }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <div class="mt-4 flex flex-wrap items-center gap-2">
+    <button type="submit" name="decision" value="accept"
+            onclick="return confirm('Mark the selected responses Accepted? This does not change Employee Records.');"
+            class="rounded-md border border-rule bg-paper-raised px-3 py-1.5 text-sm font-semibold text-ink shadow-sm hover:bg-paper dark:border-graphite-600 dark:bg-graphite-700 dark:text-night">
+      Mark selected Accepted
+    </button>
+    <button type="submit" name="decision" value="reject"
+            onclick="return confirm('Mark the selected responses Rejected?');"
+            class="rounded-md border border-rule bg-paper-raised px-3 py-1.5 text-sm font-semibold text-ink shadow-sm hover:bg-paper dark:border-graphite-600 dark:bg-graphite-700 dark:text-night">
+      Mark selected Rejected
+    </button>
+    <span class="text-xs text-ink-muted dark:text-night-muted">For ones already decided in Discord. Employee Records are not changed.</span>
+  </div>
+  <div class="mt-3 overflow-x-auto rounded-lg border border-rule shadow-sm dark:border-graphite-600">
+    <table class="min-w-full divide-y divide-rule dark:divide-graphite-600">
+      <thead class="bg-paper dark:bg-graphite-700/50">
+        <tr>
+          <th class="w-10 px-4 py-3">
+            <input type="checkbox" aria-label="Select all new"
+                   onchange="document.querySelectorAll('.row-pick').forEach(function (c) { c.checked = this.checked; }, this);">
+          </th>
+          {% for heading in ("Name", "CID", "Discord", "Submitted", "Status") %}
+          <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">{{ heading }}</th>
+          {% endfor %}
+          <th class="px-4 py-3"></th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-rule bg-paper-raised dark:divide-graphite-600 dark:bg-graphite-800">
+        {% for row in rows %}
+        <tr class="transition-colors hover:bg-paper dark:hover:bg-graphite-700/50">
+          <td class="px-4 py-3">
+            {% if row['status'] == 'New' %}
+            <input type="checkbox" class="row-pick" name="ids" value="{{ row['id'] }}" aria-label="Select {{ row['character_name'] }}">
+            {% endif %}
+          </td>
+          <td class="px-4 py-3 text-sm font-medium text-ink dark:text-night">{{ row['character_name'] or '—' }}</td>
+          <td class="px-4 py-3 font-mono text-sm text-ink dark:text-night">{{ row['character_id'] or '—' }}</td>
+          <td class="px-4 py-3 font-mono text-sm text-ink-muted dark:text-night-muted">{{ row['discord_username'] or '—' }}</td>
+          <td class="whitespace-nowrap px-4 py-3 font-mono text-sm text-ink-muted dark:text-night-muted">{{ row['submitted_at'] | ist }}</td>
+          <td class="px-4 py-3 text-sm">
+            {% if row['status'] == 'Accepted' %}{{ tag('Accepted', 'green') }}
+            {% elif row['status'] == 'Rejected' %}{{ tag('Rejected', 'hazard') }}
+            {% else %}{{ tag('New', 'caution') }}{% endif %}
+          </td>
+          <td class="px-4 py-3 text-right text-sm">
+            <a href="{{ url_for('form_detail', submission_id=row['id']) }}"
+               class="font-semibold text-steel-700 underline underline-offset-2 dark:text-steel-300">Open</a>
+          </td>
+        </tr>
         {% endfor %}
-        <th class="px-4 py-3"></th>
-      </tr>
-    </thead>
-    <tbody class="divide-y divide-rule bg-paper-raised dark:divide-graphite-600 dark:bg-graphite-800">
-      {% for row in rows %}
-      <tr class="transition-colors hover:bg-paper dark:hover:bg-graphite-700/50">
-        <td class="px-4 py-3 text-sm font-medium text-ink dark:text-night">{{ row['character_name'] or '—' }}</td>
-        <td class="px-4 py-3 font-mono text-sm text-ink dark:text-night">{{ row['character_id'] or '—' }}</td>
-        <td class="px-4 py-3 font-mono text-sm text-ink-muted dark:text-night-muted">{{ row['discord_username'] or '—' }}</td>
-        <td class="whitespace-nowrap px-4 py-3 font-mono text-sm text-ink-muted dark:text-night-muted">{{ row['submitted_at'] | ist }}</td>
-        <td class="px-4 py-3 text-sm">
-          {% if row['status'] == 'Accepted' %}{{ tag('Accepted', 'green') }}
-          {% elif row['status'] == 'Rejected' %}{{ tag('Rejected', 'hazard') }}
-          {% else %}{{ tag('New', 'caution') }}{% endif %}
-        </td>
-        <td class="px-4 py-3 text-right text-sm">
-          <a href="{{ url_for('form_detail', submission_id=row['id']) }}"
-             class="font-semibold text-steel-700 underline underline-offset-2 dark:text-steel-300">Open</a>
-        </td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-</div>
+      </tbody>
+    </table>
+  </div>
+</form>
 {% else %}
 <p class="mt-8 text-sm text-ink-muted dark:text-night-muted">No responses yet.</p>
 {% endif %}
