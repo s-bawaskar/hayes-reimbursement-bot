@@ -43,6 +43,12 @@ class Settings(BaseSettings):
     # Unset, the intake endpoint refuses everything.
     hayes_forms_webhook_secret: str = ""
 
+    # Bot for DMing form applicants their result. The guild is the server the
+    # bot searches to turn a typed Discord username into a user ID. Unset, no
+    # DMs are sent and each response just says so.
+    hayes_discord_bot_token: str = ""
+    hayes_discord_guild_id: str = ""
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

@@ -583,6 +583,14 @@ def _apply_form_submissions_tables(connection: sqlite3.Connection) -> None:
     _execute_script_in_transaction(connection, _FORM_SUBMISSIONS_SCHEMA)
 
 
+def _apply_form_submission_dm_columns(connection: sqlite3.Connection) -> None:
+    """Track whether the applicant was DMed their result: dm_status is
+    'sent', 'failed' or NULL (never attempted), with the reason in dm_detail."""
+    connection.execute("ALTER TABLE form_submissions ADD COLUMN dm_status TEXT")
+    connection.execute("ALTER TABLE form_submissions ADD COLUMN dm_detail TEXT")
+    connection.execute("ALTER TABLE form_submissions ADD COLUMN dm_at TEXT")
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "baseline schema", _apply_baseline_schema),
     Migration(2, "decouple ticket from channel_id", _apply_ticket_decoupling),
@@ -632,6 +640,11 @@ MIGRATIONS: tuple[Migration, ...] = (
         17,
         "add form_submissions and form_files for Google Form responses",
         _apply_form_submissions_tables,
+    ),
+    Migration(
+        18,
+        "add dm_status/dm_detail/dm_at to form_submissions for applicant DMs",
+        _apply_form_submission_dm_columns,
     ),
 )
 

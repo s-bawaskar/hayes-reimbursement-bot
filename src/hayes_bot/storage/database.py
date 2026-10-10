@@ -136,11 +136,19 @@ FORM_TYPES: tuple[str, ...] = ("application", "resignation", "contract")
 _FORM_FIELD_LABELS: tuple[tuple[str, str], ...] = (
     ("email", "email"),
     ("discord_username", "discord username"),
+    ("discord_user_id", "discord user id"),
+    ("discord_user_id", "discord id"),
     ("character_name", "character name"),
     ("character_id", "character id"),
     ("character_id", "character cid"),
     ("phone_number", "phone number"),
 )
+
+
+def form_fields(answers: list[dict[str, str]]) -> dict[str, str]:
+    """The searchable fields (CID, name, Discord username/ID, ...) pulled out
+    of a response's ordered question/answer list."""
+    return _form_fields(answers)
 
 
 def _form_fields(answers: list[dict[str, str]]) -> dict[str, str]:
@@ -2121,6 +2129,27 @@ class ReceiptStore:
                     "character_name": row["character_name"],
                     "character_id": row["character_id"],
                 },
+                created_at=now,
+            )
+
+    def record_form_dm(
+        self, submission_id: int, *, status: str, detail: str, actor_id: str | None
+    ) -> None:
+        """Remember the outcome of DMing the applicant ('sent' or 'failed')."""
+        now = datetime.now().astimezone().isoformat()
+        with self._transaction() as connection:
+            connection.execute(
+                "UPDATE form_submissions SET dm_status = ?, dm_detail = ?, dm_at = ? "
+                "WHERE id = ?",
+                (status, detail, now, submission_id),
+            )
+            self._audit(
+                connection,
+                event_type=f"form_submission_dm_{status}",
+                actor_id=actor_id,
+                receipt_id=None,
+                period_id=None,
+                details={"form_submission_id": submission_id, "detail": detail},
                 created_at=now,
             )
 

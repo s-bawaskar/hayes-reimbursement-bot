@@ -68,6 +68,18 @@
         {% endif %}
       </form>
       {% if row['status'] != 'New' %}
+      <div class="mt-3 border-t border-rule pt-3 text-sm dark:border-graphite-600">
+        <div class="text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Discord DM</div>
+        <p class="mt-1 text-ink dark:text-night">
+          {% if row['dm_status'] == 'sent' %}Sent {{ row['dm_at'] | ist }}.
+          {% elif row['dm_status'] == 'failed' %}Failed: {{ row['dm_detail'] }}.
+          {% else %}Not sent.{% endif %}
+        </p>
+        <form method="post" action="{{ url_for('form_resend_dm', submission_id=row['id']) }}" class="mt-2">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button type="submit" class="rounded-md border border-rule bg-paper-raised px-3 py-1.5 text-sm font-semibold text-ink shadow-sm hover:bg-paper dark:border-graphite-600 dark:bg-graphite-700 dark:text-night">{{ 'Resend DM' if row['dm_status'] else 'Send DM' }}</button>
+        </form>
+      </div>
       <form method="post" action="{{ url_for('form_note', submission_id=row['id']) }}" class="mt-3">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <textarea name="note" rows="3" class="{{ field_class }}">{{ row['note'] or '' }}</textarea>

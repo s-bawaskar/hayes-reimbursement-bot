@@ -264,3 +264,91 @@ def test_noc_is_always_signed_by_robin_even_when_sarkaar_issues_it(tmp_path) -> 
     assert b"Robin Mutneja" in page and b"noc-signature.png" in page
     assert b"Sarkaar" not in page
     store.close()
+
+
+def _dm_setup(tmp_path, monkeypatch, **overrides):
+    store = make_store(tmp_path)
+    approve_profile(store, "mgr-1", ingame_name="A Manager")
+    store.set_profile_role("mgr-1", "Manager", actor_id="admin-1")
+    app = create_app(
+        settings(
+            hayes_sarkaar_discord_ids="admin-1",
+            hayes_forms_webhook_secret=SECRET,
+            **overrides,
+        ),
+        store,
+    )
+    client = app.test_client()
+    sent = []
+    monkeypatch.setattr(
+        "hayes_bot.web.app.resolve_user_id",
+        lambda token, guild, *, user_id, username: user_id or "555",
+    )
+    monkeypatch.setattr("hayes_bot.web.app.send_dm", lambda token, uid, text: sent.append((uid, text)))
+    _post(client, "application", _resignation(cid="7001", name="New Hire"))
+    set_logged_in_session(client, discord_id="mgr-1")
+    return store, client, sent
+
+
+def test_accepting_dms_the_applicant_and_records_it(tmp_path, monkeypatch) -> None:
+    store, client, sent = _dm_setup(
+        tmp_path, monkeypatch, hayes_discord_bot_token="tok", hayes_discord_guild_id="9"
+    )
+    sid = store.list_form_submissions("application")[0]["id"]
+
+    page = client.post(
+        f"/forms/submission/{sid}/decide", data={"decision": "accept"}, follow_redirects=True
+    ).data
+
+    assert b"Applicant DMed" in page
+    assert sent[0][0] == "555" and "accepted" in sent[0][1] and "New Hire" in sent[0][1]
+    assert store.get_form_submission(sid)["dm_status"] == "sent"
+
+
+def test_a_failed_dm_does_not_block_the_decision_and_can_be_resent(tmp_path, monkeypatch) -> None:
+    from hayes_bot.discord_dm import DiscordDMError
+
+    store, client, sent = _dm_setup(
+        tmp_path, monkeypatch, hayes_discord_bot_token="tok", hayes_discord_guild_id="9"
+    )
+    sid = store.list_form_submissions("application")[0]["id"]
+
+    def refuse(token, uid, text):
+        raise DiscordDMError("they don't accept DMs from this server's members")
+
+    monkeypatch.setattr("hayes_bot.web.app.send_dm", refuse)
+    page = client.post(
+        f"/forms/submission/{sid}/decide",
+        data={"decision": "reject", "note": "Need more playtime"},
+        follow_redirects=True,
+    ).data
+    row = store.get_form_submission(sid)
+    assert row["status"] == "Rejected" and row["dm_status"] == "failed"
+    assert b"DM failed" in page and b"Resend DM" in page
+
+    monkeypatch.setattr("hayes_bot.web.app.send_dm", lambda token, uid, text: sent.append(text))
+    client.post(f"/forms/submission/{sid}/dm")
+    assert store.get_form_submission(sid)["dm_status"] == "sent"
+    assert "Need more playtime" in sent[0]
+
+
+def test_no_dm_without_a_bot(tmp_path, monkeypatch) -> None:
+    store, client, sent = _dm_setup(tmp_path, monkeypatch)
+    sid = store.list_form_submissions("application")[0]["id"]
+
+    page = client.post(
+        f"/forms/submission/{sid}/decide", data={"decision": "accept"}, follow_redirects=True
+    ).data
+
+    assert b"no Discord bot configured" in page and sent == []
+
+
+def test_bulk_close_sends_no_dms(tmp_path, monkeypatch) -> None:
+    store, client, sent = _dm_setup(
+        tmp_path, monkeypatch, hayes_discord_bot_token="tok", hayes_discord_guild_id="9"
+    )
+    sid = store.list_form_submissions("application")[0]["id"]
+
+    client.post("/forms/applications/close", data={"decision": "accept", "ids": [str(sid)]})
+
+    assert sent == [] and store.get_form_submission(sid)["dm_status"] is None

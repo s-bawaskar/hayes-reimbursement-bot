@@ -49,6 +49,7 @@ from flask import (
 
 from hayes_bot.calculation import calculate_receipt
 from hayes_bot.config import Settings
+from hayes_bot.discord_dm import DiscordDMError, decision_message, resolve_user_id, send_dm
 from hayes_bot.discord_webhook import (
     DISCORD_MESSAGE_LIMIT,
     outstanding_by_staff,
@@ -72,6 +73,7 @@ from hayes_bot.storage import (
     ReceiptStore,
     profile_role_rank,
 )
+from hayes_bot.storage.database import form_fields
 from hayes_bot.web.auth import SessionUser, discord_avatar_url, is_admin
 from hayes_bot.web.discord_oauth import (
     DiscordOAuthError,
@@ -1877,6 +1879,48 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
             return "Employee Record marked Resigned."
         return None
 
+    def _dm_applicant(row: sqlite3.Row, actor_id: str) -> str:
+        """DM the applicant the outcome of an accepted/rejected response and
+        remember how it went. Never raises: a failed DM must not undo or block
+        the decision, it's recorded on the response (with a Resend button)."""
+        text = decision_message(
+            row["form_type"], row["status"], row["character_name"] or "", row["note"] or ""
+        )
+        if text is None:
+            return ""
+        token = settings.hayes_discord_bot_token
+        if not token:
+            return "DM not sent (no Discord bot configured)."
+        fields = form_fields(json.loads(row["answers_json"]))
+        try:
+            user_id = resolve_user_id(
+                token,
+                settings.hayes_discord_guild_id,
+                user_id=fields["discord_user_id"],
+                username=row["discord_username"] or "",
+            )
+            send_dm(token, user_id, text)
+        except DiscordDMError as error:
+            store.record_form_dm(row["id"], status="failed", detail=str(error), actor_id=actor_id)
+            return f"DM failed: {error}."
+        store.record_form_dm(row["id"], status="sent", detail="", actor_id=actor_id)
+        return "Applicant DMed."
+
+    @app.post("/forms/submission/<int:submission_id>/dm")
+    @require_login
+    @require_staff_access
+    def form_resend_dm(submission_id: int):
+        user = _session_user()
+        assert user is not None
+        row = store.get_form_submission(submission_id)
+        if row is None:
+            return ("Submission not found.", 404)
+        if row["status"] == "New":
+            flash("Accept or reject the response first.")
+        else:
+            flash(_dm_applicant(row, user.discord_id) or "Nothing to send.")
+        return redirect(url_for("form_detail", submission_id=submission_id))
+
     @app.post("/forms/submission/<int:submission_id>/decide")
     @require_login
     @require_staff_access
@@ -1898,6 +1942,9 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
             flash(str(error))
             return redirect(url_for("form_detail", submission_id=submission_id))
         message = f"{decision}."
+        message += " " + _dm_applicant(
+            store.get_form_submission(submission_id), user.discord_id
+        )
         if decision == "Accepted":
             try:
                 extra = _apply_decision_to_roster(row, user.discord_id)
