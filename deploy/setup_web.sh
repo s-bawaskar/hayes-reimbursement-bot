@@ -139,6 +139,9 @@ server {
 
 	server_name $DOMAIN $WWW_DOMAIN;
 
+	# Google Form responses arrive with their photos attached.
+	client_max_body_size 50m;
+
 	location / {
 		proxy_pass http://127.0.0.1:8000;
 		proxy_set_header Host \$host;
