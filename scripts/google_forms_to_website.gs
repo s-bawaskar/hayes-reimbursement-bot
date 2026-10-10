@@ -30,6 +30,33 @@ function testSend() {
   send_(responses[responses.length - 1]);
 }
 
+/**
+ * One-time import of older responses that are still undecided.
+ * Set BACKFILL_SINCE to the date of the oldest response you haven't accepted
+ * or rejected yet, then run `backfill`. Anything already on the site is
+ * skipped, so running it twice is harmless. Responses newer than that date
+ * that were already decided in Discord arrive as New and can be closed on
+ * the site.
+ */
+var BACKFILL_SINCE = "2026-10-01"; // YYYY-MM-DD
+
+function backfill() {
+  var since = new Date(BACKFILL_SINCE + "T00:00:00+05:30");
+  var sent = 0;
+  var failed = 0;
+  FormApp.getActiveForm().getResponses().forEach(function (response) {
+    if (response.getTimestamp() < since) return;
+    try {
+      send_(response);
+      sent++;
+    } catch (error) {
+      failed++;
+      console.error(response.getTimestamp() + ": " + error.message);
+    }
+  });
+  console.log("Sent " + sent + ", failed " + failed);
+}
+
 function send_(response) {
   var answers = [];
   var files = [];
