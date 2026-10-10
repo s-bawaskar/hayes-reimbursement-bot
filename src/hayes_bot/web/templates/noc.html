@@ -20,12 +20,14 @@
     h2 { margin: 12mm 0 10mm; text-align: center; font: 500 21px "Poppins", sans-serif; letter-spacing: .04em; }
     .body { text-align: center; font-size: 15.5px; line-height: 1.55; padding: 0 4mm; }
     .body p { margin: 0 0 4mm; }
-    .date { position: absolute; left: 20mm; bottom: 58mm; font-weight: 600; font-size: 14px; letter-spacing: .04em; }
+    .date { position: absolute; left: 20mm; bottom: 76mm; font-weight: 600; font-size: 14px; letter-spacing: .04em; }
     .sign { position: absolute; left: 20mm; bottom: 14mm; width: 70mm; font-size: 14px; }
     .sign .script { font: 400 54px/0.9 "Mrs Saint Delafield", cursive; color: #111; border-bottom: 1px solid #333; padding-bottom: 2mm; }
     .sign .name { margin-top: 2mm; font-weight: 600; text-align: center; }
     .sign .role { text-align: center; }
-    .gear { position: absolute; right: 18mm; bottom: 14mm; width: 30mm; opacity: .9; }
+    .sign .script.image { padding-bottom: 1mm; }
+    .sign .script img { display: block; width: 62mm; }
+    .gear { position: absolute; right: 18mm; bottom: 14mm; width: 30mm; }
     @media print {
       body { background: none; }
       .bar { display: none; }
@@ -51,15 +53,16 @@
     <div class="date">DATE : {{ noc_date }}</div>
     <div class="sign">
       <div style="margin-bottom:3mm">Regards,</div>
+      {% if signer_name == "Robin Mutneja" %}
+      <div class="script image"><img src="{{ url_for('static', filename='noc-signature.png') }}" alt="{{ signer_name }}"></div>
+      {% else %}
       <div class="script">{{ signer_name }}</div>
+      {% endif %}
       <div class="name">{{ signer_name }}</div>
       <div class="role">{{ signer_role }}</div>
       <div class="role">Hayes Auto Body Shop</div>
     </div>
-    <svg class="gear" viewBox="0 0 100 100" fill="none" stroke="#111" stroke-width="3" stroke-linejoin="round">
-      <circle cx="50" cy="50" r="30"/><circle cx="50" cy="50" r="12"/>
-      <path d="M50 10v10M50 80v10M10 50h10M80 50h10M22 22l7 7M71 71l7 7M78 22l-7 7M29 71l-7 7"/>
-    </svg>
+    <img class="gear" src="{{ url_for('static', filename='noc-gear.png') }}" alt="">
   </div>
 </body>
 </html>
