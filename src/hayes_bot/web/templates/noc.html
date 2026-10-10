@@ -13,9 +13,8 @@
     .bar { text-align: center; padding: 12px; }
     .bar button, .bar a { font: 600 14px "Poppins", sans-serif; margin: 0 6px; padding: 8px 18px; border-radius: 6px; border: 0; background: #2f5d8a; color: #fff; text-decoration: none; cursor: pointer; }
     .page { position: relative; width: 210mm; height: 297mm; margin: 0 auto 24px; padding: 18mm 20mm; overflow: hidden;
-      background: radial-gradient(circle at 15% 12%, #dbeafe 0, transparent 45%), radial-gradient(circle at 90% 20%, #ede9fe 0, transparent 40%),
-                  radial-gradient(circle at 10% 90%, #fde7f3 0, transparent 45%), radial-gradient(circle at 92% 92%, #fbe3ef 0, transparent 40%), #f7fbff;
-      border: 3px solid #a78bfa; }
+      background: #f7fbff url('{{ url_for("static", filename="noc-background.jpg") }}') center / 100% 100% no-repeat;
+      border: 2px solid #b9a6ec; }
     .logo { display: block; width: 46mm; margin: 0 auto 4mm; }
     h1 { margin: 0; text-align: center; font: 500 31px "Noto Serif", serif; letter-spacing: .02em; color: #6d4fb8; }
     h2 { margin: 12mm 0 10mm; text-align: center; font: 500 21px "Poppins", sans-serif; letter-spacing: .04em; }
