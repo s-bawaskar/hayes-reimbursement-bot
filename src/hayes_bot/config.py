@@ -1,5 +1,6 @@
 """Environment-backed application configuration."""
 
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # The staff role the commission reminder tags.
@@ -46,8 +47,13 @@ class Settings(BaseSettings):
     # Bot for DMing form applicants their result. The guild is the server the
     # bot searches to turn a typed Discord username into a user ID. Unset, no
     # DMs are sent and each response just says so.
-    hayes_discord_bot_token: str = ""
-    hayes_discord_guild_id: str = ""
+    # Either HAYES_DISCORD_* or the plain DISCORD_* name works in the env.
+    hayes_discord_bot_token: str = Field(
+        "", validation_alias=AliasChoices("hayes_discord_bot_token", "discord_bot_token")
+    )
+    hayes_discord_guild_id: str = Field(
+        "", validation_alias=AliasChoices("hayes_discord_guild_id", "discord_guild_id")
+    )
 
     model_config = SettingsConfigDict(
         env_file=".env",
