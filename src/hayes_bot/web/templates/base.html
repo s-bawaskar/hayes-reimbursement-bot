@@ -445,5 +445,89 @@
       });
     })();
   </script>
+
+<div id="confirm-modal" class="fixed inset-0 z-[60] hidden items-center justify-center bg-black/50 px-4" role="dialog" aria-modal="true" aria-labelledby="confirm-modal-title">
+  <div class="w-full max-w-sm animate-modal-in rounded-lg bg-paper-raised p-6 shadow-xl dark:bg-graphite-800">
+    <h2 id="confirm-modal-title" class="font-display text-base font-semibold text-ink dark:text-night"></h2>
+    <p id="confirm-modal-message" class="mt-1 text-sm text-ink-muted dark:text-night-muted"></p>
+    <div class="mt-5 flex justify-end gap-2">
+      <button type="button" id="confirm-modal-cancel"
+              class="rounded-md border border-rule bg-paper-raised px-3 py-2 text-sm font-semibold text-ink shadow-sm transition-colors hover:bg-paper dark:border-graphite-600 dark:bg-graphite-700 dark:text-night dark:hover:bg-graphite-600">
+        Cancel
+      </button>
+      <button type="button" id="confirm-modal-ok"
+              class="rounded-md bg-steel-600 px-3 py-2 text-sm font-semibold text-paper-raised shadow-sm transition-colors hover:bg-steel-700">
+        Confirm
+      </button>
+    </div>
+  </div>
+</div>
+<script>
+  /* One in-app confirmation for every form or submit button carrying
+     data-confirm="message". Optional: data-confirm-title, data-confirm-label,
+     data-confirm-danger (red button). ${field} in the message is replaced with
+     that form field's current value. */
+  (function () {
+    var modal = document.getElementById("confirm-modal");
+    var titleEl = document.getElementById("confirm-modal-title");
+    var messageEl = document.getElementById("confirm-modal-message");
+    var okButton = document.getElementById("confirm-modal-ok");
+    var cancelButton = document.getElementById("confirm-modal-cancel");
+    var calm = "bg-steel-600 hover:bg-steel-700";
+    var danger = "bg-hazard-600 hover:bg-hazard-800";
+    var pending = null;
+
+    function close() {
+      pending = null;
+      modal.classList.add("hidden");
+      modal.classList.remove("flex");
+    }
+
+    document.addEventListener("submit", function (event) {
+      var form = event.target;
+      if (!(form instanceof HTMLFormElement) || form.dataset.confirmed === "true") {
+        return;
+      }
+      var source = event.submitter && event.submitter.dataset.confirm ? event.submitter : form;
+      var message = source.dataset.confirm;
+      if (!message) {
+        return;
+      }
+      event.preventDefault();
+      message = message.replace(/\$\{(\w+)\}/g, function (_, name) {
+        return form.elements[name] ? form.elements[name].value : "";
+      });
+      var isDanger = source.hasAttribute("data-confirm-danger");
+      var label = source.dataset.confirmLabel || "Confirm";
+      titleEl.textContent = source.dataset.confirmTitle || label + "?";
+      messageEl.textContent = message;
+      okButton.textContent = label;
+      okButton.className = "rounded-md px-3 py-2 text-sm font-semibold text-paper-raised shadow-sm transition-colors " + (isDanger ? danger : calm);
+      pending = { form: form, submitter: event.submitter || null };
+      modal.classList.remove("hidden");
+      modal.classList.add("flex");
+      okButton.focus();
+    });
+
+    okButton.addEventListener("click", function () {
+      if (pending) {
+        pending.form.dataset.confirmed = "true";
+        pending.form.requestSubmit(pending.submitter || undefined);
+      }
+      close();
+    });
+    cancelButton.addEventListener("click", close);
+    modal.addEventListener("click", function (event) {
+      if (event.target === modal) {
+        close();
+      }
+    });
+    document.addEventListener("keydown", function (event) {
+      if (event.key === "Escape" && pending) {
+        close();
+      }
+    });
+  })();
+</script>
 </body>
 </html>

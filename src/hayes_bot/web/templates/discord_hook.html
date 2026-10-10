@@ -24,7 +24,7 @@
     <p class="mt-1 text-sm text-ink-muted dark:text-night-muted">The same message as the Sunday reminder: tags the staff role and lists names for this week, no amounts.</p>
     <div class="{{ preview_box }}">{{ previews['reminder'] }}</div>
     <form method="post" action="{{ url_for('discord_hook_reminder') }}" class="mt-4 flex justify-end"
-          onsubmit="return confirm('Send the commission reminder to Discord? It tags the whole staff role.');">
+          data-confirm="Send the commission reminder to Discord? It tags the whole staff role." data-confirm-label="Send">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <button type="submit" class="{{ send_button }}" {{ 'disabled' if not webhook_configured }}>Send Reminder</button>
     </form>
@@ -57,7 +57,7 @@
         {% endfor %}
       </details>
       <form method="post" action="{{ url_for('discord_hook_tag_unpaid') }}" class="mt-4 flex items-center justify-between gap-3"
-            onsubmit="return confirm('Tag {{ previews['outstanding']|length }} people in Discord with what they owe?');">
+            data-confirm="Tag {{ previews['outstanding']|length }} people in Discord with what they owe?" data-confirm-label="Tag">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <span class="text-sm text-ink-muted dark:text-night-muted">{{ previews['outstanding']|length }} people</span>
         <button type="submit" class="{{ send_button }}" {{ 'disabled' if not webhook_configured }}>Tag Unpaid</button>
@@ -76,7 +76,7 @@
     Anything you type is posted as-is. Discord formatting works (<span class="font-mono">**bold**</span>, <span class="font-mono">&lt;@user id&gt;</span>). @everyone and @here never ping.
   </p>
   <form method="post" action="{{ url_for('discord_hook_custom') }}" class="mt-4 space-y-3"
-        onsubmit="return confirm('Send this message to Discord?');">
+        data-confirm="Send this message to Discord?" data-confirm-label="Send">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <textarea id="custom-message" name="content" rows="5" required maxlength="{{ message_limit }}"
               class="block w-full rounded-md border border-rule px-3 py-2 shadow-sm transition-colors focus:border-steel-500 focus:outline-none focus:ring-2 focus:ring-steel-500/30 dark:border-graphite-600 dark:bg-graphite-900 dark:text-night dark:focus:border-steel-400 sm:text-sm"></textarea>

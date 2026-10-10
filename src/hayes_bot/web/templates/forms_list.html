@@ -9,7 +9,7 @@
   </div>
   {% if is_admin_user %}
   <form method="post" action="{{ url_for('forms_remove_duplicates', slug=slug) }}"
-        onsubmit="return confirm('Delete older undecided responses when the same CID has a newer one?');">
+        data-confirm="Delete older undecided responses when the same CID has a newer one?" data-confirm-label="Remove Duplicates" data-confirm-title="Remove duplicates?" data-confirm-danger>
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <button type="submit"
             class="rounded-md border border-rule bg-paper-raised px-4 py-2 text-sm font-semibold text-ink shadow-sm transition-colors hover:bg-paper dark:border-graphite-600 dark:bg-graphite-700 dark:text-night dark:hover:bg-graphite-600">
@@ -40,12 +40,12 @@
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <div class="mt-4 flex flex-wrap items-center gap-2">
     <button type="submit" name="decision" value="accept"
-            onclick="return confirm('Mark the selected responses Accepted? This does not change Employee Records.');"
+            data-confirm="Mark the selected responses Accepted? This does not change Employee Records." data-confirm-label="Mark Accepted"
             class="rounded-md border border-rule bg-paper-raised px-3 py-1.5 text-sm font-semibold text-ink shadow-sm hover:bg-paper dark:border-graphite-600 dark:bg-graphite-700 dark:text-night">
       Mark selected Accepted
     </button>
     <button type="submit" name="decision" value="reject"
-            onclick="return confirm('Mark the selected responses Rejected?');"
+            data-confirm="Mark the selected responses Rejected?" data-confirm-label="Mark Rejected" data-confirm-danger
             class="rounded-md border border-rule bg-paper-raised px-3 py-1.5 text-sm font-semibold text-ink shadow-sm hover:bg-paper dark:border-graphite-600 dark:bg-graphite-700 dark:text-night">
       Mark selected Rejected
     </button>

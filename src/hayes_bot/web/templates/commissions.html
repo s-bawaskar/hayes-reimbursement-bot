@@ -54,7 +54,7 @@
 
 {% if is_admin_user and week_unpaid_count %}
 <form method="post" action="{{ url_for('commission_mark_all_paid') }}" class="mt-3 flex justify-end"
-      onsubmit="return confirm('Mark all {{ week_unpaid_count }} unpaid dues for the week of {{ week_start.strftime('%d %b') }} as paid? Waived dues are left alone.');">
+      data-confirm="Mark all {{ week_unpaid_count }} unpaid dues for the week of {{ week_start.strftime('%d %b') }} as paid? Waived dues are left alone." data-confirm-label="Mark All Paid" data-confirm-title="Mark all as paid?">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <input type="hidden" name="week" value="{{ week_value }}">
   <button type="submit"
@@ -236,7 +236,7 @@
                   {% if is_admin_user %}
                   <form method="post" action="{{ url_for('commission_delete', commission_id=row['id']) }}"
                         class="border-t border-rule dark:border-graphite-600"
-                        onsubmit="return confirm('Delete {{ row['ingame_name'] }}\'s commission due for this week? This can\'t be undone.');">
+                        data-confirm="Delete {{ row['ingame_name'] }}'s commission due for this week? This can't be undone." data-confirm-label="Delete" data-confirm-danger>
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <input type="hidden" name="week" value="{{ week_value }}">
                     <button type="submit" role="menuitem" class="block w-full px-3 py-2 text-left text-sm text-hazard-700 transition-colors hover:bg-hazard-100 dark:text-hazard-300 dark:hover:bg-hazard-900/40">

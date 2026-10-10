@@ -141,7 +141,7 @@
           {% if row['can_recalculate'] and is_admin_user %}
           <form method="post" action="{{ url_for('admin_approve_amount', receipt_id=row['id']) }}"
                 class="mt-4 rounded-md border border-rule bg-paper-raised p-3 dark:border-graphite-600 dark:bg-graphite-800"
-                onsubmit="return confirm('Approve receipt #{{ row['id'] }} for $' + this.amount.value + '?');">
+                data-confirm="Approve receipt #{{ row['id'] }} for $${amount}?" data-confirm-label="Approve" data-confirm-title="Approve this receipt?">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <div class="text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Approve With Your Own Amount</div>
             <p class="mt-1 text-xs text-ink-muted dark:text-night-muted">Work out the amount from the receipt text below. It's approved at exactly what you enter and marked as set by hand.</p>

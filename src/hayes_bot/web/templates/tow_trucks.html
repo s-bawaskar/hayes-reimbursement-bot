@@ -96,7 +96,7 @@
             </button>
             {% endif %}
             <form method="post" action="{{ url_for('tow_truck_delete', tow_truck_id=row['id']) }}"
-                  onsubmit="return confirm('Delete this truck assignment for {{ row['ingame_name'] }}? This can\'t be undone.');">
+                  data-confirm="Delete this truck assignment for {{ row['ingame_name'] }}? This can't be undone." data-confirm-label="Delete" data-confirm-danger>
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
               <button type="submit"
                       class="rounded-md p-1.5 text-ink-faint transition-colors hover:bg-hazard-100 hover:text-hazard-700 dark:hover:bg-hazard-900/40 dark:hover:text-hazard-300"
