@@ -532,6 +532,57 @@ def _apply_commission_fine_amount_column(connection: sqlite3.Connection) -> None
     )
 
 
+_FORM_SUBMISSIONS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS form_submissions (
+    id INTEGER PRIMARY KEY,
+    form_type TEXT NOT NULL,
+    answers_json TEXT NOT NULL,
+    email TEXT,
+    discord_username TEXT,
+    character_name TEXT,
+    character_id TEXT,
+    phone_number TEXT,
+    submitted_at TEXT NOT NULL,
+    received_at TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'New',
+    note TEXT,
+    decided_by TEXT,
+    decided_at TEXT,
+    noc_issued_at TEXT,
+    noc_issued_by TEXT,
+    noc_position TEXT,
+    noc_date TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_form_submissions_type_status
+    ON form_submissions(form_type, status);
+
+CREATE TABLE IF NOT EXISTS form_files (
+    id INTEGER PRIMARY KEY,
+    submission_id INTEGER NOT NULL REFERENCES form_submissions(id) ON DELETE CASCADE,
+    question TEXT NOT NULL,
+    filename TEXT NOT NULL,
+    mime_type TEXT NOT NULL,
+    data BLOB NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_form_files_submission ON form_files(submission_id);
+"""
+
+
+def _apply_form_submissions_tables(connection: sqlite3.Connection) -> None:
+    """Add Google Form responses (applications, resignations, contracts).
+
+    Answers are kept as an ordered question/answer list rather than one column
+    per question, so a Google Form can be reworded or extended without a
+    schema change; the handful of fields the pages sort and match on (CID,
+    name, ...) are copied out into their own columns. Uploaded files live in
+    `form_files` as blobs so they're covered by the database backup and never
+    depend on a Google Drive link the viewer may not have access to.
+    """
+    _execute_script_in_transaction(connection, _FORM_SUBMISSIONS_SCHEMA)
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "baseline schema", _apply_baseline_schema),
     Migration(2, "decouple ticket from channel_id", _apply_ticket_decoupling),
@@ -576,6 +627,11 @@ MIGRATIONS: tuple[Migration, ...] = (
         16,
         "add fine_cents to commission_payments so fines stack by amount",
         _apply_commission_fine_amount_column,
+    ),
+    Migration(
+        17,
+        "add form_submissions and form_files for Google Form responses",
+        _apply_form_submissions_tables,
     ),
 )
 

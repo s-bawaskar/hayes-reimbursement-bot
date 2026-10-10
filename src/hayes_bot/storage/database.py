@@ -128,6 +128,31 @@ EMPLOYEE_STATUSES: tuple[str, ...] = ("Active", "Left", "Resigned", "Fired", "Te
 # so the web layer displays "--" for Active rows regardless of this value.
 NOC_STATUSES: tuple[str, ...] = ("Pending", "On Hold", "Cleared")
 
+# The Google Forms whose responses are stored in form_submissions.
+FORM_TYPES: tuple[str, ...] = ("application", "resignation", "contract")
+
+# Which question text fills which searchable column; first match wins, so
+# "Discord Username" must be tried before anything that merely says "name".
+_FORM_FIELD_LABELS: tuple[tuple[str, str], ...] = (
+    ("email", "email"),
+    ("discord_username", "discord username"),
+    ("character_name", "character name"),
+    ("character_id", "character id"),
+    ("character_id", "character cid"),
+    ("phone_number", "phone number"),
+)
+
+
+def _form_fields(answers: list[dict[str, str]]) -> dict[str, str]:
+    fields = {name: "" for name, _ in _FORM_FIELD_LABELS}
+    for entry in answers:
+        question = entry["question"].lower()
+        for name, label in _FORM_FIELD_LABELS:
+            if label in question and not fields[name]:
+                fields[name] = entry["answer"].strip()
+                break
+    return fields
+
 
 class ReceiptStore:
     """Persistence boundary; callers provide already parsed and calculated data."""
@@ -1856,6 +1881,232 @@ class ReceiptStore:
                 },
                 created_at=now,
             )
+
+    def create_form_submission(
+        self,
+        *,
+        form_type: str,
+        answers: list[dict[str, str]],
+        files: list[dict[str, object]],
+        submitted_at: str,
+    ) -> tuple[int, bool]:
+        """Store one Google Form response; returns (id, created).
+
+        Apps Script retries a failed POST, so a response with the same form,
+        submission time and email as one already stored comes back as that
+        row (created=False) instead of a duplicate.
+        """
+        if form_type not in FORM_TYPES:
+            raise ValueError(f"Unknown form type: {form_type!r}")
+        fields = _form_fields(answers)
+        now = datetime.now().astimezone().isoformat()
+        with self._transaction() as connection:
+            existing = connection.execute(
+                """
+                SELECT id FROM form_submissions
+                WHERE form_type = ? AND submitted_at = ? AND COALESCE(email, '') = ?
+                """,
+                (form_type, submitted_at, fields["email"]),
+            ).fetchone()
+            if existing is not None:
+                return int(existing["id"]), False
+            cursor = connection.execute(
+                """
+                INSERT INTO form_submissions (
+                    form_type, answers_json, email, discord_username, character_name,
+                    character_id, phone_number, submitted_at, received_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    form_type,
+                    json.dumps(answers),
+                    fields["email"],
+                    fields["discord_username"],
+                    fields["character_name"],
+                    fields["character_id"],
+                    fields["phone_number"],
+                    submitted_at,
+                    now,
+                ),
+            )
+            submission_id = int(cursor.lastrowid)
+            for file in files:
+                connection.execute(
+                    """
+                    INSERT INTO form_files (submission_id, question, filename, mime_type, data)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (
+                        submission_id,
+                        str(file["question"]),
+                        str(file["filename"]),
+                        str(file["mime_type"]),
+                        file["data"],
+                    ),
+                )
+            self._audit(
+                connection,
+                event_type="form_submission_received",
+                actor_id=None,
+                receipt_id=None,
+                period_id=None,
+                details={
+                    "form_submission_id": submission_id,
+                    "form_type": form_type,
+                    "character_name": fields["character_name"],
+                    "character_id": fields["character_id"],
+                },
+                created_at=now,
+            )
+            return submission_id, True
+
+    def list_form_submissions(
+        self, form_type: str, *, status: str | None = None, search: str | None = None
+    ) -> list[sqlite3.Row]:
+        clauses = ["form_type = ?"]
+        params: list[str] = [form_type]
+        if status:
+            clauses.append("status = ?")
+            params.append(status)
+        if search:
+            like = f"%{search.strip()}%"
+            clauses.append(
+                "(character_name LIKE ? OR character_id LIKE ? OR discord_username LIKE ? "
+                "OR email LIKE ?)"
+            )
+            params.extend([like, like, like, like])
+        return self._connection.execute(
+            f"SELECT * FROM form_submissions WHERE {' AND '.join(clauses)} "
+            "ORDER BY (status = 'New') DESC, submitted_at DESC, id DESC",
+            params,
+        ).fetchall()
+
+    def count_new_form_submissions(self) -> dict[str, int]:
+        rows = self._connection.execute(
+            "SELECT form_type, COUNT(*) AS n FROM form_submissions "
+            "WHERE status = 'New' GROUP BY form_type"
+        ).fetchall()
+        return {row["form_type"]: int(row["n"]) for row in rows}
+
+    def get_form_submission(self, submission_id: int) -> sqlite3.Row | None:
+        return self._connection.execute(
+            "SELECT * FROM form_submissions WHERE id = ?", (submission_id,)
+        ).fetchone()
+
+    def list_form_files(self, submission_id: int) -> list[sqlite3.Row]:
+        return self._connection.execute(
+            "SELECT id, question, filename, mime_type FROM form_files "
+            "WHERE submission_id = ? ORDER BY id",
+            (submission_id,),
+        ).fetchall()
+
+    def get_form_file(self, file_id: int) -> sqlite3.Row | None:
+        return self._connection.execute(
+            "SELECT * FROM form_files WHERE id = ?", (file_id,)
+        ).fetchone()
+
+    def decide_form_submission(
+        self, submission_id: int, *, status: str, note: str, actor_id: str
+    ) -> None:
+        """Accept or reject a New submission; a decided one can't be re-decided."""
+        if status not in ("Accepted", "Rejected"):
+            raise ValueError(f"Unknown decision: {status!r}")
+        now = datetime.now().astimezone().isoformat()
+        with self._transaction() as connection:
+            row = connection.execute(
+                "SELECT * FROM form_submissions WHERE id = ?", (submission_id,)
+            ).fetchone()
+            if row is None:
+                raise ValueError("Submission not found")
+            if row["status"] != "New":
+                raise ValueError(f"Already {row['status'].lower()}")
+            connection.execute(
+                "UPDATE form_submissions SET status = ?, note = ?, decided_by = ?, "
+                "decided_at = ? WHERE id = ?",
+                (status, note.strip() or row["note"], actor_id, now, submission_id),
+            )
+            self._audit(
+                connection,
+                event_type=f"form_submission_{status.lower()}",
+                actor_id=actor_id,
+                receipt_id=None,
+                period_id=None,
+                details={
+                    "form_submission_id": submission_id,
+                    "form_type": row["form_type"],
+                    "character_name": row["character_name"],
+                    "character_id": row["character_id"],
+                },
+                created_at=now,
+            )
+
+    def set_form_submission_note(self, submission_id: int, note: str, *, actor_id: str) -> None:
+        now = datetime.now().astimezone().isoformat()
+        with self._transaction() as connection:
+            row = connection.execute(
+                "SELECT id FROM form_submissions WHERE id = ?", (submission_id,)
+            ).fetchone()
+            if row is None:
+                raise ValueError("Submission not found")
+            connection.execute(
+                "UPDATE form_submissions SET note = ? WHERE id = ?",
+                (note.strip() or None, submission_id),
+            )
+            self._audit(
+                connection,
+                event_type="form_submission_noted",
+                actor_id=actor_id,
+                receipt_id=None,
+                period_id=None,
+                details={"form_submission_id": submission_id},
+                created_at=now,
+            )
+
+    def record_noc_issued(
+        self, submission_id: int, *, position: str, noc_date: str, actor_id: str
+    ) -> None:
+        """Record that a NOC was issued for an accepted resignation, and mark
+        the matching roster record's NOC as Cleared (by CID, if it exists)."""
+        now = datetime.now().astimezone().isoformat()
+        with self._transaction() as connection:
+            row = connection.execute(
+                "SELECT * FROM form_submissions WHERE id = ?", (submission_id,)
+            ).fetchone()
+            if row is None or row["form_type"] != "resignation":
+                raise ValueError("Resignation not found")
+            if row["status"] != "Accepted":
+                raise ValueError("Accept the resignation before issuing a NOC")
+            connection.execute(
+                "UPDATE form_submissions SET noc_issued_at = ?, noc_issued_by = ?, "
+                "noc_position = ?, noc_date = ? WHERE id = ?",
+                (now, actor_id, position.strip(), noc_date, submission_id),
+            )
+            connection.execute(
+                "UPDATE employee_records SET noc_status = 'Cleared', noc_cleared = 1, "
+                "updated_by = ?, updated_at = ? WHERE character_id = ? AND status != 'Active'",
+                (actor_id, now, row["character_id"] or ""),
+            )
+            self._audit(
+                connection,
+                event_type="noc_issued",
+                actor_id=actor_id,
+                receipt_id=None,
+                period_id=None,
+                details={
+                    "form_submission_id": submission_id,
+                    "character_name": row["character_name"],
+                    "character_id": row["character_id"],
+                    "position": position.strip(),
+                    "noc_date": noc_date,
+                },
+                created_at=now,
+            )
+
+    def find_employee_record_by_character_id(self, character_id: str) -> sqlite3.Row | None:
+        return self._connection.execute(
+            "SELECT * FROM employee_records WHERE character_id = ? ORDER BY id DESC LIMIT 1",
+            (character_id.strip(),),
+        ).fetchone()
 
     def create_pending_change(
         self,

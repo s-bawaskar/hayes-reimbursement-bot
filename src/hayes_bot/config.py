@@ -39,6 +39,10 @@ class Settings(BaseSettings):
     hayes_webhook_username: str = DEFAULT_WEBHOOK_USERNAME
     hayes_webhook_avatar_url: str = DEFAULT_WEBHOOK_AVATAR_URL
 
+    # Shared secret the Google Forms Apps Script sends with each response.
+    # Unset, the intake endpoint refuses everything.
+    hayes_forms_webhook_secret: str = ""
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
