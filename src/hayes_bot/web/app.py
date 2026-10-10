@@ -1953,13 +1953,10 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
         row = store.get_form_submission(submission_id)
         if row is None or row["form_type"] != "resignation" or not row["noc_issued_at"]:
             return ("No NOC has been issued for this resignation.", 404)
-        signer = store.get_profile(row["noc_issued_by"])
         return render_template(
             "noc.html",
             row=row,
             noc_date=datetime.strptime(row["noc_date"], "%Y-%m-%d").strftime("%d/%m/%Y"),
-            signer_name=signer["ingame_name"] if signer is not None else "Sarkaar",
-            signer_role=signer["role"] if signer is not None and signer["role"] else "Boss",
         )
 
     def _discord_hook_previews() -> dict[str, object]:

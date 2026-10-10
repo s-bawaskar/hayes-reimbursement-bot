@@ -53,13 +53,9 @@
     <div class="date">DATE : {{ noc_date }}</div>
     <div class="sign">
       <div style="margin-bottom:3mm">Regards,</div>
-      {% if signer_name == "Robin Mutneja" %}
-      <div class="script image"><img src="{{ url_for('static', filename='noc-signature.png') }}" alt="{{ signer_name }}"></div>
-      {% else %}
-      <div class="script">{{ signer_name }}</div>
-      {% endif %}
-      <div class="name">{{ signer_name }}</div>
-      <div class="role">{{ signer_role }}</div>
+      <div class="script image"><img src="{{ url_for('static', filename='noc-signature.png') }}" alt="Robin Mutneja"></div>
+      <div class="name">Robin Mutneja</div>
+      <div class="role">Boss</div>
       <div class="role">Hayes Auto Body Shop</div>
     </div>
     <img class="gear" src="{{ url_for('static', filename='noc-gear.png') }}" alt="">

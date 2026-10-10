@@ -143,7 +143,7 @@ def test_accepted_resignation_marks_roster_then_boss_issues_noc(tmp_path) -> Non
     issued = client.post(f"/forms/submission/{sid}/noc", data=noc, follow_redirects=True)
     assert b"Kaleen Tripathi (5049)" in issued.data
     assert b"Intern Mechanic" in issued.data and b"11/10/2026" in issued.data
-    assert b"Robin Mutneja" in issued.data
+    assert b"Robin Mutneja" in issued.data and b"noc-signature.png" in issued.data
     assert store.find_employee_record_by_character_id("5049")["noc_status"] == "Cleared"
     events = [e["event_type"] for e in store.list_audit_events(limit=20)]
     assert "noc_issued" in events and "form_submission_accepted" in events
@@ -245,4 +245,22 @@ def test_bulk_close_marks_selected_without_touching_the_roster(tmp_path) -> None
     statuses = sorted(r["status"] for r in store.list_form_submissions("application"))
     assert statuses == ["Accepted", "Accepted", "New"]
     assert store.find_employee_record_by_character_id("7001") is None
+    store.close()
+
+
+def test_noc_is_always_signed_by_robin_even_when_sarkaar_issues_it(tmp_path) -> None:
+    store, client = _setup(tmp_path)
+    _post(client, "resignation", _resignation())
+    sid = store.list_form_submissions("resignation")[0]["id"]
+    store.decide_form_submission(sid, status="Accepted", note="", actor_id="admin-1")
+    set_logged_in_session(client, discord_id="admin-1")
+
+    page = client.post(
+        f"/forms/submission/{sid}/noc",
+        data={"position": "Mechanic", "noc_date": "2026-10-11"},
+        follow_redirects=True,
+    ).data
+
+    assert b"Robin Mutneja" in page and b"noc-signature.png" in page
+    assert b"Sarkaar" not in page
     store.close()
