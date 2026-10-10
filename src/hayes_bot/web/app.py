@@ -25,6 +25,8 @@ isn't locked out of /staff by their own profile not being approved yet.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 import re
 import secrets
@@ -34,7 +36,16 @@ from datetime import date, datetime, time, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from functools import wraps
 
-from flask import Flask, flash, redirect, render_template, request, session, url_for
+from flask import (
+    Flask,
+    Response,
+    flash,
+    redirect,
+    render_template,
+    request,
+    session,
+    url_for,
+)
 
 from hayes_bot.calculation import calculate_receipt
 from hayes_bot.config import Settings
@@ -53,6 +64,7 @@ from hayes_bot.storage import (
     COMMISSION_WAIVE_REASONS,
     DEFAULT_WEEKLY_COMMISSION_CENTS,
     EMPLOYEE_STATUSES,
+    FORM_TYPES,
     NOC_STATUSES,
     PROFILE_ROLES,
     REJECTABLE_STATUSES,
@@ -72,6 +84,19 @@ from hayes_bot.workflow import IST, PeriodWindow, period_for_timestamp
 _SARKAAR_RANK = profile_role_rank("Sarkaar")
 _MANAGER_RANK = profile_role_rank("Manager")
 _BOSS_RANK = profile_role_rank("Boss")
+
+# Google Forms intake limits: the whole request, and what's stored per file.
+_FORM_MAX_REQUEST_BYTES = 40 * 1024 * 1024
+_FORM_MAX_FILE_BYTES = 10 * 1024 * 1024
+_FORM_MAX_ANSWERS = 60
+
+# URL slug -> (form_type, page title).
+_FORM_PAGES = {
+    "applications": ("application", "Applications"),
+    "resignations": ("resignation", "Resignations"),
+    "contracts": ("contract", "Contracts"),
+}
+_FORM_SLUG_BY_TYPE = {form_type: slug for slug, (form_type, _) in _FORM_PAGES.items()}
 
 # SQLite's INTEGER is a signed 64-bit value; anything larger fails on insert.
 _MAX_CENTS = 2**63 - 1
@@ -246,6 +271,10 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
         """
         if request.method != "POST" or not settings.hayes_csrf_enabled:
             return None
+        if request.path.startswith("/api/forms/"):
+            # Machine-to-machine from Apps Script: no session, authenticated
+            # by the shared secret instead (see `form_intake`).
+            return None
         expected = session.get("csrf_token")
         submitted = request.form.get("csrf_token", "")
         if not expected or not secrets.compare_digest(expected, submitted):
@@ -295,6 +324,8 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
             if current is not None and not current["paid"] and not current["waived"]:
                 commission_reminder = current["amount_due_cents"] + current["fine_cents"]
         return {
+            "new_form_counts": store.count_new_form_submissions() if can_manage_staff else {},
+            "slug_types": {slug: form_type for slug, (form_type, _) in _FORM_PAGES.items()},
             "commission_reminder_cents": commission_reminder,
             "current_user": user,
             "is_admin_user": is_admin_user,
@@ -1624,6 +1655,267 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
 
         flash("Employee record deleted.")
         return redirect(url_for("employee_records"))
+
+    @app.post("/api/forms/<form_type>")
+    def form_intake(form_type: str):
+        """Receive one Google Form response from the Apps Script.
+
+        JSON body: {"submitted_at": ISO time, "answers": [{"question", "answer"}],
+        "files": [{"question", "filename", "mime_type", "data": base64}]}.
+        Authenticated by the shared secret in the X-Forms-Secret header; with
+        no secret configured the endpoint refuses everything.
+        """
+        expected = settings.hayes_forms_webhook_secret
+        supplied = request.headers.get("X-Forms-Secret", "")
+        if not expected or not secrets.compare_digest(expected, supplied):
+            return ({"error": "unauthorized"}, 401)
+        if form_type not in FORM_TYPES:
+            return ({"error": "unknown form"}, 404)
+        if (request.content_length or 0) > _FORM_MAX_REQUEST_BYTES:
+            return ({"error": "request too large"}, 413)
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict) or not isinstance(payload.get("answers"), list):
+            return ({"error": "expected JSON with an answers list"}, 400)
+        answers = []
+        for entry in payload["answers"][:_FORM_MAX_ANSWERS]:
+            if not isinstance(entry, dict):
+                return ({"error": "bad answer entry"}, 400)
+            answers.append(
+                {
+                    "question": str(entry.get("question", "")).strip()[:500],
+                    "answer": str(entry.get("answer", "")).strip()[:5000],
+                }
+            )
+        files = []
+        for entry in payload.get("files") or []:
+            try:
+                data = base64.b64decode(str(entry["data"]), validate=True)
+            except (KeyError, TypeError, binascii.Error):
+                return ({"error": "bad file data"}, 400)
+            if len(data) > _FORM_MAX_FILE_BYTES:
+                return ({"error": "file too large"}, 413)
+            files.append(
+                {
+                    "question": str(entry.get("question", ""))[:500],
+                    "filename": str(entry.get("filename", "file"))[:200],
+                    "mime_type": str(entry.get("mime_type", "application/octet-stream"))[:100],
+                    "data": data,
+                }
+            )
+        submitted_at = str(payload.get("submitted_at") or "").strip()
+        if not submitted_at:
+            submitted_at = datetime.now().astimezone().isoformat()
+        submission_id, created = store.create_form_submission(
+            form_type=form_type, answers=answers, files=files, submitted_at=submitted_at
+        )
+        return ({"id": submission_id, "created": created}, 201 if created else 200)
+
+    @app.get("/forms/<slug>")
+    @require_login
+    @require_staff_access
+    def forms_list(slug: str):
+        if slug not in _FORM_PAGES:
+            return ("Not found.", 404)
+        form_type, title = _FORM_PAGES[slug]
+        status_filter = request.args.get("status", "").strip() or None
+        search = request.args.get("q", "").strip() or None
+        return render_template(
+            "forms_list.html",
+            slug=slug,
+            title=title,
+            rows=store.list_form_submissions(form_type, status=status_filter, search=search),
+            status_filter=status_filter or "",
+            search=search or "",
+        )
+
+    @app.get("/forms/submission/<int:submission_id>")
+    @require_login
+    @require_staff_access
+    def form_detail(submission_id: int):
+        row = store.get_form_submission(submission_id)
+        if row is None:
+            return ("Submission not found.", 404)
+        files = store.list_form_files(submission_id)
+        file_questions = {f["question"] for f in files}
+        answers = [
+            a for a in json.loads(row["answers_json"]) if a["question"] not in file_questions
+        ]
+        record = (
+            store.find_employee_record_by_character_id(row["character_id"])
+            if row["character_id"]
+            else None
+        )
+        slug = _FORM_SLUG_BY_TYPE[row["form_type"]]
+        user = _session_user()
+        assert user is not None
+        is_root, rank = _actor_rank(settings, store, user.discord_id)
+        return render_template(
+            "form_detail.html",
+            row=row,
+            slug=slug,
+            title=_FORM_PAGES[slug][1],
+            answers=answers,
+            files=files,
+            record=record,
+            decided_by=_display_name_for(row["decided_by"]) if row["decided_by"] else None,
+            noc_by=_display_name_for(row["noc_issued_by"]) if row["noc_issued_by"] else None,
+            can_issue_noc=is_root or rank >= _BOSS_RANK,
+            today=_now_ist().date().isoformat(),
+        )
+
+    @app.get("/forms/file/<int:file_id>")
+    @require_login
+    @require_staff_access
+    def form_file(file_id: int):
+        row = store.get_form_file(file_id)
+        if row is None:
+            return ("File not found.", 404)
+        mime = row["mime_type"]
+        inline = mime in ("image/png", "image/jpeg", "image/gif", "image/webp", "application/pdf")
+        safe_name = re.sub(r"[^A-Za-z0-9._ -]", "_", row["filename"])
+        disposition = "inline" if inline else "attachment"
+        return Response(
+            row["data"],
+            mimetype=mime if inline else "application/octet-stream",
+            headers={
+                "Content-Disposition": f'{disposition}; filename="{safe_name}"',
+                "X-Content-Type-Options": "nosniff",
+                "Content-Security-Policy": "sandbox",
+            },
+        )
+
+    def _apply_decision_to_roster(row: sqlite3.Row, actor_id: str) -> str | None:
+        """What accepting a submission does to the HR roster, matched by CID.
+
+        Application -> a new Active record (unless the CID is already on it);
+        resignation -> the existing record becomes Resigned with the date from
+        the form and its NOC left Pending. Returns a message, or None.
+        """
+        cid = row["character_id"] or ""
+        if not cid:
+            return None
+        existing = store.find_employee_record_by_character_id(cid)
+        today = _now_ist().date().isoformat()
+        if row["form_type"] == "application":
+            if existing is not None:
+                return None
+            store.create_employee_record(
+                character_name=row["character_name"] or "",
+                character_id=cid,
+                phone_number=row["phone_number"] or "",
+                discord_id="",
+                date_joined=today,
+                actor_id=actor_id,
+            )
+            return "Added to Employee Records."
+        if row["form_type"] == "resignation" and existing is not None:
+            left = next(
+                (
+                    a["answer"]
+                    for a in json.loads(row["answers_json"])
+                    if "date of resignation" in a["question"].lower()
+                ),
+                "",
+            )
+            if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", left):
+                left = today
+            store.update_employee_record(
+                existing["id"],
+                status="Resigned",
+                position=existing["position"] or "",
+                reason=existing["reason"] or "Resigned (form)",
+                date_joined=existing["date_joined"] or "",
+                date_left=left,
+                noc_status="Pending",
+                actor_id=actor_id,
+            )
+            return "Employee Record marked Resigned."
+        return None
+
+    @app.post("/forms/submission/<int:submission_id>/decide")
+    @require_login
+    @require_staff_access
+    def form_decide(submission_id: int):
+        user = _session_user()
+        assert user is not None
+        row = store.get_form_submission(submission_id)
+        if row is None:
+            return ("Submission not found.", 404)
+        decision = "Accepted" if request.form.get("decision") == "accept" else "Rejected"
+        try:
+            store.decide_form_submission(
+                submission_id,
+                status=decision,
+                note=request.form.get("note", ""),
+                actor_id=user.discord_id,
+            )
+        except ValueError as error:
+            flash(str(error))
+            return redirect(url_for("form_detail", submission_id=submission_id))
+        message = f"{decision}."
+        if decision == "Accepted":
+            try:
+                extra = _apply_decision_to_roster(row, user.discord_id)
+            except ValueError as error:
+                extra = f"Employee Records not updated: {error}"
+            if extra:
+                message += " " + extra
+        flash(message)
+        return redirect(url_for("form_detail", submission_id=submission_id))
+
+    @app.post("/forms/submission/<int:submission_id>/note")
+    @require_login
+    @require_staff_access
+    def form_note(submission_id: int):
+        user = _session_user()
+        assert user is not None
+        try:
+            store.set_form_submission_note(
+                submission_id, request.form.get("note", ""), actor_id=user.discord_id
+            )
+        except ValueError as error:
+            return (str(error), 404)
+        flash("Note saved.")
+        return redirect(url_for("form_detail", submission_id=submission_id))
+
+    @app.post("/forms/submission/<int:submission_id>/noc")
+    @require_login
+    @require_boss_or_root
+    def form_issue_noc(submission_id: int):
+        user = _session_user()
+        assert user is not None
+        noc_date = request.form.get("noc_date", "").strip()
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", noc_date):
+            flash("Enter the NOC date.")
+            return redirect(url_for("form_detail", submission_id=submission_id))
+        position = request.form.get("position", "").strip()
+        if not position:
+            flash("Enter the position the NOC should name.")
+            return redirect(url_for("form_detail", submission_id=submission_id))
+        try:
+            store.record_noc_issued(
+                submission_id, position=position, noc_date=noc_date, actor_id=user.discord_id
+            )
+        except ValueError as error:
+            flash(str(error))
+            return redirect(url_for("form_detail", submission_id=submission_id))
+        return redirect(url_for("form_noc", submission_id=submission_id))
+
+    @app.get("/forms/submission/<int:submission_id>/noc")
+    @require_login
+    @require_staff_access
+    def form_noc(submission_id: int):
+        row = store.get_form_submission(submission_id)
+        if row is None or row["form_type"] != "resignation" or not row["noc_issued_at"]:
+            return ("No NOC has been issued for this resignation.", 404)
+        signer = store.get_profile(row["noc_issued_by"])
+        return render_template(
+            "noc.html",
+            row=row,
+            noc_date=datetime.strptime(row["noc_date"], "%Y-%m-%d").strftime("%d/%m/%Y"),
+            signer_name=signer["ingame_name"] if signer is not None else "Sarkaar",
+            signer_role=signer["role"] if signer is not None and signer["role"] else "Boss",
+        )
 
     def _discord_hook_previews() -> dict[str, object]:
         now_ist = _now_ist()

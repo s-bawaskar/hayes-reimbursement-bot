@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% from "_macros.html" import tag %}
+{% block title %}{{ title }} — Hayes Auto Body Shop{% endblock %}
+{% block content %}
+<div>
+  <h1 class="font-display text-2xl font-semibold tracking-tight text-ink dark:text-night">{{ title }}</h1>
+  <p class="mt-1 text-sm text-ink-muted dark:text-night-muted">Responses from the Google Form, newest first, undecided ones on top.</p>
+</div>
+
+<form method="get" action="{{ url_for('forms_list', slug=slug) }}" class="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center">
+  <input type="text" name="q" value="{{ search }}" placeholder="Search name, CID, Discord, or email"
+         class="block w-full rounded-md border border-rule px-3 py-2 shadow-sm transition-colors focus:border-steel-500 focus:outline-none focus:ring-2 focus:ring-steel-500/30 dark:border-graphite-600 dark:bg-graphite-900 dark:text-night dark:placeholder-graphite-400 dark:focus:border-steel-400 sm:text-sm sm:max-w-sm">
+  <select name="status" onchange="this.form.submit()"
+          class="block w-full rounded-md border border-rule py-2 pl-3 pr-10 shadow-sm transition-colors focus:border-steel-500 focus:outline-none focus:ring-2 focus:ring-steel-500/30 dark:border-graphite-600 dark:bg-graphite-900 dark:text-night dark:focus:border-steel-400 sm:text-sm sm:w-48">
+    <option value="" {{ "selected" if not status_filter else "" }}>All Status</option>
+    {% for choice in ("New", "Accepted", "Rejected") %}
+      <option value="{{ choice }}" {{ "selected" if status_filter == choice else "" }}>{{ choice }}</option>
+    {% endfor %}
+  </select>
+  <button type="submit"
+          class="rounded-md bg-steel-600 px-4 py-2 text-sm font-semibold text-paper-raised shadow-sm transition-colors hover:bg-steel-700">
+    Search
+  </button>
+</form>
+
+{% if rows %}
+<div class="mt-6 overflow-x-auto rounded-lg border border-rule shadow-sm dark:border-graphite-600">
+  <table class="min-w-full divide-y divide-rule dark:divide-graphite-600">
+    <thead class="bg-paper dark:bg-graphite-700/50">
+      <tr>
+        {% for heading in ("Name", "CID", "Discord", "Submitted", "Status") %}
+        <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">{{ heading }}</th>
+        {% endfor %}
+        <th class="px-4 py-3"></th>
+      </tr>
+    </thead>
+    <tbody class="divide-y divide-rule bg-paper-raised dark:divide-graphite-600 dark:bg-graphite-800">
+      {% for row in rows %}
+      <tr class="transition-colors hover:bg-paper dark:hover:bg-graphite-700/50">
+        <td class="px-4 py-3 text-sm font-medium text-ink dark:text-night">{{ row['character_name'] or '—' }}</td>
+        <td class="px-4 py-3 font-mono text-sm text-ink dark:text-night">{{ row['character_id'] or '—' }}</td>
+        <td class="px-4 py-3 font-mono text-sm text-ink-muted dark:text-night-muted">{{ row['discord_username'] or '—' }}</td>
+        <td class="whitespace-nowrap px-4 py-3 font-mono text-sm text-ink-muted dark:text-night-muted">{{ row['submitted_at'] | ist }}</td>
+        <td class="px-4 py-3 text-sm">
+          {% if row['status'] == 'Accepted' %}{{ tag('Accepted', 'green') }}
+          {% elif row['status'] == 'Rejected' %}{{ tag('Rejected', 'hazard') }}
+          {% else %}{{ tag('New', 'caution') }}{% endif %}
+        </td>
+        <td class="px-4 py-3 text-right text-sm">
+          <a href="{{ url_for('form_detail', submission_id=row['id']) }}"
+             class="font-semibold text-steel-700 underline underline-offset-2 dark:text-steel-300">Open</a>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<p class="mt-8 text-sm text-ink-muted dark:text-night-muted">No responses yet.</p>
+{% endif %}
+{% endblock %}

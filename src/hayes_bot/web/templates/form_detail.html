@@ -1,0 +1,105 @@
+{% extends "base.html" %}
+{% from "_macros.html" import tag %}
+{% block title %}{{ row['character_name'] or 'Response' }} — {{ title }}{% endblock %}
+{% block content %}
+{% set field_class = "block w-full rounded-md border border-rule px-3 py-2 shadow-sm focus:border-steel-500 focus:outline-none focus:ring-2 focus:ring-steel-500/30 dark:border-graphite-600 dark:bg-graphite-900 dark:text-night sm:text-sm" %}
+<a href="{{ url_for('forms_list', slug=slug) }}" class="text-sm text-ink-muted underline underline-offset-2 dark:text-night-muted">&larr; {{ title }}</a>
+
+<div class="mt-3 flex flex-wrap items-center justify-between gap-3">
+  <div>
+    <h1 class="font-display text-2xl font-semibold tracking-tight text-ink dark:text-night">{{ row['character_name'] or 'Response' }}</h1>
+    <p class="mt-1 text-sm text-ink-muted dark:text-night-muted">Submitted {{ row['submitted_at'] | ist }}</p>
+  </div>
+  <div>
+    {% if row['status'] == 'Accepted' %}{{ tag('Accepted', 'green') }}
+    {% elif row['status'] == 'Rejected' %}{{ tag('Rejected', 'hazard') }}
+    {% else %}{{ tag('New', 'caution') }}{% endif %}
+    {% if decided_by %}<p class="mt-1 text-xs text-ink-muted dark:text-night-muted">by {{ decided_by }} · {{ row['decided_at'] | ist }}</p>{% endif %}
+  </div>
+</div>
+
+<div class="mt-6 grid gap-6 lg:grid-cols-3">
+  <div class="space-y-5 lg:col-span-2">
+    <div class="rounded-lg border border-rule bg-paper-raised p-5 shadow-sm dark:border-graphite-600 dark:bg-graphite-800">
+      {% for a in answers %}
+      <div class="{{ '' if loop.first else 'mt-4 border-t border-rule pt-4 dark:border-graphite-600' }}">
+        <div class="text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">{{ a['question'] }}</div>
+        <div class="mt-1 whitespace-pre-line break-words text-sm text-ink dark:text-night">{{ a['answer'] or '—' }}</div>
+      </div>
+      {% endfor %}
+    </div>
+    {% for f in files %}
+    <div class="rounded-lg border border-rule bg-paper-raised p-5 shadow-sm dark:border-graphite-600 dark:bg-graphite-800">
+      <div class="text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">{{ f['question'] }}</div>
+      {% if f['mime_type'].startswith('image/') %}
+      <a href="{{ url_for('form_file', file_id=f['id']) }}" target="_blank" rel="noopener">
+        <img src="{{ url_for('form_file', file_id=f['id']) }}" alt="{{ f['filename'] }}" class="mt-2 max-h-96 rounded-md border border-rule dark:border-graphite-600">
+      </a>
+      {% else %}
+      <a href="{{ url_for('form_file', file_id=f['id']) }}" target="_blank" rel="noopener"
+         class="mt-2 inline-block text-sm font-semibold text-steel-700 underline underline-offset-2 dark:text-steel-300">{{ f['filename'] }}</a>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+
+  <div class="space-y-5">
+    {% if record %}
+    <div class="rounded-lg border border-rule bg-paper-raised p-5 text-sm shadow-sm dark:border-graphite-600 dark:bg-graphite-800">
+      <div class="text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Employee Record (same CID)</div>
+      <p class="mt-2 text-ink dark:text-night">{{ record['character_name'] }} · {{ record['status'] }}{% if record['position'] %} · {{ record['position'] }}{% endif %}</p>
+      <a href="{{ url_for('employee_records', q=record['character_id']) }}" class="mt-1 inline-block font-semibold text-steel-700 underline underline-offset-2 dark:text-steel-300">Open in Employee Records</a>
+    </div>
+    {% endif %}
+
+    <div class="rounded-lg border border-rule bg-paper-raised p-5 shadow-sm dark:border-graphite-600 dark:bg-graphite-800">
+      <div class="text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Decision</div>
+      <form method="post" action="{{ url_for('form_decide', submission_id=row['id']) }}" class="mt-3 space-y-3">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <textarea name="note" rows="3" placeholder="Note (optional)" class="{{ field_class }}">{{ row['note'] or '' }}</textarea>
+        {% if row['status'] == 'New' %}
+        <div class="flex gap-2">
+          <button type="submit" name="decision" value="accept"
+                  class="rounded-md bg-safety-600 px-4 py-2 text-sm font-semibold text-paper-raised shadow-sm hover:bg-safety-800">Accept</button>
+          <button type="submit" name="decision" value="reject"
+                  onclick="return confirm('Reject this response?');"
+                  class="rounded-md bg-hazard-600 px-4 py-2 text-sm font-semibold text-paper-raised shadow-sm hover:bg-hazard-800">Reject</button>
+        </div>
+        {% endif %}
+      </form>
+      {% if row['status'] != 'New' %}
+      <form method="post" action="{{ url_for('form_note', submission_id=row['id']) }}" class="mt-3">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <textarea name="note" rows="3" class="{{ field_class }}">{{ row['note'] or '' }}</textarea>
+        <button type="submit" class="mt-2 rounded-md border border-rule bg-paper-raised px-4 py-2 text-sm font-semibold text-ink shadow-sm hover:bg-paper dark:border-graphite-600 dark:bg-graphite-700 dark:text-night">Save Note</button>
+      </form>
+      {% endif %}
+    </div>
+
+    {% if row['form_type'] == 'resignation' and row['status'] == 'Accepted' %}
+    <div class="rounded-lg border border-rule bg-paper-raised p-5 shadow-sm dark:border-graphite-600 dark:bg-graphite-800">
+      <div class="text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">No Objection Certificate</div>
+      {% if row['noc_issued_at'] %}
+      <p class="mt-2 text-sm text-ink dark:text-night">Issued {{ row['noc_issued_at'] | ist }}{% if noc_by %} by {{ noc_by }}{% endif %} as {{ row['noc_position'] }}.</p>
+      <a href="{{ url_for('form_noc', submission_id=row['id']) }}"
+         class="mt-3 inline-block rounded-md bg-steel-600 px-4 py-2 text-sm font-semibold text-paper-raised shadow-sm hover:bg-steel-700">View / Print NOC</a>
+      {% elif can_issue_noc %}
+      <form method="post" action="{{ url_for('form_issue_noc', submission_id=row['id']) }}" class="mt-3 space-y-3"
+            onsubmit="return confirm('Issue the NOC? This marks the employee record NOC as Cleared.');">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label class="block text-sm text-ink dark:text-night">Position on the NOC
+          <input type="text" name="position" required value="{{ record['position'] if record and record['position'] else '' }}" placeholder="e.g. Intern Mechanic" class="{{ field_class }} mt-1">
+        </label>
+        <label class="block text-sm text-ink dark:text-night">NOC date
+          <input type="date" name="noc_date" required value="{{ today }}" class="{{ field_class }} mt-1">
+        </label>
+        <button type="submit" class="rounded-md bg-steel-600 px-4 py-2 text-sm font-semibold text-paper-raised shadow-sm hover:bg-steel-700">Issue NOC</button>
+      </form>
+      {% else %}
+      <p class="mt-2 text-sm text-ink-muted dark:text-night-muted">Only a Boss or Sarkaar can issue a NOC.</p>
+      {% endif %}
+    </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

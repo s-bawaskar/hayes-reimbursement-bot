@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NOC — {{ row['character_name'] }}</title>
+  <link rel="icon" type="image/png" href="{{ url_for('static', filename='favicon.png') }}">
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Serif:wght@400;500&family=Mrs+Saint+Delafield&family=Poppins:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    @page { size: A4 portrait; margin: 0; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #e5e7eb; font-family: "Poppins", sans-serif; color: #222; }
+    .bar { text-align: center; padding: 12px; }
+    .bar button, .bar a { font: 600 14px "Poppins", sans-serif; margin: 0 6px; padding: 8px 18px; border-radius: 6px; border: 0; background: #2f5d8a; color: #fff; text-decoration: none; cursor: pointer; }
+    .page { position: relative; width: 210mm; height: 297mm; margin: 0 auto 24px; padding: 18mm 20mm; overflow: hidden;
+      background: radial-gradient(circle at 15% 12%, #dbeafe 0, transparent 45%), radial-gradient(circle at 90% 20%, #ede9fe 0, transparent 40%),
+                  radial-gradient(circle at 10% 90%, #fde7f3 0, transparent 45%), radial-gradient(circle at 92% 92%, #fbe3ef 0, transparent 40%), #f7fbff;
+      border: 3px solid #a78bfa; }
+    .logo { display: block; width: 46mm; margin: 0 auto 4mm; }
+    h1 { margin: 0; text-align: center; font: 500 31px "Noto Serif", serif; letter-spacing: .02em; color: #6d4fb8; }
+    h2 { margin: 12mm 0 10mm; text-align: center; font: 500 21px "Poppins", sans-serif; letter-spacing: .04em; }
+    .body { text-align: center; font-size: 15.5px; line-height: 1.55; padding: 0 4mm; }
+    .body p { margin: 0 0 4mm; }
+    .date { position: absolute; left: 20mm; bottom: 58mm; font-weight: 600; font-size: 14px; letter-spacing: .04em; }
+    .sign { position: absolute; left: 20mm; bottom: 14mm; width: 70mm; font-size: 14px; }
+    .sign .script { font: 400 54px/0.9 "Mrs Saint Delafield", cursive; color: #111; border-bottom: 1px solid #333; padding-bottom: 2mm; }
+    .sign .name { margin-top: 2mm; font-weight: 600; text-align: center; }
+    .sign .role { text-align: center; }
+    .gear { position: absolute; right: 18mm; bottom: 14mm; width: 30mm; opacity: .9; }
+    @media print {
+      body { background: none; }
+      .bar { display: none; }
+      .page { margin: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="bar">
+    <button type="button" onclick="window.print()">Print / Save as PDF</button>
+    <a href="{{ url_for('form_detail', submission_id=row['id']) }}">Back</a>
+  </div>
+  <div class="page">
+    <img class="logo" src="{{ url_for('static', filename='hayes-logo.png') }}" alt="Hayes">
+    <h1>HAYES AUTO BODY SHOP</h1>
+    <h2>TO WHOM IT MAY CONCERN</h2>
+    <div class="body">
+      <p>This certificate is issued as a No Objection Certificate (NOC) for <strong>{{ row['character_name'] }} ({{ row['character_id'] }})</strong>, who served as <strong>{{ row['noc_position'] }}</strong> at HAYES Auto Body Shop. HAYES has accepted their resignation and has no objection to them joining or providing services to another organization.</p>
+      <p>During their tenure, their performance and conduct were satisfactory. They are hereby released from all duties and responsibilities with HAYES and are free to pursue other opportunities.</p>
+      <p>HAYES Auto Body Shop appreciates their contributions and wishes them the very best of luck and continued success in their future endeavors.</p>
+      <p>THANK YOU</p>
+    </div>
+    <div class="date">DATE : {{ noc_date }}</div>
+    <div class="sign">
+      <div style="margin-bottom:3mm">Regards,</div>
+      <div class="script">{{ signer_name }}</div>
+      <div class="name">{{ signer_name }}</div>
+      <div class="role">{{ signer_role }}</div>
+      <div class="role">Hayes Auto Body Shop</div>
+    </div>
+    <svg class="gear" viewBox="0 0 100 100" fill="none" stroke="#111" stroke-width="3" stroke-linejoin="round">
+      <circle cx="50" cy="50" r="30"/><circle cx="50" cy="50" r="12"/>
+      <path d="M50 10v10M50 80v10M10 50h10M80 50h10M22 22l7 7M71 71l7 7M78 22l-7 7M29 71l-7 7"/>
+    </svg>
+  </div>
+</body>
+</html>
