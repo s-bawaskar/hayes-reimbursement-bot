@@ -1,0 +1,76 @@
+/**
+ * Sends each Google Form response to the Hayes website.
+ *
+ * Setup, once per form (Application, Resignation, Contract):
+ *   1. Open the form -> three-dot menu -> Script editor.
+ *   2. Paste this whole file, set FORM_TYPE below to "application",
+ *      "resignation" or "contract", and set SECRET to the same value as
+ *      HAYES_FORMS_WEBHOOK_SECRET on the server.
+ *   3. Run `installTrigger` once and approve the permissions it asks for.
+ *   4. (Optional) Run `testSend` to push the latest response as a test.
+ */
+var SITE = "https://www.hayesvip.shop";
+var FORM_TYPE = "application"; // application | resignation | contract
+var SECRET = "PASTE-THE-SAME-SECRET-AS-THE-SERVER";
+
+function installTrigger() {
+  ScriptApp.getProjectTriggers().forEach(function (t) { ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger("onFormSubmit")
+    .forForm(FormApp.getActiveForm())
+    .onFormSubmit()
+    .create();
+}
+
+function onFormSubmit(e) {
+  send_(e.response);
+}
+
+function testSend() {
+  var responses = FormApp.getActiveForm().getResponses();
+  send_(responses[responses.length - 1]);
+}
+
+function send_(response) {
+  var answers = [];
+  var files = [];
+  response.getItemResponses().forEach(function (item) {
+    var question = item.getItem().getTitle();
+    var value = item.getResponse();
+    if (item.getItem().getType() === FormApp.ItemType.FILE_UPLOAD) {
+      (value || []).forEach(function (fileId) {
+        var file = DriveApp.getFileById(fileId);
+        var blob = file.getBlob();
+        files.push({
+          question: question,
+          filename: file.getName(),
+          mime_type: blob.getContentType(),
+          data: Utilities.base64Encode(blob.getBytes()),
+        });
+      });
+      return;
+    }
+    answers.push({
+      question: question,
+      answer: Array.isArray(value) ? value.join(", ") : String(value == null ? "" : value),
+    });
+  });
+  var email = response.getRespondentEmail();
+  if (email && !answers.some(function (a) { return /email/i.test(a.question); })) {
+    answers.unshift({ question: "Email", answer: email });
+  }
+  var result = UrlFetchApp.fetch(SITE + "/api/forms/" + FORM_TYPE, {
+    method: "post",
+    contentType: "application/json",
+    headers: { "X-Forms-Secret": SECRET },
+    payload: JSON.stringify({
+      submitted_at: response.getTimestamp().toISOString(),
+      answers: answers,
+      files: files,
+    }),
+    muteHttpExceptions: true,
+  });
+  if (result.getResponseCode() >= 300) {
+    // Throwing makes the failure show up in the script's Executions log.
+    throw new Error("Site returned " + result.getResponseCode() + ": " + result.getContentText());
+  }
+}
