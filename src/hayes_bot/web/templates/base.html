@@ -230,7 +230,7 @@
               </svg>
             </summary>
             <div class="mt-1 space-y-1 border-l border-graphite-600 pl-3 ml-5">
-              {% for slug, label in (('applications', 'Applications'), ('resignations', 'Resignations'), ('contracts', 'Contracts')) %}
+              {% for slug, label in (('applications', 'Applications'), ('resignations', 'Resignations'), ('contracts', 'Contracts'), ('agreements', 'Agreements')) %}
               {% set active = request.endpoint == 'forms_list' and request.view_args.get('slug') == slug %}
               <a href="{{ url_for('forms_list', slug=slug) }}"
                  class="flex items-center gap-2 rounded px-3 py-1.5 text-sm font-medium transition-colors {{ 'bg-steel-700 text-paper-raised' if active else 'text-graphite-300 hover:bg-graphite-700 hover:text-night' }}">

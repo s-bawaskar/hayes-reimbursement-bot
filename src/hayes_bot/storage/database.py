@@ -129,7 +129,7 @@ EMPLOYEE_STATUSES: tuple[str, ...] = ("Active", "Left", "Resigned", "Fired", "Te
 NOC_STATUSES: tuple[str, ...] = ("Pending", "On Hold", "Cleared")
 
 # The Google Forms whose responses are stored in form_submissions.
-FORM_TYPES: tuple[str, ...] = ("application", "resignation", "contract")
+FORM_TYPES: tuple[str, ...] = ("application", "resignation", "contract", "agreement")
 
 # Which question text fills which searchable column; first match wins, so
 # "Discord Username" must be tried before anything that merely says "name".

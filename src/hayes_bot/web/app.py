@@ -97,6 +97,7 @@ _FORM_PAGES = {
     "applications": ("application", "Applications"),
     "resignations": ("resignation", "Resignations"),
     "contracts": ("contract", "Contracts"),
+    "agreements": ("agreement", "Agreements"),
 }
 _FORM_SLUG_BY_TYPE = {form_type: slug for slug, (form_type, _) in _FORM_PAGES.items()}
 

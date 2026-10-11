@@ -77,6 +77,16 @@ def test_intake_stores_answers_files_and_ignores_retries(tmp_path) -> None:
     store.close()
 
 
+def test_agreement_responses_land_on_their_own_page(tmp_path) -> None:
+    store, client = _setup(tmp_path)
+    assert _post(client, "agreement", _resignation(name="Agreed Person")).status_code == 201
+
+    set_logged_in_session(client, discord_id="mgr-1")
+    page = client.get("/forms/agreements")
+    assert page.status_code == 200 and b"Agreed Person" in page.data
+    store.close()
+
+
 def test_manager_sees_the_response_and_a_regular_user_does_not(tmp_path) -> None:
     store, client = _setup(tmp_path)
     _post(client, "resignation", _resignation())

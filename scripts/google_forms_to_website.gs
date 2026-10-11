@@ -1,16 +1,16 @@
 /**
  * Sends each Google Form response to the Hayes website.
  *
- * Setup, once per form (Application, Resignation, Contract):
+ * Setup, once per form (Application, Resignation, Contract, Agreement):
  *   1. Open the form -> three-dot menu -> Script editor.
  *   2. Paste this whole file, set FORM_TYPE below to "application",
- *      "resignation" or "contract", and set SECRET to the same value as
+ *      "resignation", "contract" or "agreement", and set SECRET to the same value as
  *      HAYES_FORMS_WEBHOOK_SECRET on the server.
  *   3. Run `installTrigger` once and approve the permissions it asks for.
  *   4. (Optional) Run `testSend` to push the latest response as a test.
  */
 var SITE = "https://www.hayesvip.shop";
-var FORM_TYPE = "application"; // application | resignation | contract
+var FORM_TYPE = "application"; // application | resignation | contract | agreement
 var SECRET = "PASTE-THE-SAME-SECRET-AS-THE-SERVER";
 
 function installTrigger() {
