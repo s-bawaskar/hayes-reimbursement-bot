@@ -290,7 +290,11 @@ def build_requests(sheet_id: int, tab: TabData, *, existing_rules: int = 0) -> l
             {
                 "backgroundColor": _HEADER_BLUE,
                 "borders": borders,
-                "textFormat": {"bold": True, "fontSize": 10},
+                "textFormat": (
+                    {"bold": False, "fontSize": 9, "fontFamily": "Arial Black"}
+                    if tab.frame
+                    else {"bold": True, "fontSize": 10}
+                ),
                 "wrapStrategy": "WRAP",
                 **centered,
             },
