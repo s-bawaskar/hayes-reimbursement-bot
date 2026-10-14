@@ -191,7 +191,9 @@ def test_tow_tab_lists_assignments(store) -> None:
 
 
 def test_sync_all_writes_each_configured_sheet_and_survives_a_failing_tab(store) -> None:
-    store.create_period("2026-08-10", "2026-08-16")
+    store.ensure_commission_payments_for_period(
+        store.create_period("2026-08-10", "2026-08-16"), amount_due_cents=1_500_000
+    )
     config = SheetsConfig(
         service_account_file="/k.json", roster_id="R", records_id="R", commission_id="C", tow_id="T"
     )
@@ -403,3 +405,20 @@ def test_commission_tab_has_the_blue_spacers_and_yellow_week_banner(store) -> No
         if "addConditionalFormatRule" in r
     ]
     assert set(colored) == {6}
+
+
+def test_weeks_before_week_one_or_with_no_dues_get_no_tab(store) -> None:
+    store.ensure_commission_payments_for_period(
+        store.create_period("2026-08-03", "2026-08-09"), amount_due_cents=1_500_000
+    )
+    # Only auto-paid managers, so nobody owed anything this week.
+    store.create_profile("u-mgr", username="m", ingame_name="Mgr", cid="9", status="approved")
+    store.set_profile_role("u-mgr", "Manager", actor_id="root")
+    store.ensure_commission_payments_for_period(
+        store.create_period("2026-08-17", "2026-08-23"), amount_due_cents=0
+    )
+    store.ensure_commission_payments_for_period(
+        store.create_period("2026-08-24", "2026-08-30"), amount_due_cents=1_500_000
+    )
+
+    assert [title for title, _ in commission_tabs(store)] == ["Site Week 3"]

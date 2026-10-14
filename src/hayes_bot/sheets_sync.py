@@ -662,7 +662,7 @@ def tow_tab(store: ReceiptStore) -> TabData:
 def commission_tabs(
     store: ReceiptStore, *, weeks: int = COMMISSION_WEEKS
 ) -> list[tuple[str, TabData]]:
-    """One (tab title, data) per week that has dues, oldest first, so the tabs
+    """One (tab title, data) per week from week 1 that has dues, oldest first, so the tabs
     are created in week order."""
     header: list[object] = [
         "SL NO.", "NAME", "CID", "PHONE NO.", "POSITION", "AMOUNT", "FINE", "PAID/UNPAID",
@@ -673,6 +673,8 @@ def commission_tabs(
         starts = datetime.strptime(period["starts_on"], "%Y-%m-%d")
         ends = datetime.strptime(period["ends_on"], "%Y-%m-%d")
         week_number = (starts.date() - FIRST_COMMISSION_WEEK).days // 7 + 1
+        if week_number < 1:
+            continue
         body: Rows = []
         total = 0
         for row in store.list_commission_payments(period["id"]):
@@ -696,6 +698,10 @@ def commission_tabs(
                     _name_for(store, row["marked_by"]) if row["paid"] else "",
                 ]
             )
+        if not any(row[5] for row in body):
+            # Nobody owed anything (only the auto-paid $0 managers), so this week
+            # was never really collected on the site; the hand-made tab has it.
+            continue
         total_row: list[object] = ["", "", "", "", "", "TOTAL COLLECTED", _dollars(total)]
         tabs.append(
             (
