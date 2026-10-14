@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import datetime
 
 import pytest
@@ -290,7 +291,7 @@ def _kinds(requests):
 
 
 def test_tab_rows_put_the_logo_first_and_the_sync_note_last(store) -> None:
-    rows = tow_tab(store).to_rows()
+    rows = replace(tow_tab(store), frame=False).to_rows()
 
     assert rows[0][0].startswith("=IMAGE(") and "hayes-logo.png" in rows[0][0]
     assert rows[1] == ["Tow Truck Sheet"]
@@ -303,7 +304,7 @@ def test_build_requests_formats_the_tab_like_the_shops_sheets(store) -> None:
         discord_id="u-ann", deposit_cents=1_000_000, paid=True, date_assigned="2026-08-20",
         truck_model="MLT Flatbed Tow Truck", truck_number="29GVN369", actor_id="u-root",
     )  # fmt: skip
-    tab = tow_tab(store)
+    tab = replace(tow_tab(store), frame=False)
 
     requests = build_requests(42, tab, existing_rules=2)
     kinds = _kinds(requests)
@@ -362,7 +363,7 @@ def test_left_employees_get_a_pink_row_rule_only_on_the_all_records_tab(store) -
         ]
 
     assert formulas(roster_tab(store, active_only=True)) == []
-    assert formulas(roster_tab(store, active_only=False)) == ['=AND($G4<>"",$G4<>"Active")']
+    assert formulas(roster_tab(store, active_only=False)) == ['=AND($H5<>"",$H5<>"Active")']
 
 
 def test_every_week_gets_its_own_numbered_tab_oldest_first(store) -> None:
@@ -437,3 +438,29 @@ def test_weeks_before_week_one_or_with_no_dues_get_no_tab(store) -> None:
     )
 
     assert [title for title, _ in commission_tabs(store)] == ["Site Week 3"]
+
+
+def test_commission_tab_skips_managers_and_bosses(store) -> None:
+    store.create_profile("u-mgr", username="m", ingame_name="Mgr", cid="9", status="approved")
+    store.set_profile_role("u-mgr", "Manager", actor_id="root")
+    store.ensure_commission_payments_for_period(
+        store.create_period("2026-08-10", "2026-08-16"), amount_due_cents=1_500_000
+    )
+
+    ((_, tab),) = commission_tabs(store)
+
+    assert "Mgr" not in [row[1] for row in tab.body]
+
+
+def test_old_values_are_wiped_before_a_tab_is_rewritten(store) -> None:
+    requests = build_requests(1, tow_tab(store))
+
+    wipe = requests[[list(r)[0] for r in requests].index("repeatCell")]["repeatCell"]
+    assert wipe["fields"] == "userEnteredFormat,userEnteredValue"
+    assert set(wipe["range"]) == {"sheetId"}
+
+
+def test_roster_and_tow_tabs_share_the_framed_look(store) -> None:
+    for tab in (tow_tab(store), roster_tab(store, active_only=True)):
+        assert tab.frame and not tab.box
+        assert tab.heavy[1:] == (tab.header[1], "CID")

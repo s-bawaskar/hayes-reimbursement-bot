@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Protocol
 
 from hayes_bot.storage import ReceiptStore
+from hayes_bot.storage.database import COMMISSION_EXEMPT_ROLES
 from hayes_bot.workflow import IST
 
 Rows = list[list[object]]
@@ -104,6 +105,9 @@ class TabData:
     frame: bool = False
     spare_rows: int = 0
     dropdowns: dict[str, list[str]] = field(default_factory=dict)
+    box: bool = False
+    # Columns set in Arial Black (the serial number, name and CID).
+    heavy: tuple[str, ...] = ()
 
     @property
     def top(self) -> int:
@@ -239,9 +243,16 @@ def build_requests(sheet_id: int, tab: TabData, *, existing_rules: int = 0) -> l
                 "fields": "gridProperties(rowCount,columnCount,frozenRowCount,hideGridlines)",
             }
         },
-        # Wipe formatting everywhere, then write the values (text, so "1/3" or
+        # Wipe values and formatting everywhere (so nothing from an older layout
+        # lingers in a row the new one leaves empty), then write the values (text, so "1/3" or
         # "10000$" are never reinterpreted as a date or a currency).
-        {"repeatCell": {"range": {"sheetId": sheet_id}, "cell": {}, "fields": "userEnteredFormat"}},
+        {
+            "repeatCell": {
+                "range": {"sheetId": sheet_id},
+                "cell": {},
+                "fields": "userEnteredFormat,userEnteredValue",
+            }
+        },
         {
             "updateCells": {
                 "start": {"sheetId": sheet_id, "rowIndex": 0, "columnIndex": 0},
@@ -336,25 +347,24 @@ def build_requests(sheet_id: int, tab: TabData, *, existing_rules: int = 0) -> l
                         "userEnteredFormat.textFormat.bold",
                     )
                 )
+    for name in tab.heavy:
+        if name in tab.header and (tab.body or tab.spare_rows):
+            column = left + tab.header.index(name)
+            heavy = {"bold": False, "fontFamily": "Arial Black", "fontSize": 9}
+            requests.append(
+                repeat(
+                    _grid(sheet_id, first, body_end, column, column + 1),
+                    {"textFormat": heavy},
+                    "userEnteredFormat.textFormat",
+                )
+            )
     if tab.frame:
         outline = {"style": "SOLID_MEDIUM", "color": _rgb("#000000")}
-        box_row = footer_end + 2
-        box = _grid(sheet_id, box_row, box_row + 1, right - 2, right)
-        requests += [
-            {
-                "updateBorders": {
-                    "range": span(logo_row, footer_end),
-                    **{side: outline for side in ("top", "bottom", "left", "right")},
-                }
-            },
-            merge(box),
-            {
-                "updateBorders": {
-                    "range": box,
-                    **{side: outline for side in ("top", "bottom", "left", "right")},
-                }
-            },
-        ]
+        sides = {side: outline for side in ("top", "bottom", "left", "right")}
+        requests.append({"updateBorders": {"range": span(logo_row, footer_end), **sides}})
+        if tab.box:
+            box = _grid(sheet_id, footer_end + 2, footer_end + 3, right - 2, right)
+            requests += [merge(box), {"updateBorders": {"range": box, **sides}}]
     for name, choices in tab.dropdowns.items():
         if name in tab.header:
             column = left + tab.header.index(name)
@@ -407,7 +417,11 @@ def build_requests(sheet_id: int, tab: TabData, *, existing_rules: int = 0) -> l
         ),
         (first, footer_end, 26),
         *(
-            ((0, 1, 18), (footer_end, footer_end + 1, 18), (footer_end + 2, footer_end + 3, 46))
+            (
+                (0, 1, 18),
+                (footer_end, footer_end + 1, 18),
+                *(((footer_end + 2, footer_end + 3, 46),) if tab.box else ()),
+            )
             if tab.frame
             else ()
         ),
@@ -695,6 +709,8 @@ def roster_tab(store: ReceiptStore, *, active_only: bool) -> TabData:
         body=body,
         colors={"Status": STATUS_COLORS, "Strikes": STRIKE_COLORS, "Tow Truck": TRUCK_COLORS},
         bold=("Rank",),
+        frame=True,
+        heavy=("Sr. No.", "Name", "CID"),
         dim_unless=None if active_only else ("Status", "Active"),
     )
 
@@ -756,6 +772,8 @@ def tow_tab(store: ReceiptStore) -> TabData:
         colors={"PAID": PAID_COLORS, "TRUCK NAME": TRUCK_COLORS},
         bold=("POSITION",),
         signature=("ASSIGNED BY",),
+        frame=True,
+        heavy=("SL NO.", "NAME", "CID"),
     )
 
 
@@ -778,6 +796,8 @@ def commission_tabs(
         body: Rows = []
         total = 0
         for row in store.list_commission_payments(period["id"]):
+            if row["role"] in COMMISSION_EXEMPT_ROLES:
+                continue
             # Like the hand-made sheet: the fine is part of the amount, and an
             # unpaid row is left blank for someone to pick PAID from the dropdown.
             amount = _dollars(row["amount_due_cents"] + (row["fine_cents"] or 0))
@@ -817,6 +837,8 @@ def commission_tabs(
                     bold=("SL NO.", "POSITION", "AMOUNT"),
                     signature=("SIGNATURE",),
                     frame=True,
+                    box=True,
+                    heavy=("SL NO.", "NAME", "CID"),
                     spare_rows=5,
                     dropdowns={"PAID/UNPAID": ["PAID", "UNPAID", "WAIVE OFF"]},
                 ),
