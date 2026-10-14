@@ -23,10 +23,10 @@ def test_tag_message_shows_everything_each_person_owes(tmp_path) -> None:
     messages = unpaid_tag_messages(entries)
 
     assert [e["discord_id"] for e in entries] == ["u-lisa"]
-    assert entries[0]["total_cents"] == 3_200_000
+    assert entries[0]["total_cents"] == 3_300_000
     assert len(messages) == 1
     assert (
-        "<@u-lisa> — **$32,000** (last week $15,000 + $2,000 fine · this week $15,000)"
+        "<@u-lisa> — **$33,000** (last week $15,000 + $3,000 fine · this week $15,000)"
         in messages[0]
     )
     assert "Root" not in messages[0]

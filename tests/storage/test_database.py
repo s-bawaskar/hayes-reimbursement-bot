@@ -1273,15 +1273,15 @@ def test_fill_missing_employee_details_fills_only_blank_fields(tmp_path) -> None
     assert audit["actor_id"] == "admin-1"
 
 
-def test_each_fine_adds_two_thousand_and_clearing_resets(tmp_path) -> None:
+def test_each_fine_adds_three_thousand_and_clearing_resets(tmp_path) -> None:
     store, _, dues = _commission_week(tmp_path)
     due_id = dues["mech-1"]["id"]
 
     store.set_commission_fine(due_id, True, actor_id="root-1")
     store.set_commission_fine(due_id, True, actor_id="root-1")
 
-    assert store.get_commission_payment(due_id)["fine_cents"] == 400_000
-    assert store.unpaid_commission_for_week("2026-09-21") == (2, 3_400_000)
+    assert store.get_commission_payment(due_id)["fine_cents"] == 600_000
+    assert store.unpaid_commission_for_week("2026-09-21") == (2, 3_600_000)
 
     store.set_commission_fine(due_id, False, actor_id="root-1")
     due = store.get_commission_payment(due_id)

@@ -14,6 +14,7 @@ from uuid import uuid4
 
 from hayes_bot.calculation.engine import calculate_receipt
 from hayes_bot.calculation.models import CalculationResult, ParsedReceipt
+from hayes_bot.names import proper_name
 from hayes_bot.storage.migrations import run_migrations
 
 REJECTABLE_STATUSES = ("approval_pending", "approved", "review_required")
@@ -111,7 +112,7 @@ DEFAULT_WEEKLY_COMMISSION_CENTS = 1_500_000  # $15,000
 COMMISSION_EXEMPT_ROLES: tuple[str, ...] = ("Manager", "Boss", "Sarkaar")
 
 # What one "Impose Fine" click adds on top of a late week's commission due.
-COMMISSION_FINE_CENTS = 200_000  # $2,000
+COMMISSION_FINE_CENTS = 300_000  # $3,000
 
 # Why a week's commission due was waived. "Other" must come with a note.
 COMMISSION_WAIVE_REASONS: tuple[str, ...] = ("LOA", "Other")
@@ -176,6 +177,7 @@ def _form_fields(answers: list[dict[str, str]]) -> dict[str, str]:
             if label in question and not fields[name]:
                 fields[name] = entry["answer"].strip()
                 break
+    fields["character_name"] = proper_name(fields["character_name"])
     return fields
 
 
@@ -239,7 +241,7 @@ class ReceiptStore:
         otherwise, gated behind an admin approving it via the Staff Management
         screen.
         """
-        ingame_name = ingame_name.strip()
+        ingame_name = proper_name(ingame_name)
         cid = cid.strip()
         if not ingame_name:
             raise ValueError("In-game name is required")
@@ -1420,7 +1422,7 @@ class ReceiptStore:
         """Add one fine to a late commission due, or clear its fines.
 
         `imposed=True` adds `COMMISSION_FINE_CENTS` on top of whatever fines
-        the due already has, so each click is another $2,000. `imposed=False`
+        the due already has, so each click is another $3,000. `imposed=False`
         records "no fine" and clears any fines. A paid or waived due can't be
         fined. Doesn't check that the week has ended -- that's a UI nudge for
         when to surface the button, not a rule this layer enforces.
@@ -1659,7 +1661,7 @@ class ReceiptStore:
         date_joined: str,
         actor_id: str,
     ) -> int:
-        character_name = character_name.strip()
+        character_name = proper_name(character_name)
         character_id = character_id.strip()
         if not character_name:
             raise ValueError("Character name is required")

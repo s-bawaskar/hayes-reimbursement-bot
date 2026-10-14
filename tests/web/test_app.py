@@ -2556,7 +2556,7 @@ def test_discord_hook_without_webhook_says_so(tmp_path) -> None:
     store.close()
 
 
-def test_impose_fine_twice_adds_four_thousand(tmp_path) -> None:
+def test_impose_fine_twice_adds_six_thousand(tmp_path) -> None:
     store, client, due = _waive_setup(tmp_path, "boss-1")
 
     for _ in range(2):
@@ -2564,10 +2564,10 @@ def test_impose_fine_twice_adds_four_thousand(tmp_path) -> None:
             f"/commissions/{due['id']}/fine", data={"week": "2026-09-14", "decision": "impose"}
         )
 
-    assert store.get_commission_payment(due["id"])["fine_cents"] == 400_000
+    assert store.get_commission_payment(due["id"])["fine_cents"] == 600_000
     page = client.get("/commissions?week=2026-09-14").data
-    assert b"+ $4000.00 fine" in page
-    assert b"Add $2,000 Fine" in page
+    assert b"+ $6000.00 fine" in page
+    assert b"Add $3,000 Fine" in page
     store.close()
 
 
