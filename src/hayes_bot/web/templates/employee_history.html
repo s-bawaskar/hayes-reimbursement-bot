@@ -1,0 +1,95 @@
+{% extends "base.html" %}
+{% from "_macros.html" import tag %}
+{% block title %}{{ record['character_name'] }} History — Hayes Auto Body Shop{% endblock %}
+{% block content %}
+{% set field = 'block w-full rounded-md border border-rule px-3 py-2 shadow-sm transition-colors focus:border-steel-500 focus:outline-none focus:ring-2 focus:ring-steel-500/30 dark:border-graphite-600 dark:bg-graphite-900 dark:text-night dark:focus:border-steel-400 sm:text-sm' %}
+{% set label = 'block text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted' %}
+<div class="flex flex-wrap items-center justify-between gap-3">
+  <div>
+    <a href="{{ url_for('employee_records') }}" class="text-sm text-ink-muted hover:text-ink dark:text-night-muted dark:hover:text-night">&larr; Employee Records</a>
+    <h1 class="mt-1 font-display text-2xl font-semibold tracking-tight text-ink dark:text-night">{{ record['character_name'] }}</h1>
+    <p class="mt-1 flex flex-wrap items-center gap-2 text-sm text-ink-muted dark:text-night-muted">
+      <span class="font-mono">CID {{ record['character_id'] }}</span>
+      {% if record['position'] %}{{ tag(record['position'], 'steel') }}{% endif %}
+      {{ tag(record['status'], 'green' if record['status'] == 'Active' else 'caution') }}
+    </p>
+  </div>
+  <div class="rounded-lg border border-rule bg-paper-raised px-4 py-3 text-center shadow-sm dark:border-graphite-600 dark:bg-graphite-800">
+    <div class="text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Strikes</div>
+    <div class="mt-1 font-mono text-2xl font-semibold {{ 'text-hazard-700 dark:text-hazard-300' if strikes >= max_strikes else 'text-ink dark:text-night' }}">{{ strikes }}/{{ max_strikes }}</div>
+  </div>
+</div>
+
+<section class="mt-6 rounded-lg border border-rule bg-paper-raised p-5 shadow-sm dark:border-graphite-600 dark:bg-graphite-800">
+  <h2 class="font-display text-base font-semibold text-ink dark:text-night">Add to history</h2>
+  <form method="post" action="{{ url_for('employee_history_add', record_id=record['id']) }}" class="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div>
+      <label class="{{ label }}" for="event_type">Event</label>
+      <select id="event_type" name="event_type" class="mt-1 {{ field }}">
+        {% for choice in event_types %}<option value="{{ choice }}">{{ choice }}</option>{% endfor %}
+      </select>
+    </div>
+    <div>
+      <label class="{{ label }}" for="event_date">Date</label>
+      <input id="event_date" type="date" name="event_date" value="{{ today }}" required class="mt-1 {{ field }}">
+    </div>
+    <div>
+      <label class="{{ label }}" for="to_position">New position (promotion / demotion)</label>
+      <select id="to_position" name="to_position" class="mt-1 {{ field }}">
+        <option value="">&mdash;</option>
+        {% for choice in positions %}<option value="{{ choice }}">{{ choice }}</option>{% endfor %}
+      </select>
+    </div>
+    <div>
+      <label class="{{ label }}" for="reason">Reason / note</label>
+      <input id="reason" type="text" name="reason" maxlength="300" class="mt-1 {{ field }}">
+    </div>
+    <div class="sm:col-span-2 lg:col-span-4 flex justify-end">
+      <button type="submit" class="rounded-md bg-steel-600 px-4 py-2 text-sm font-semibold text-paper-raised shadow-sm transition-colors hover:bg-steel-700">Add</button>
+    </div>
+  </form>
+  <p class="mt-3 text-xs text-ink-muted dark:text-night-muted">Promoted/Demoted also change their current position. A strike needs a reason, and three strikes is the limit.</p>
+</section>
+
+{% if events %}
+<div class="mt-6 overflow-x-auto rounded-lg border border-rule shadow-sm dark:border-graphite-600">
+  <table class="min-w-full divide-y divide-rule dark:divide-graphite-600">
+    <thead class="bg-paper dark:bg-graphite-700/50">
+      <tr>
+        <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Date</th>
+        <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Event</th>
+        <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Change</th>
+        <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Reason</th>
+        <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Logged by</th>
+        {% if is_admin_user %}<th class="px-4 py-3"></th>{% endif %}
+      </tr>
+    </thead>
+    <tbody class="divide-y divide-rule bg-paper-raised dark:divide-graphite-600 dark:bg-graphite-800">
+      {% for event in events %}
+      <tr>
+        <td class="whitespace-nowrap px-4 py-3 font-mono text-sm text-ink-muted dark:text-night-muted">{{ event['date'] }}</td>
+        <td class="px-4 py-3 text-sm">{{ tag(event['type'], 'hazard' if event['type'] == 'Strike' else ('green' if event['type'] in ('Promoted', 'Joined', 'Rejoined') else 'neutral')) }}</td>
+        <td class="px-4 py-3 text-sm text-ink dark:text-night">{% if event['to_position'] %}{{ event['from_position'] or '—' }} &rarr; {{ event['to_position'] }}{% else %}&mdash;{% endif %}</td>
+        <td class="px-4 py-3 text-sm text-ink dark:text-night">{{ event['reason'] or '—' }}</td>
+        <td class="px-4 py-3 text-sm text-ink-muted dark:text-night-muted">{{ event['by'] }}</td>
+        {% if is_admin_user %}
+        <td class="px-4 py-3 text-right">
+          <form method="post" action="{{ url_for('employee_history_delete', record_id=record['id'], event_id=event['id']) }}"
+                data-confirm="Remove this history entry? It stays in the audit log." data-confirm-label="Remove">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit" class="text-xs font-medium text-hazard-700 hover:underline dark:text-hazard-300">Remove</button>
+          </form>
+        </td>
+        {% endif %}
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<div class="mt-6 rounded-lg border border-dashed border-rule p-8 text-center text-sm text-ink-muted dark:border-graphite-600 dark:text-night-muted">
+  Nothing logged yet.
+</div>
+{% endif %}
+{% endblock %}

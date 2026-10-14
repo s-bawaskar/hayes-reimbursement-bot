@@ -244,6 +244,36 @@ To send a test post right away (any day; doesn't count as this week's reminder):
 sudo systemd-run --wait --pipe -p User=hayesbot -p EnvironmentFile=/etc/hayes-bot.env   /opt/hayes-bot/.venv/bin/python /opt/hayes-bot/scripts/commission_reminder.py   --database /var/lib/hayes-bot/hayes.sqlite3 --state-file /tmp/reminder-test --force
 ```
 
+## Google Sheets sync
+
+The site writes its data into "Site ..." tabs of the shop's existing spreadsheets (Roster,
+Commission, Tow, plus employee records/history and the audit log) every 15 minutes, and on
+demand from the root-only **Google Sheets** page. Hand-made tabs are never touched.
+
+1. In Google Cloud, enable the Google Sheets API and create a service account + JSON key.
+2. Share each spreadsheet with the service account's email as **Editor**.
+3. Put the key on the VM and set the env vars in `/etc/hayes-bot.env`:
+
+```bash
+sudo install -o hayesbot -g hayesbot -m 600 sheets-key.json /etc/hayes-sheets-key.json
+# /etc/hayes-bot.env
+HAYES_GOOGLE_SERVICE_ACCOUNT_FILE=/etc/hayes-sheets-key.json
+HAYES_SHEET_ROSTER_ID=<id or full URL>
+HAYES_SHEET_COMMISSION_ID=<id or full URL>
+HAYES_SHEET_TOW_ID=<id or full URL>
+# HAYES_SHEET_RECORDS_ID=   (defaults to the roster workbook)
+```
+
+4. Install the dependency and the timer, then restart the site:
+
+```bash
+/opt/hayes-bot/.venv/bin/pip install -e /opt/hayes-bot
+sudo cp deploy/systemd/hayes-web-sheets-sync.service /etc/systemd/system/
+sudo cp deploy/systemd/hayes-web-sheets-sync.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now hayes-web-sheets-sync.timer
+```
+
 ## Azure cost reminder
 
 Charges apply for compute, storage, public IP, snapshots, and data transfer. Check the

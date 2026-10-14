@@ -1,0 +1,11 @@
+[Unit]
+Description=Sync HAYES VIP site data to the Google Sheets
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=hayesbot
+Group=hayesbot
+WorkingDirectory=/opt/hayes-bot
+EnvironmentFile=/etc/hayes-bot.env
+ExecStart=/opt/hayes-bot/.venv/bin/python /opt/hayes-bot/scripts/sheets_sync.py --database /var/lib/hayes-bot/hayes.sqlite3 --state-file /var/lib/hayes-bot/sheets_sync_state.json

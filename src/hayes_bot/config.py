@@ -55,6 +55,16 @@ class Settings(BaseSettings):
         "", validation_alias=AliasChoices("hayes_discord_guild_id", "discord_guild_id")
     )
 
+    # Google Sheets sync. The service account's JSON key file, and the
+    # spreadsheets to write into (a bare ID or the full URL). The employee
+    # records go in the roster workbook unless HAYES_SHEET_RECORDS_ID is set.
+    # Unset, the Sheets page just says it isn't configured.
+    hayes_google_service_account_file: str = ""
+    hayes_sheet_roster_id: str = ""
+    hayes_sheet_commission_id: str = ""
+    hayes_sheet_tow_id: str = ""
+    hayes_sheet_records_id: str = ""
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

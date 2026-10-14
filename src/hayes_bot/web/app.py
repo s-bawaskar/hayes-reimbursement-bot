@@ -35,6 +35,7 @@ from collections.abc import Callable
 from datetime import date, datetime, time, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from functools import wraps
+from pathlib import Path
 
 from flask import (
     Flask,
@@ -59,13 +60,22 @@ from hayes_bot.discord_webhook import (
     unpaid_tag_messages,
 )
 from hayes_bot.parsing import parse_employee_record, parse_employee_records, parse_receipt
+from hayes_bot.sheets_sync import (
+    GspreadClient,
+    SheetsConfig,
+    read_state,
+    sync_all,
+    write_state,
+)
 from hayes_bot.storage import (
     COMMISSION_EXEMPT_ROLES,
     COMMISSION_FINE_CENTS,
     COMMISSION_WAIVE_REASONS,
     DEFAULT_WEEKLY_COMMISSION_CENTS,
+    EMPLOYEE_EVENT_TYPES,
     EMPLOYEE_STATUSES,
     FORM_TYPES,
+    MAX_STRIKES,
     NOC_STATUSES,
     PROFILE_ROLES,
     REJECTABLE_STATUSES,
@@ -1658,6 +1668,111 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
 
         flash("Employee record deleted.")
         return redirect(url_for("employee_records"))
+
+    @app.get("/employees/<int:record_id>/history")
+    @require_login
+    @require_staff_access
+    def employee_history(record_id: int):
+        record = store.get_employee_record(record_id)
+        if record is None:
+            return ("Employee record not found.", 404)
+        events = [
+            {
+                "id": event["id"],
+                "type": event["event_type"],
+                "date": event["event_date"],
+                "from_position": event["from_position"] or "",
+                "to_position": event["to_position"] or "",
+                "reason": event["reason"] or "",
+                "by": _display_name_for(event["created_by"]),
+            }
+            for event in reversed(store.list_employee_events(record_id))
+        ]
+        return render_template(
+            "employee_history.html",
+            record=record,
+            events=events,
+            strikes=store.strike_count(record_id),
+            max_strikes=MAX_STRIKES,
+            event_types=EMPLOYEE_EVENT_TYPES,
+            positions=[p for p in PROFILE_ROLES if p],
+            today=datetime.now().astimezone(IST).date().isoformat(),
+        )
+
+    @app.post("/employees/<int:record_id>/history")
+    @require_login
+    @require_staff_access
+    def employee_history_add(record_id: int):
+        user = _session_user()
+        assert user is not None
+        try:
+            store.add_employee_event(
+                record_id,
+                event_type=request.form.get("event_type", ""),
+                event_date=request.form.get("event_date", ""),
+                reason=request.form.get("reason", ""),
+                to_position=request.form.get("to_position", ""),
+                actor_id=user.discord_id,
+            )
+        except ValueError as error:
+            flash(str(error))
+        else:
+            flash("Added to the history.")
+        return redirect(url_for("employee_history", record_id=record_id))
+
+    @app.post("/employees/<int:record_id>/history/<int:event_id>/delete")
+    @require_login
+    @require_root
+    def employee_history_delete(record_id: int, event_id: int):
+        user = _session_user()
+        assert user is not None
+        try:
+            store.delete_employee_event(event_id, actor_id=user.discord_id)
+        except ValueError as error:
+            return (str(error), 400)
+        flash("History entry removed.")
+        return redirect(url_for("employee_history", record_id=record_id))
+
+    def _sheets_state_path() -> Path:
+        return Path(settings.hayes_database_path).resolve().parent / "sheets_sync_state.json"
+
+    @app.get("/sheets")
+    @require_login
+    @require_root
+    def sheets():
+        config = SheetsConfig.from_settings(settings)
+        return render_template(
+            "sheets.html",
+            config=config,
+            state=read_state(_sheets_state_path()),
+        )
+
+    @app.post("/sheets/sync")
+    @require_login
+    @require_root
+    def sheets_sync_now():
+        user = _session_user()
+        assert user is not None
+        config = SheetsConfig.from_settings(settings)
+        if not config.configured:
+            flash("Google Sheets isn't set up on the server yet.")
+            return redirect(url_for("sheets"))
+        try:
+            result = sync_all(store, GspreadClient(config.service_account_file), config)
+        except Exception as error:  # noqa: BLE001 - bad key file, no network, etc.
+            flash(f"Couldn't connect to Google Sheets ({error}).")
+            return redirect(url_for("sheets"))
+        write_state(_sheets_state_path(), result)
+        store.record_event(
+            "sheets_synced",
+            actor_id=user.discord_id,
+            details={"tabs": len(result.tabs), "errors": result.errors},
+        )
+        if result.ok:
+            flash(f"Synced {len(result.tabs)} tabs to Google Sheets.")
+        else:
+            flash(f"Synced {len(result.tabs)} tabs; {len(result.errors)} failed (see below).")
+        return redirect(url_for("sheets"))
 
     @app.post("/api/forms/<form_type>")
     def form_intake(form_type: str):
