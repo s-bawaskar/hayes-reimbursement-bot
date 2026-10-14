@@ -700,8 +700,17 @@ def _name_for(store: ReceiptStore, discord_id: str | None) -> str:
 
 
 def _phone_for(store: ReceiptStore, discord_id: str) -> str:
-    record = store.find_employee_record_by_discord_id(discord_id)
-    return (record["phone_number"] or "") if record is not None else ""
+    """Phone from the HR roster: the record linked by Discord ID, else the one
+    with the same CID as the profile (records are often added before the
+    Discord ID is filled in), taking the first that has a number."""
+    profile = store.get_profile(discord_id)
+    candidates = [store.find_employee_record_by_discord_id(discord_id)]
+    if profile is not None:
+        candidates.append(store.find_employee_record_by_character_id(profile["cid"]))
+    for record in candidates:
+        if record is not None and (record["phone_number"] or "").strip():
+            return record["phone_number"].strip()
+    return ""
 
 
 def _rank_label(position: str | None) -> str:

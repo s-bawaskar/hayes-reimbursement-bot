@@ -567,3 +567,45 @@ def test_history_page_shows_summary_and_commission_fines(store, tmp_path) -> Non
     page = client.get(f"/employees/{rid}/history").data.decode()
 
     assert "Commission Fine" in page and "$3,000 fine" in page and "Warnings" in page
+
+
+def test_phone_falls_back_to_the_record_with_the_same_cid(store) -> None:
+    # Tom's roster record was added without his Discord ID, so only the CID links them.
+    store.create_profile("u-tom", username="t", ingame_name="Tom", cid="3003", status="approved")
+    store.create_employee_record(
+        character_name="Tom",
+        character_id="3003",
+        phone_number="555-0303",
+        date_joined="2026-08-10",
+        actor_id="u-root",
+    )
+
+    week = store.create_period("2026-08-10", "2026-08-16")
+    store.ensure_commission_payments_for_period(week, amount_due_cents=1_500_000)
+    ((_, tab),) = commission_tabs(store)
+
+    tom = next(row for row in tab.body if row[1] == "Tom")
+    assert tom[3] == "555-0303"
+
+
+def test_commission_starts_the_week_someone_joined(store) -> None:
+    store.create_profile("u-new", username="n", ingame_name="Newbie", cid="4004", status="approved")
+    store.create_employee_record(
+        character_name="Newbie",
+        character_id="4004",
+        discord_id="u-new",
+        date_joined="2026-08-20",  # a Thursday, in the week of 17 Aug
+        actor_id="u-root",
+    )
+    first = store.create_period("2026-08-10", "2026-08-16")
+    joined_week = store.create_period("2026-08-17", "2026-08-23")
+    for period in (first, joined_week):
+        store.ensure_commission_payments_for_period(period, amount_due_cents=1_500_000)
+
+    def names(period):
+        return [r["ingame_name"] for r in store.list_commission_payments(period)]
+
+    assert "Newbie" not in names(first)
+    assert "Newbie" in names(joined_week)
+    # Ann and Root owe for week 1; Newbie does not.
+    assert store.unpaid_commission_for_week("2026-08-10")[0] == 2

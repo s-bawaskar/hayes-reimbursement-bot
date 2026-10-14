@@ -164,6 +164,25 @@ _FORM_FIELD_LABELS: tuple[tuple[str, str], ...] = (
 )
 
 
+# When a staff member joined, per the HR roster (matched on Discord ID, else
+# CID). Commission starts the week they joined, so dues for earlier weeks are
+# never created and leftover ones are hidden. No roster entry -> no limit.
+_JOINED_ON_SQL = """COALESCE((
+    SELECT er.date_joined FROM employee_records er
+    WHERE COALESCE(er.date_joined, '') <> ''
+      AND ((er.discord_id <> '' AND er.discord_id = profiles.discord_id)
+           OR TRIM(er.character_id) = TRIM(profiles.cid))
+    ORDER BY er.id DESC LIMIT 1
+), '0000-00-00')"""
+
+# For rows already in commission_payments joined to periods: true when the due
+# is for a week before they joined and nothing real (a fine, a human-marked
+# payment) was ever recorded on it.
+_BEFORE_JOINING_SQL = f"""({_JOINED_ON_SQL} > periods.ends_on
+    AND commission_payments.fine_cents = 0
+    AND (commission_payments.paid = 0 OR COALESCE(commission_payments.marked_by, '') = 'system'))"""
+
+
 def form_fields(answers: list[dict[str, str]]) -> dict[str, str]:
     """The searchable fields (CID, name, Discord username/ID, ...) pulled out
     of a response's ordered question/answer list."""
@@ -1192,16 +1211,16 @@ class ReceiptStore:
         # Runs on every Commission Management page view, so skip the write
         # transaction entirely once every approved profile already has a row.
         missing = self._connection.execute(
-            """
+            f"""
             SELECT EXISTS(
                 SELECT 1 FROM profiles
                 WHERE status = 'approved' AND NOT EXISTS (
                     SELECT 1 FROM commission_payments
                     WHERE period_id = ? AND discord_id = profiles.discord_id
-                )
+                ) AND {_JOINED_ON_SQL} <= (SELECT ends_on FROM periods WHERE id = ?)
             ) AS missing
             """,
-            (period_id,),
+            (period_id, period_id),
         ).fetchone()
         if not missing["missing"]:
             return
@@ -1211,6 +1230,7 @@ class ReceiptStore:
                 WITH staff AS (
                     SELECT discord_id, role IN ({exempt_placeholders}) AS exempt
                     FROM profiles WHERE status = 'approved'
+                      AND {_JOINED_ON_SQL} <= (SELECT ends_on FROM periods WHERE id = ?)
                 )
                 INSERT OR IGNORE INTO commission_payments (
                     period_id, discord_id, amount_due_cents, paid, paid_at,
@@ -1225,7 +1245,7 @@ class ReceiptStore:
                     ?, ?
                 FROM staff
                 """,
-                (*COMMISSION_EXEMPT_ROLES, period_id, amount_due_cents, now, now, now),
+                (*COMMISSION_EXEMPT_ROLES, period_id, period_id, amount_due_cents, now, now, now),
             )
 
     def list_commission_payments(
@@ -1246,7 +1266,8 @@ class ReceiptStore:
             SELECT commission_payments.*, profiles.ingame_name, profiles.cid, profiles.role
             FROM commission_payments
             JOIN profiles ON profiles.discord_id = commission_payments.discord_id
-            WHERE {where}
+            JOIN periods ON periods.id = commission_payments.period_id
+            WHERE {where} AND NOT {_BEFORE_JOINING_SQL}
             """,
             params,
         ).fetchall()
@@ -1332,6 +1353,7 @@ class ReceiptStore:
               AND commission_payments.waived = 0
               AND profiles.status = 'approved'
               AND periods.starts_on = ?
+              AND NOT {_BEFORE_JOINING_SQL}
               AND COALESCE(profiles.role, '') NOT IN ({role_placeholders})
               {id_clause}
             """,
@@ -1487,6 +1509,7 @@ class ReceiptStore:
               AND commission_payments.waived = 0
               AND profiles.status = 'approved'
               AND periods.starts_on <= ?
+              AND NOT {_BEFORE_JOINING_SQL}
               AND COALESCE(profiles.role, '') NOT IN ({role_placeholders})
               {id_clause}
             ORDER BY periods.starts_on, profiles.ingame_name COLLATE NOCASE
