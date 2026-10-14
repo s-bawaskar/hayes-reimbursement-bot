@@ -42,6 +42,22 @@ class Formula(str):
     value is written as plain text so a name starting with "=" stays a name."""
 
 
+class Section(str):
+    """A body row that is just a blue rank band ("MECHANIC") spanning the table."""
+
+
+# Roster sections, top to bottom: the site's rank -> the band the shop's sheet uses.
+ROSTER_SECTIONS: tuple[tuple[str, str], ...] = (
+    ("Boss", "OWNER"),
+    ("Sarkaar", "MANAGER"),
+    ("Manager", "MANAGEMENT TEAM"),
+    ("Veteran Mechanic", "VETERAN MECHANIC"),
+    ("Expert Mechanic", "EXPERT MECHANIC"),
+    ("Lead Mechanic", "LEAD MECHANIC"),
+    ("Mechanic", "MECHANIC"),
+    ("Intern Mechanic", "INTERN MECHANIC"),
+)
+
 # (how to match, text, background, text colour) -- shades the shop's sheets use.
 ColorRule = tuple[str, str, str, str]
 GREEN = ("#d9ead3", "#38761d")
@@ -154,6 +170,7 @@ def _rgb(hex_color: str) -> dict[str, float]:
 
 
 _HEADER_BLUE = _rgb("#4a86e8")
+_SECTION_BLUE = _rgb("#3d85c6")
 _GRID_GREY = _rgb("#b7b7b7")
 _BORDER = {"style": "SOLID", "color": _GRID_GREY}
 _BORDERS = {side: _BORDER for side in ("top", "bottom", "left", "right")}
@@ -164,7 +181,7 @@ _BLACK_BORDERS = {side: _BLACK_BORDER for side in ("top", "bottom", "left", "rig
 def _column_width(tab: TabData, column: int) -> int:
     longest = len(str(tab.header[column]))
     for row in tab.body:
-        if column < len(row):
+        if column < len(row) and not isinstance(row[0], Section):
             longest = max(longest, len(str(row[column])))
     return min(max(longest * 8 + 28, 90), 380)
 
@@ -362,6 +379,21 @@ def build_requests(sheet_id: int, tab: TabData, *, existing_rules: int = 0) -> l
                     "userEnteredFormat.textFormat",
                 )
             )
+    for index, row in enumerate(tab.body):
+        if row and isinstance(row[0], Section):
+            band = span(first + index, first + index + 1)
+            requests += [
+                repeat(
+                    band,
+                    {
+                        "backgroundColor": _SECTION_BLUE,
+                        "borders": borders,
+                        "textFormat": {"bold": True, "fontFamily": "Arial", "fontSize": 10},
+                        **centered,
+                    },
+                ),
+                merge(band),
+            ]
     if tab.frame:
         outline = {"style": "SOLID_MEDIUM", "color": _rgb("#000000")}
         sides = {side: outline for side in ("top", "bottom", "left", "right")}
@@ -681,32 +713,25 @@ def roster_tab(store: ReceiptStore, *, active_only: bool) -> TabData:
         "LOA End Date", "Strikes", "Tow Truck", "Vehicle Number", "Date Left", "Reason", "NOC",
     ]  # fmt: skip
     body: Rows = []
-    for record in store.list_employee_records(status="Active" if active_only else None):
-        events = events_by_record.get(record["id"], [])
-        truck = trucks.get(record["discord_id"] or "")
-        strikes = store.strike_count(record["id"])
-        body.append(
-            [
-                len(body) + 1,
-                record["character_name"],
-                record["character_id"],
-                record["phone_number"] or "",
-                record["discord_id"] or "",
-                record["position"] or "",
-                record["status"],
-                record["rockstar_license"] or "",
-                format_date(record["date_joined"]),
-                _latest(events, "Promoted"),
-                _latest(events, "LOA Start"),
-                _latest(events, "LOA End"),
-                f"{strikes}/3" if strikes else "",
-                truck["truck_model"] if truck else "",
-                truck["truck_number"] if truck else "",
-                format_date(record["date_left"]),
-                record["reason"] or "",
-                "" if record["status"] == "Active" else record["noc_status"],
-            ]
-        )
+    records = store.list_employee_records(status="Active" if active_only else None)
+    if active_only:
+        # Rank bands like the shop's roster, rebuilt from each person's current
+        # rank every sync, so a promotion moves them up a section by itself.
+        known = {rank for rank, _ in ROSTER_SECTIONS}
+        grouped = [
+            (band, [r for r in records if r["position"] == rank]) for rank, band in ROSTER_SECTIONS
+        ]
+        other = [r for r in records if r["position"] not in known]
+        sections = [*grouped, ("OTHER", other)] if other else grouped
+    else:
+        sections = [("", records)]
+    for band, members in sections:
+        if band:
+            body.append([Section(band)])
+        numbered = 0
+        for record in members:
+            numbered += 1
+            body.append(_roster_row(store, record, numbered, events_by_record, trucks))
     return TabData(
         heading="Hayes Employee Roster" if active_only else "Employee Records",
         header=header,
@@ -717,6 +742,34 @@ def roster_tab(store: ReceiptStore, *, active_only: bool) -> TabData:
         heavy=("Sr. No.", "Name", "CID"),
         dim_unless=None if active_only else ("Status", "Active"),
     )
+
+
+def _roster_row(
+    store: ReceiptStore, record, number: int, events_by_record: dict[int, list], trucks: dict
+) -> list[object]:
+    events = events_by_record.get(record["id"], [])
+    truck = trucks.get(record["discord_id"] or "")
+    strikes = store.strike_count(record["id"])
+    return [
+        number,
+        record["character_name"],
+        record["character_id"],
+        record["phone_number"] or "",
+        record["discord_id"] or "",
+        record["position"] or "",
+        record["status"],
+        record["rockstar_license"] or "",
+        format_date(record["date_joined"]),
+        _latest(events, "Promoted"),
+        _latest(events, "LOA Start"),
+        _latest(events, "LOA End"),
+        f"{strikes}/3" if strikes else "",
+        truck["truck_model"] if truck else "",
+        truck["truck_number"] if truck else "",
+        format_date(record["date_left"]),
+        record["reason"] or "",
+        "" if record["status"] == "Active" else record["noc_status"],
+    ]
 
 
 def history_tab(store: ReceiptStore) -> TabData:

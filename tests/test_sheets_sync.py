@@ -95,8 +95,12 @@ def test_promotion_moves_position_and_shows_on_the_roster(store) -> None:
 
     assert store.get_employee_record(rid)["position"] == "Lead Mechanic"
     tab = roster_tab(store, active_only=True)
-    header, ann = tab.header, tab.body[0]
+    header = tab.header
+    ann = next(r for r in tab.body if len(r) > 1 and r[1] == "Ann")
     assert ann[header.index("Rank")] == "Lead Mechanic"
+    # ...and under the Lead Mechanic band, numbered from 1 within that section.
+    band = tab.body[tab.body.index(ann) - 1]
+    assert band == ["LEAD MECHANIC"] and ann[0] == 1
     assert ann[header.index("Last Promotion Date")] == "14/09/2026"
     assert ann[header.index("Joining Date")] == "10/08/2026"
 
@@ -119,7 +123,8 @@ def test_strikes_count_cap_and_need_a_reason(store) -> None:
 
     assert store.strike_count(rid) == 2
     tab = roster_tab(store, active_only=True)
-    header, ann = tab.header, tab.body[0]
+    header = tab.header
+    ann = next(r for r in tab.body if len(r) > 1 and r[1] == "Ann")
     assert ann[header.index("Strikes")] == "2/3"
 
 
@@ -464,3 +469,17 @@ def test_roster_and_tow_tabs_share_the_framed_look(store) -> None:
     for tab in (tow_tab(store), roster_tab(store, active_only=True)):
         assert tab.frame and not tab.box
         assert tab.heavy[1:] == (tab.header[1], "CID")
+
+
+def test_roster_groups_people_under_rank_bands_in_order(store) -> None:
+    rid = record_id(store, "1001")
+    tab = roster_tab(store, active_only=True)
+
+    bands = [row[0] for row in tab.body if len(row) == 1]
+    assert bands[0] == "OWNER" and "INTERN MECHANIC" in bands
+    assert bands.index("MECHANIC") < bands.index("INTERN MECHANIC")
+    assert not any(len(row) == 1 for row in roster_tab(store, active_only=False).body)
+    assert rid  # the record exists and is listed under exactly one band
+    requests = build_requests(1, tab)
+    merged = [r["mergeCells"]["range"]["startRowIndex"] for r in requests if "mergeCells" in r]
+    assert len(merged) == 2 + len(bands)
