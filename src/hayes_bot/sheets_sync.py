@@ -743,6 +743,8 @@ def history_tab(store: ReceiptStore) -> TabData:
         body=body,
         colors={"Event": EVENT_COLORS},
         signature=("Logged By",),
+        frame=True,
+        heavy=("Name", "CID"),
     )
 
 
@@ -862,7 +864,7 @@ def audit_tab(store: ReceiptStore, *, limit: int = AUDIT_ROW_LIMIT) -> TabData:
         ]
         for event in store.list_audit_events(limit=limit)
     ]
-    return TabData(heading="Audit Log (newest first)", header=header, body=body)
+    return TabData(heading="Audit Log (newest first)", header=header, body=body, frame=True)
 
 
 @dataclass
