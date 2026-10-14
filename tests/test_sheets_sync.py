@@ -7,6 +7,7 @@ from hayes_bot.config import Settings
 from hayes_bot.sheets_sync import (
     FIRST_BODY_ROW,
     NOTE,
+    Section,
     SheetsConfig,
     TabData,
     build_requests,
@@ -477,14 +478,26 @@ def test_roster_groups_people_under_rank_bands_in_order(store) -> None:
     rid = record_id(store, "1001")
     tab = roster_tab(store, active_only=True)
 
-    bands = [row[0] for row in tab.body if len(row) == 1]
+    bands = [row[0] for row in tab.body if isinstance(row[0], Section)]
     assert bands[0] == "OWNER" and "INTERN MECHANIC" in bands
     assert bands.index("MECHANIC") < bands.index("INTERN MECHANIC")
-    assert not any(len(row) == 1 for row in roster_tab(store, active_only=False).body)
+    assert not any(isinstance(row[0], Section) for row in roster_tab(store, active_only=False).body)
     assert rid  # the record exists and is listed under exactly one band
     requests = build_requests(1, tab)
     merged = [r["mergeCells"]["range"]["startRowIndex"] for r in requests if "mergeCells" in r]
     assert len(merged) == 2 + len(bands)
+    # Owner, Expert and Veteran bands keep three numbered empty rows under them.
+    for band in ("OWNER", "EXPERT MECHANIC", "VETERAN MECHANIC"):
+        rows_below = []
+        for row in tab.body[tab.body.index([band]) + 1 :]:
+            if isinstance(row[0], Section):
+                break
+            rows_below.append(row)
+        assert [r[0] for r in rows_below if len(r) == 1][-3:] == [
+            len(rows_below) - 2,
+            len(rows_below) - 1,
+            len(rows_below),
+        ]
 
 
 def test_history_and_audit_log_go_to_their_own_workbook(store) -> None:

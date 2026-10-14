@@ -58,6 +58,9 @@ ROSTER_SECTIONS: tuple[tuple[str, str], ...] = (
     ("Intern Mechanic", "INTERN MECHANIC"),
 )
 
+# Bands that keep a few numbered empty rows under their people, for the next hire.
+SPARE_ROWS_UNDER = {"OWNER": 3, "VETERAN MECHANIC": 3, "EXPERT MECHANIC": 3}
+
 # (how to match, text, background, text colour) -- shades the shop's sheets use.
 ColorRule = tuple[str, str, str, str]
 GREEN = ("#d9ead3", "#38761d")
@@ -741,6 +744,9 @@ def roster_tab(store: ReceiptStore, *, active_only: bool) -> TabData:
         for record in members:
             numbered += 1
             body.append(_roster_row(store, record, numbered, events_by_record, trucks))
+        for _ in range(SPARE_ROWS_UNDER.get(band, 0)):
+            numbered += 1
+            body.append([numbered])
     return TabData(
         heading="Hayes Employee Roster" if active_only else "Employee Records",
         header=header,
