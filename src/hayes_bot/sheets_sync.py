@@ -15,7 +15,7 @@ import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Protocol
 
@@ -25,7 +25,10 @@ from hayes_bot.workflow import IST
 Rows = list[list[object]]
 
 AUDIT_ROW_LIMIT = 5000
-COMMISSION_WEEKS = 12
+COMMISSION_WEEKS = 60
+# Week 1 of the shop's commission sheets starts on this Monday; every week
+# after it is numbered from here, matching the hand-made "Week N" tabs.
+FIRST_COMMISSION_WEEK = date(2026, 8, 10)
 NOTE = "Synced from the Hayes site. Edits made here are overwritten on the next sync."
 LOGO_URL = "https://www.hayesvip.shop/static/hayes-logo.png"
 
@@ -87,14 +90,21 @@ class TabData:
     colors: dict[str, list[ColorRule]] = field(default_factory=dict)
     bold: tuple[str, ...] = ()
     signature: tuple[str, ...] = ()
+    # A yellow week banner between the header and the data (commission sheets).
+    banner: str = ""
     # (column, value): rows whose cell in `column` is anything else get a pink wash.
     dim_unless: tuple[str, str] | None = None
+
+    @property
+    def first_body_row(self) -> int:
+        return FIRST_BODY_ROW + (3 if self.banner else 0)
 
     def to_rows(self) -> Rows:
         return [
             [Formula(f'=IMAGE("{LOGO_URL}", 1)')],
             [self.heading],
             self.header,
+            *([[], [self.banner], []] if self.banner else []),
             *self.body,
             *self.footer,
             [],
@@ -156,7 +166,8 @@ def build_requests(sheet_id: int, tab: TabData, *, existing_rules: int = 0) -> l
     """
     rows = tab.to_rows()
     columns = len(tab.header)
-    body_end = FIRST_BODY_ROW + len(tab.body)
+    first = tab.first_body_row
+    body_end = first + len(tab.body)
     footer_end = body_end + len(tab.footer)
     note_row = len(rows) - 1
 
@@ -232,10 +243,27 @@ def build_requests(sheet_id: int, tab: TabData, *, existing_rules: int = 0) -> l
             {"textFormat": {"italic": True, "fontSize": 9, "foregroundColor": _rgb("#7f7f7f")}},
         ),
     ]  # fmt: skip
+    if tab.banner:
+        spacer = {"backgroundColor": _HEADER_BLUE, "borders": _BORDERS}
+        for row in (FIRST_BODY_ROW, FIRST_BODY_ROW + 2):
+            requests.append(repeat(_grid(sheet_id, row, row + 1, 0, columns), spacer))
+        banner_row = FIRST_BODY_ROW + 1
+        requests.append(
+            repeat(
+                _grid(sheet_id, banner_row, banner_row + 1, 0, columns),
+                {
+                    "backgroundColor": _rgb("#ffff00"),
+                    "borders": _BORDERS,
+                    "textFormat": {"bold": True, "italic": True, "fontSize": 14},
+                    **centered,
+                },
+            )
+        )
+        requests.append(merge(_grid(sheet_id, banner_row, banner_row + 1, 0, columns)))
     if tab.body:
         requests.append(
             repeat(
-                _grid(sheet_id, FIRST_BODY_ROW, body_end, 0, columns),
+                _grid(sheet_id, first, body_end, 0, columns),
                 {"borders": _BORDERS, **centered},
             )
         )
@@ -251,7 +279,7 @@ def build_requests(sheet_id: int, tab: TabData, *, existing_rules: int = 0) -> l
             column = tab.header.index(name)
             requests.append(
                 repeat(
-                    _grid(sheet_id, FIRST_BODY_ROW, body_end, column, column + 1),
+                    _grid(sheet_id, first, body_end, column, column + 1),
                     {"textFormat": {"bold": True}},
                     "userEnteredFormat.textFormat.bold",
                 )
@@ -276,7 +304,16 @@ def build_requests(sheet_id: int, tab: TabData, *, existing_rules: int = 0) -> l
         (LOGO_ROW, HEADING_ROW, 110),
         (HEADING_ROW, HEADER_ROW, 38),
         (HEADER_ROW, FIRST_BODY_ROW, 34),
-        (FIRST_BODY_ROW, footer_end, 26),
+        *(
+            (
+                (FIRST_BODY_ROW, FIRST_BODY_ROW + 1, 14),
+                (FIRST_BODY_ROW + 1, FIRST_BODY_ROW + 2, 34),
+                (FIRST_BODY_ROW + 2, first, 14),
+            )
+            if tab.banner
+            else ()
+        ),
+        (first, footer_end, 26),
     ):
         if end > start:
             requests.append(
@@ -302,7 +339,7 @@ def build_requests(sheet_id: int, tab: TabData, *, existing_rules: int = 0) -> l
             if name not in tab.header:
                 continue
             column = tab.header.index(name)
-            grid = _grid(sheet_id, FIRST_BODY_ROW, body_end, column, column + 1)
+            grid = _grid(sheet_id, first, body_end, column, column + 1)
             for match, text, background, foreground in color_rules:
                 rules.append(
                     _rule(
@@ -323,7 +360,7 @@ def build_requests(sheet_id: int, tab: TabData, *, existing_rules: int = 0) -> l
             column = tab.header.index(name)
             rules.append(
                 _rule(
-                    _grid(sheet_id, FIRST_BODY_ROW, body_end, column, column + 1),
+                    _grid(sheet_id, first, body_end, column, column + 1),
                     {"type": "NOT_BLANK"},
                     {
                         "backgroundColor": _rgb(BLUE[0]),
@@ -339,14 +376,14 @@ def build_requests(sheet_id: int, tab: TabData, *, existing_rules: int = 0) -> l
             letter = _column_letter(tab.header.index(tab.dim_unless[0]))
             rules.append(
                 _rule(
-                    _grid(sheet_id, FIRST_BODY_ROW, body_end, 0, columns),
+                    _grid(sheet_id, first, body_end, 0, columns),
                     {
                         "type": "CUSTOM_FORMULA",
                         "values": [
                             {
                                 "userEnteredValue": (
-                                    f'=AND(${letter}{FIRST_BODY_ROW + 1}<>"",'
-                                    f'${letter}{FIRST_BODY_ROW + 1}<>"{tab.dim_unless[1]}")'
+                                    f'=AND(${letter}{first + 1}<>"",'
+                                    f'${letter}{first + 1}<>"{tab.dim_unless[1]}")'
                                 )
                             }
                         ],
@@ -625,15 +662,17 @@ def tow_tab(store: ReceiptStore) -> TabData:
 def commission_tabs(
     store: ReceiptStore, *, weeks: int = COMMISSION_WEEKS
 ) -> list[tuple[str, TabData]]:
-    """One (tab title, data) per recent week, newest first."""
+    """One (tab title, data) per week that has dues, oldest first, so the tabs
+    are created in week order."""
     header: list[object] = [
         "SL NO.", "NAME", "CID", "PHONE NO.", "POSITION", "AMOUNT", "FINE", "PAID/UNPAID",
         "DATE OF PAYMENT", "SIGNATURE",
     ]  # fmt: skip
     tabs: list[tuple[str, TabData]] = []
-    for period in store.list_periods(limit=weeks):
+    for period in reversed(store.list_periods(limit=weeks)):
         starts = datetime.strptime(period["starts_on"], "%Y-%m-%d")
         ends = datetime.strptime(period["ends_on"], "%Y-%m-%d")
+        week_number = (starts.date() - FIRST_COMMISSION_WEEK).days // 7 + 1
         body: Rows = []
         total = 0
         for row in store.list_commission_payments(period["id"]):
@@ -660,9 +699,10 @@ def commission_tabs(
         total_row: list[object] = ["", "", "", "", "", "TOTAL COLLECTED", _dollars(total)]
         tabs.append(
             (
-                f"Site Week {starts:%d-%m-%y}",
+                f"Site Week {week_number}",
                 TabData(
-                    heading=f"Commission Sheet: WEEK {starts:%d/%m/%y} to {ends:%d/%m/%y}",
+                    heading="Commission Sheet",
+                    banner=f"WEEK {starts:%d/%m/%y} to {ends:%d/%m/%y} (Week {week_number})",
                     header=header,
                     body=body,
                     footer=[[], total_row],

@@ -164,8 +164,9 @@ def test_commission_tab_mirrors_the_sheet_columns(store) -> None:
 
     ((title, tab),) = commission_tabs(store)
 
-    assert title == "Site Week 10-08-26"
-    assert tab.heading == "Commission Sheet: WEEK 10/08/26 to 16/08/26"
+    assert title == "Site Week 1"
+    assert tab.heading == "Commission Sheet"
+    assert tab.banner == "WEEK 10/08/26 to 16/08/26 (Week 1)"
     header = tab.header
     ann = next(r for r in tab.body if r[1] == "Ann")
     assert ann[header.index("PHONE NO.")] == "111-2222"
@@ -201,7 +202,7 @@ def test_sync_all_writes_each_configured_sheet_and_survives_a_failing_tab(store)
     assert {("R", "Site Roster"), ("R", "Site Employee History"), ("R", "Site Audit Log")} <= set(
         client.tabs
     )
-    assert ("C", "Site Week 10-08-26") in client.tabs
+    assert ("C", "Site Week 1") in client.tabs
     assert ("T", "Site Tow Trucks") not in client.tabs
     assert not result.ok and "Site Tow Trucks" in result.errors[0]
     assert all(t["tab"] != "Site Tow Trucks" for t in result.tabs)
@@ -353,3 +354,52 @@ def test_left_employees_get_a_pink_row_rule_only_on_the_all_records_tab(store) -
 
     assert formulas(roster_tab(store, active_only=True)) == []
     assert formulas(roster_tab(store, active_only=False)) == ['=AND($G4<>"",$G4<>"Active")']
+
+
+def test_every_week_gets_its_own_numbered_tab_oldest_first(store) -> None:
+    for starts, ends in (("2026-08-17", "2026-08-23"), ("2026-08-10", "2026-08-16")):
+        store.ensure_commission_payments_for_period(
+            store.create_period(starts, ends), amount_due_cents=1_500_000
+        )
+    store.ensure_commission_payments_for_period(
+        store.create_period("2026-10-12", "2026-10-18"), amount_due_cents=1_500_000
+    )
+
+    tabs = commission_tabs(store)
+
+    assert [title for title, _ in tabs] == ["Site Week 1", "Site Week 2", "Site Week 10"]
+    assert tabs[2][1].banner == "WEEK 12/10/26 to 18/10/26 (Week 10)"
+
+
+def test_commission_tab_has_the_blue_spacers_and_yellow_week_banner(store) -> None:
+    store.ensure_commission_payments_for_period(
+        store.create_period("2026-08-10", "2026-08-16"), amount_due_cents=1_500_000
+    )
+    ((_, tab),) = commission_tabs(store)
+
+    rows = tab.to_rows()
+    assert rows[2][1] == "NAME"
+    assert rows[3] == [] and rows[5] == []
+    assert rows[4] == ["WEEK 10/08/26 to 16/08/26 (Week 1)"]
+    assert rows[6][1] == tab.body[0][1]
+    assert tab.first_body_row == 6
+
+    requests = build_requests(7, tab)
+    props = next(r for r in requests if "updateSheetProperties" in r)["updateSheetProperties"]
+    assert props["properties"]["gridProperties"]["frozenRowCount"] == FIRST_BODY_ROW
+    yellow = [
+        r["repeatCell"]["range"]["startRowIndex"]
+        for r in requests
+        if "repeatCell" in r
+        and r["repeatCell"]["cell"].get("userEnteredFormat", {}).get("backgroundColor")
+        == {"red": 1.0, "green": 1.0, "blue": 0.0}
+    ]
+    assert yellow == [4]
+    merged_rows = [r["mergeCells"]["range"]["startRowIndex"] for r in requests if "mergeCells" in r]
+    assert merged_rows == [0, 1, 4]
+    colored = [
+        r["addConditionalFormatRule"]["rule"]["ranges"][0]["startRowIndex"]
+        for r in requests
+        if "addConditionalFormatRule" in r
+    ]
+    assert set(colored) == {6}
