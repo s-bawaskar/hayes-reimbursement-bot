@@ -17,3 +17,6 @@ build/
 *.egg-info/
 .idea/
 .vscode/settings.json
+# Service account keys and other local secrets
+secrets/
+*-key.json
