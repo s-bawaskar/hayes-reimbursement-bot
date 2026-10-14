@@ -519,3 +519,51 @@ def test_sarkaar_is_shown_as_manager_everywhere(store) -> None:
 
     assert _rank_label("Sarkaar") == "Manager"
     assert _rank_label("Boss") == "Boss" and _rank_label(None) == ""
+
+
+def test_warnings_need_a_reason_and_never_become_strikes(store) -> None:
+    rid = record_id(store, "1001")
+    with pytest.raises(ValueError, match="warning needs a reason"):
+        store.add_employee_event(rid, event_type="Warning", event_date="2026-09-01", actor_id="r")
+    for _ in range(4):
+        store.add_employee_event(
+            rid, event_type="Warning", event_date="2026-09-01", reason="late", actor_id="r"
+        )
+
+    overview = store.employee_overview(rid)
+    assert (overview["warnings"], overview["strikes"]) == (4, 0)
+
+
+def test_overview_tracks_stints_and_commission_fines(store) -> None:
+    rid = record_id(store, "1001")
+    store.add_employee_event(
+        rid, event_type="Left", event_date="2026-09-10", reason="busy IRL", actor_id="r"
+    )
+    store.add_employee_event(rid, event_type="Rejoined", event_date="2026-10-01", actor_id="r")
+    week = store.create_period("2026-09-14", "2026-09-20")
+    store.ensure_commission_payments_for_period(week, amount_due_cents=1_500_000)
+    due = next(d for d in store.list_commission_payments(week) if d["discord_id"] == "u-ann")
+    store.set_commission_fine(due["id"], True, actor_id="r")
+
+    overview = store.employee_overview(rid)
+
+    assert overview["times_joined"] == 2
+    assert overview["stints"][0]["end"] == "2026-09-10"
+    assert overview["stints"][0]["reason"] == "busy IRL"
+    assert overview["stints"][1]["end"] == ""
+    assert overview["total_fined_cents"] == 300_000
+    assert any(row[3] == "Commission Fine" for row in history_tab(store).body)
+
+
+def test_history_page_shows_summary_and_commission_fines(store, tmp_path) -> None:
+    rid = record_id(store, "1001")
+    week = store.create_period("2026-09-14", "2026-09-20")
+    store.ensure_commission_payments_for_period(week, amount_due_cents=1_500_000)
+    due = next(d for d in store.list_commission_payments(week) if d["discord_id"] == "u-ann")
+    store.set_commission_fine(due["id"], True, actor_id="r")
+    client = _app(tmp_path, store)
+    login(client, "admin-1")
+
+    page = client.get(f"/employees/{rid}/history").data.decode()
+
+    assert "Commission Fine" in page and "$3,000 fine" in page and "Warnings" in page

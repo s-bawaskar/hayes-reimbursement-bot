@@ -138,6 +138,7 @@ EMPLOYEE_EVENT_TYPES: tuple[str, ...] = (
     "Demoted",
     "Strike",
     "Strike Removed",
+    "Warning",
     "LOA Start",
     "LOA End",
     "Left",
@@ -1942,8 +1943,8 @@ class ReceiptStore:
             raise ValueError("Event date must be a valid date") from None
         reason = reason.strip()
         to_position = to_position.strip()
-        if event_type == "Strike" and not reason:
-            raise ValueError("A strike needs a reason")
+        if event_type in ("Strike", "Warning") and not reason:
+            raise ValueError(f"A {event_type.lower()} needs a reason")
         moves = event_type in ("Promoted", "Demoted")
         if moves and (not to_position or to_position not in PROFILE_ROLES):
             raise ValueError("Choose the position they moved to")
@@ -2042,6 +2043,54 @@ class ReceiptStore:
             """,
             params,
         ).fetchall()
+
+    def employee_overview(self, record_id: int) -> dict[str, object]:
+        """Everything the timeline page summarises for one person.
+
+        `stints` are the spells of employment: the first starts on the first
+        Joined event (or the record's join date), each Rejoined opens a new
+        one, and each Left closes the open one. `commission_items` are the
+        weeks they were fined or had their commission waived, taken straight
+        from the commission dues so the two pages can't disagree.
+        """
+        record = self.get_employee_record(record_id)
+        if record is None:
+            raise ValueError("Employee record not found")
+        events = self.list_employee_events(record_id)
+        stints: list[dict[str, str]] = []
+        for event in events:
+            kind, day = event["event_type"], event["event_date"]
+            if kind in ("Joined", "Rejoined") and (not stints or stints[-1]["end"]):
+                stints.append({"start": day, "end": "", "reason": ""})
+            elif kind == "Left":
+                if not stints:
+                    stints.append({"start": record["date_joined"] or "", "end": "", "reason": ""})
+                if not stints[-1]["end"]:
+                    stints[-1]["end"] = day
+                    stints[-1]["reason"] = event["reason"] or ""
+        if not stints and record["date_joined"]:
+            stints.append({"start": record["date_joined"], "end": "", "reason": ""})
+        commission_items: list[sqlite3.Row] = []
+        if (record["discord_id"] or "").strip():
+            commission_items = self._connection.execute(
+                """
+                SELECT commission_payments.*, periods.starts_on, periods.ends_on
+                FROM commission_payments
+                JOIN periods ON periods.id = commission_payments.period_id
+                WHERE commission_payments.discord_id = ?
+                  AND (commission_payments.fine_cents > 0 OR commission_payments.waived = 1)
+                ORDER BY periods.starts_on
+                """,
+                (record["discord_id"].strip(),),
+            ).fetchall()
+        return {
+            "strikes": self._strike_count(self._connection, record_id),
+            "warnings": sum(1 for e in events if e["event_type"] == "Warning"),
+            "stints": stints,
+            "times_joined": len(stints),
+            "total_fined_cents": sum(int(i["fine_cents"]) for i in commission_items),
+            "commission_items": commission_items,
+        }
 
     def strike_count(self, record_id: int) -> int:
         return self._strike_count(self._connection, record_id)

@@ -98,6 +98,8 @@ STRIKE_COLORS: list[ColorRule] = [
 ]
 EVENT_COLORS: list[ColorRule] = [
     ("eq", "Strike", *RED),
+    ("eq", "Commission Fine", *RED),
+    ("eq", "Warning", *YELLOW),
     ("eq", "Promoted", *GREEN),
     ("eq", "Joined", *GREEN),
     ("eq", "Rejoined", *GREEN),
@@ -789,20 +791,45 @@ def history_tab(store: ReceiptStore) -> TabData:
     header: list[object] = [
         "Date", "Name", "CID", "Event", "From", "To", "Reason", "Logged By", "Logged At",
     ]  # fmt: skip
-    body: Rows = [
-        [
-            format_date(e["event_date"]),
-            e["character_name"],
-            e["character_id"],
-            e["event_type"],
-            _rank_label(e["from_position"]),
-            _rank_label(e["to_position"]),
-            e["reason"] or "",
-            _name_for(store, e["created_by"]),
-            format_time(e["created_at"]),
-        ]
+    dated: list[tuple[str, list[object]]] = [
+        (
+            e["event_date"],
+            [
+                format_date(e["event_date"]),
+                e["character_name"],
+                e["character_id"],
+                e["event_type"],
+                _rank_label(e["from_position"]),
+                _rank_label(e["to_position"]),
+                e["reason"] or "",
+                _name_for(store, e["created_by"]),
+                format_time(e["created_at"]),
+            ],
+        )
         for e in store.list_employee_events()
     ]
+    # Commission fines come from the commission dues, same as the site's timeline.
+    for record in store.list_employee_records():
+        for item in store.employee_overview(record["id"])["commission_items"]:
+            if item["fine_cents"]:
+                dated.append(
+                    (
+                        item["starts_on"],
+                        [
+                            format_date(item["starts_on"]),
+                            record["character_name"],
+                            record["character_id"],
+                            "Commission Fine",
+                            "",
+                            "",
+                            f"${_dollars(item['fine_cents'])} fine, week of "
+                            f"{format_date(item['starts_on'])}",
+                            "Commissions",
+                            "",
+                        ],
+                    )
+                )
+    body: Rows = [row for _, row in sorted(dated, key=lambda pair: pair[0])]
     return TabData(
         heading="Employee History",
         header=header,

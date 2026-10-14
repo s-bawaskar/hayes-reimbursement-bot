@@ -1676,6 +1676,7 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
         record = store.get_employee_record(record_id)
         if record is None:
             return ("Employee record not found.", 404)
+        overview = store.employee_overview(record_id)
         events = [
             {
                 "id": event["id"],
@@ -1685,14 +1686,49 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
                 "to_position": event["to_position"] or "",
                 "reason": event["reason"] or "",
                 "by": _display_name_for(event["created_by"]),
+                "auto": False,
             }
-            for event in reversed(store.list_employee_events(record_id))
+            for event in store.list_employee_events(record_id)
         ]
+        # Commission fines/waives come from the commission page, read-only here.
+        for item in overview["commission_items"]:
+            week = f"week of {item['starts_on']}"
+            if item["fine_cents"]:
+                events.append(
+                    {
+                        "id": None,
+                        "type": "Commission Fine",
+                        "date": item["starts_on"],
+                        "from_position": "",
+                        "to_position": "",
+                        "reason": f"${item['fine_cents'] / 100:,.0f} fine, {week}",
+                        "by": "Commissions",
+                        "auto": True,
+                    }
+                )
+            if item["waived"]:
+                reason = " - ".join(
+                    part for part in (item["waive_reason"], item["waive_note"]) if part
+                )
+                events.append(
+                    {
+                        "id": None,
+                        "type": "Commission Waived",
+                        "date": item["starts_on"],
+                        "from_position": "",
+                        "to_position": "",
+                        "reason": f"{week}" + (f": {reason}" if reason else ""),
+                        "by": _display_name_for(item["waived_by"]) if item["waived_by"] else "",
+                        "auto": True,
+                    }
+                )
+        events.sort(key=lambda e: (e["date"], e["id"] or 0), reverse=True)
         return render_template(
             "employee_history.html",
             record=record,
             events=events,
-            strikes=store.strike_count(record_id),
+            overview=overview,
+            strikes=overview["strikes"],
             max_strikes=MAX_STRIKES,
             event_types=EMPLOYEE_EVENT_TYPES,
             positions=[p for p in PROFILE_ROLES if p],
