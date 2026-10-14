@@ -810,7 +810,6 @@ def history_tab(store: ReceiptStore) -> TabData:
         colors={"Event": EVENT_COLORS},
         signature=("Logged By",),
         frame=True,
-        heavy=("Name", "CID"),
     )
 
 
@@ -842,10 +841,8 @@ def tow_tab(store: ReceiptStore) -> TabData:
         header=header,
         body=body,
         colors={"PAID": PAID_COLORS, "TRUCK NAME": TRUCK_COLORS},
-        bold=("POSITION",),
         signature=("ASSIGNED BY",),
         frame=True,
-        heavy=("SL NO.", "NAME", "CID"),
     )
 
 
@@ -906,11 +903,9 @@ def commission_tabs(
                     body=body,
                     footer=[total_row],
                     colors={"PAID/UNPAID": COMMISSION_PAID_COLORS},
-                    bold=("SL NO.", "POSITION", "AMOUNT"),
                     signature=("SIGNATURE",),
                     frame=True,
                     box=True,
-                    heavy=("SL NO.", "NAME", "CID"),
                     spare_rows=5,
                     dropdowns={"PAID/UNPAID": ["PAID", "UNPAID", "WAIVE OFF"]},
                 ),

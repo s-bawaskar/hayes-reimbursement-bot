@@ -469,8 +469,8 @@ def test_old_values_are_wiped_before_a_tab_is_rewritten(store) -> None:
 def test_roster_and_tow_tabs_share_the_framed_look(store) -> None:
     for tab in (tow_tab(store), roster_tab(store, active_only=True)):
         assert tab.frame and not tab.box
-    # The tow tab sets serial/name/CID in Arial Black; the roster is all Comfortaa.
-    assert tow_tab(store).heavy[1:] == ("NAME", "CID")
+    # Every framed tab, commission weeks included, is all Comfortaa.
+    assert tow_tab(store).heavy == () and tow_tab(store).bold == ()
     assert roster_tab(store, active_only=True).heavy == ()
 
 
