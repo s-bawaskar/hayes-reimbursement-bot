@@ -591,6 +591,32 @@ def _apply_form_submission_dm_columns(connection: sqlite3.Connection) -> None:
     connection.execute("ALTER TABLE form_submissions ADD COLUMN dm_at TEXT")
 
 
+_EMPLOYEE_EVENTS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS employee_events (
+    id INTEGER PRIMARY KEY,
+    employee_record_id INTEGER NOT NULL REFERENCES employee_records(id),
+    event_type TEXT NOT NULL,
+    event_date TEXT NOT NULL,
+    from_position TEXT,
+    to_position TEXT,
+    reason TEXT,
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_employee_events_record ON employee_events(employee_record_id)
+"""
+
+
+def _apply_employee_events_table(connection: sqlite3.Connection) -> None:
+    """Add the dated history behind an employee record: promotions, strikes,
+    LOA, leaving and rejoining. `employee_records` only holds the current
+    state (one status, one join date), so this is what answers "when was
+    X promoted" or "how many strikes do they have".
+    """
+    _execute_script_in_transaction(connection, _EMPLOYEE_EVENTS_SCHEMA)
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "baseline schema", _apply_baseline_schema),
     Migration(2, "decouple ticket from channel_id", _apply_ticket_decoupling),
@@ -645,6 +671,11 @@ MIGRATIONS: tuple[Migration, ...] = (
         18,
         "add dm_status/dm_detail/dm_at to form_submissions for applicant DMs",
         _apply_form_submission_dm_columns,
+    ),
+    Migration(
+        19,
+        "add employee_events for promotions, strikes, LOA and other dated history",
+        _apply_employee_events_table,
     ),
 )
 

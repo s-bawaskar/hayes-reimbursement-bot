@@ -128,6 +128,23 @@ EMPLOYEE_STATUSES: tuple[str, ...] = ("Active", "Left", "Resigned", "Fired", "Te
 # so the web layer displays "--" for Active rows regardless of this value.
 NOC_STATUSES: tuple[str, ...] = ("Pending", "On Hold", "Cleared")
 
+# The dated events that make up an employee's history. Promoted/Demoted also
+# move the record's current position; Strike/Strike Removed drive the strike
+# count; the rest are informational.
+EMPLOYEE_EVENT_TYPES: tuple[str, ...] = (
+    "Joined",
+    "Promoted",
+    "Demoted",
+    "Strike",
+    "Strike Removed",
+    "LOA Start",
+    "LOA End",
+    "Left",
+    "Rejoined",
+    "Note",
+)
+MAX_STRIKES = 3
+
 # The Google Forms whose responses are stored in form_submissions.
 FORM_TYPES: tuple[str, ...] = ("application", "resignation", "contract", "agreement")
 
@@ -439,6 +456,12 @@ class ReceiptStore:
                 details=details,
                 created_at=now,
             )
+
+    def list_periods(self, *, limit: int) -> list[sqlite3.Row]:
+        """The most recent weeks, newest first."""
+        return self._connection.execute(
+            "SELECT * FROM periods ORDER BY starts_on DESC LIMIT ?", (limit,)
+        ).fetchall()
 
     def create_period(self, starts_on: str, ends_on: str) -> int:
         with self._transaction() as connection:
@@ -1875,6 +1898,9 @@ class ReceiptStore:
             ).fetchone()
             if row is None:
                 raise ValueError("Employee record not found")
+            connection.execute(
+                "DELETE FROM employee_events WHERE employee_record_id = ?", (record_id,)
+            )
             connection.execute("DELETE FROM employee_records WHERE id = ?", (record_id,))
             self._audit(
                 connection,
@@ -1889,6 +1915,146 @@ class ReceiptStore:
                 },
                 created_at=now,
             )
+
+    def add_employee_event(
+        self,
+        record_id: int,
+        *,
+        event_type: str,
+        event_date: str,
+        reason: str = "",
+        to_position: str = "",
+        actor_id: str,
+    ) -> int:
+        """Log a dated event on an employee's history.
+
+        Promoted/Demoted record the old and new position and move the record's
+        current `position` to match. A strike needs a reason, and nobody goes
+        past `MAX_STRIKES`.
+        """
+        if event_type not in EMPLOYEE_EVENT_TYPES:
+            raise ValueError(f"Unknown event type: {event_type!r}")
+        try:
+            datetime.strptime(event_date, "%Y-%m-%d")
+        except ValueError:
+            raise ValueError("Event date must be a valid date") from None
+        reason = reason.strip()
+        to_position = to_position.strip()
+        if event_type == "Strike" and not reason:
+            raise ValueError("A strike needs a reason")
+        moves = event_type in ("Promoted", "Demoted")
+        if moves and (not to_position or to_position not in PROFILE_ROLES):
+            raise ValueError("Choose the position they moved to")
+        now = datetime.now().astimezone().isoformat()
+        with self._transaction() as connection:
+            record = connection.execute(
+                "SELECT * FROM employee_records WHERE id = ?", (record_id,)
+            ).fetchone()
+            if record is None:
+                raise ValueError("Employee record not found")
+            from_position = record["position"] or ""
+            if event_type == "Strike" and self._strike_count(connection, record_id) >= MAX_STRIKES:
+                raise ValueError(f"Already at {MAX_STRIKES} strikes")
+            if moves:
+                connection.execute(
+                    "UPDATE employee_records SET position = ?, updated_by = ?, updated_at = ? "
+                    "WHERE id = ?",
+                    (to_position, actor_id, now, record_id),
+                )
+            cursor = connection.execute(
+                """
+                INSERT INTO employee_events (
+                    employee_record_id, event_type, event_date, from_position,
+                    to_position, reason, created_by, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    record_id,
+                    event_type,
+                    event_date,
+                    from_position if moves else None,
+                    to_position if moves else None,
+                    reason or None,
+                    actor_id,
+                    now,
+                ),
+            )
+            event_id = int(cursor.lastrowid)
+            self._audit(
+                connection,
+                event_type="employee_event_added",
+                actor_id=actor_id,
+                receipt_id=None,
+                period_id=None,
+                details={
+                    "employee_event_id": event_id,
+                    "employee_record_id": record_id,
+                    "character_name": record["character_name"],
+                    "type": event_type,
+                    "event_date": event_date,
+                    "reason": reason,
+                    "from_position": from_position if moves else "",
+                    "to_position": to_position if moves else "",
+                },
+                created_at=now,
+            )
+            return event_id
+
+    def delete_employee_event(self, event_id: int, *, actor_id: str) -> None:
+        now = datetime.now().astimezone().isoformat()
+        with self._transaction() as connection:
+            row = connection.execute(
+                "SELECT * FROM employee_events WHERE id = ?", (event_id,)
+            ).fetchone()
+            if row is None:
+                raise ValueError("Event not found")
+            connection.execute("DELETE FROM employee_events WHERE id = ?", (event_id,))
+            self._audit(
+                connection,
+                event_type="employee_event_deleted",
+                actor_id=actor_id,
+                receipt_id=None,
+                period_id=None,
+                details={
+                    "employee_event_id": event_id,
+                    "employee_record_id": row["employee_record_id"],
+                    "type": row["event_type"],
+                    "event_date": row["event_date"],
+                    "reason": row["reason"] or "",
+                },
+                created_at=now,
+            )
+
+    def list_employee_events(self, record_id: int | None = None) -> list[sqlite3.Row]:
+        """Events oldest-first, each with its person's name and CID attached."""
+        where = "WHERE employee_events.employee_record_id = ?" if record_id is not None else ""
+        params = (record_id,) if record_id is not None else ()
+        return self._connection.execute(
+            f"""
+            SELECT employee_events.*, employee_records.character_name,
+                   employee_records.character_id
+            FROM employee_events
+            JOIN employee_records ON employee_records.id = employee_events.employee_record_id
+            {where}
+            ORDER BY employee_events.event_date, employee_events.id
+            """,
+            params,
+        ).fetchall()
+
+    def strike_count(self, record_id: int) -> int:
+        return self._strike_count(self._connection, record_id)
+
+    @staticmethod
+    def _strike_count(connection: sqlite3.Connection, record_id: int) -> int:
+        row = connection.execute(
+            """
+            SELECT COALESCE(SUM(CASE event_type WHEN 'Strike' THEN 1
+                                                WHEN 'Strike Removed' THEN -1 ELSE 0 END), 0) AS n
+            FROM employee_events WHERE employee_record_id = ?
+            """,
+            (record_id,),
+        ).fetchone()
+        return max(0, int(row["n"]))
 
     def create_form_submission(
         self,
