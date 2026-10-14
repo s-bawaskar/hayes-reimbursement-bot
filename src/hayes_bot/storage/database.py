@@ -1950,9 +1950,14 @@ class ReceiptStore:
         event_date: str,
         reason: str = "",
         to_position: str = "",
+        leave_status: str = "Left",
         actor_id: str,
     ) -> int:
         """Log a dated event on an employee's history.
+
+        Left marks the record as gone (`leave_status` says how: Left, Resigned,
+        Fired or Terminated), stamps its leave date and puts the NOC back to
+        Pending; Rejoined makes them Active again and clears the leave date.
 
         Promoted/Demoted record the old and new position and move the record's
         current `position` to match. A strike needs a reason, and nobody goes
@@ -1968,6 +1973,8 @@ class ReceiptStore:
         to_position = to_position.strip()
         if event_type in ("Strike", "Warning") and not reason:
             raise ValueError(f"A {event_type.lower()} needs a reason")
+        if event_type == "Left" and leave_status not in EMPLOYEE_STATUSES[1:]:
+            raise ValueError("Choose how they left")
         moves = event_type in ("Promoted", "Demoted")
         if moves and (not to_position or to_position not in PROFILE_ROLES):
             raise ValueError("Choose the position they moved to")
@@ -1979,6 +1986,24 @@ class ReceiptStore:
             if record is None:
                 raise ValueError("Employee record not found")
             from_position = record["position"] or ""
+            if event_type == "Left" and record["status"] != "Active":
+                raise ValueError("They have already left")
+            if event_type == "Rejoined" and record["status"] == "Active":
+                raise ValueError("They are already active")
+            if event_type == "Left":
+                connection.execute(
+                    "UPDATE employee_records SET status = ?, date_left = ?, "
+                    "noc_status = 'Pending', noc_cleared = 0, updated_by = ?, updated_at = ? "
+                    "WHERE id = ?",
+                    (leave_status, event_date, actor_id, now, record_id),
+                )
+            elif event_type == "Rejoined":
+                connection.execute(
+                    "UPDATE employee_records SET status = 'Active', date_left = NULL, "
+                    "noc_status = 'Pending', noc_cleared = 0, updated_by = ?, updated_at = ? "
+                    "WHERE id = ?",
+                    (actor_id, now, record_id),
+                )
             if event_type == "Strike" and self._strike_count(connection, record_id) >= MAX_STRIKES:
                 raise ValueError(f"Already at {MAX_STRIKES} strikes")
             if moves:
@@ -2021,6 +2046,7 @@ class ReceiptStore:
                     "reason": reason,
                     "from_position": from_position if moves else "",
                     "to_position": to_position if moves else "",
+                    "leave_status": leave_status if event_type == "Left" else "",
                 },
                 created_at=now,
             )

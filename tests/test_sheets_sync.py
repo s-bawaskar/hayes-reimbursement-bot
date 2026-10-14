@@ -609,3 +609,23 @@ def test_commission_starts_the_week_someone_joined(store) -> None:
     assert "Newbie" in names(joined_week)
     # Ann and Root owe for week 1; Newbie does not.
     assert store.unpaid_commission_for_week("2026-08-10")[0] == 2
+
+
+def test_left_and_rejoined_update_the_record_status(store) -> None:
+    rid = record_id(store, "1001")
+    with pytest.raises(ValueError, match="already active"):
+        store.add_employee_event(rid, event_type="Rejoined", event_date="2026-09-01", actor_id="r")
+
+    store.add_employee_event(
+        rid, event_type="Left", event_date="2026-09-10", leave_status="Resigned", actor_id="r"
+    )
+    left = store.get_employee_record(rid)
+    assert (left["status"], left["date_left"], left["noc_status"]) == (
+        "Resigned", "2026-09-10", "Pending",
+    )
+    with pytest.raises(ValueError, match="already left"):
+        store.add_employee_event(rid, event_type="Left", event_date="2026-09-11", actor_id="r")
+
+    store.add_employee_event(rid, event_type="Rejoined", event_date="2026-10-01", actor_id="r")
+    back = store.get_employee_record(rid)
+    assert (back["status"], back["date_left"]) == ("Active", None)

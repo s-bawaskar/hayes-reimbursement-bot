@@ -50,6 +50,12 @@
       </select>
     </div>
     <div>
+      <label class="{{ label }}" for="leave_status">How they left (Left only)</label>
+      <select id="leave_status" name="leave_status" class="mt-1 {{ field }}">
+        {% for choice in leave_statuses %}<option value="{{ choice }}">{{ choice }}</option>{% endfor %}
+      </select>
+    </div>
+    <div>
       <label class="{{ label }}" for="reason">Reason / note</label>
       <input id="reason" type="text" name="reason" maxlength="300" class="mt-1 {{ field }}">
     </div>
@@ -57,7 +63,7 @@
       <button type="submit" class="rounded-md bg-steel-600 px-4 py-2 text-sm font-semibold text-paper-raised shadow-sm transition-colors hover:bg-steel-700">Add</button>
     </div>
   </form>
-  <p class="mt-3 text-xs text-ink-muted dark:text-night-muted">Promoted/Demoted also change their current position. Strikes and warnings need a reason; three strikes is the limit and warnings never turn into strikes. Commission fines show up here by themselves.</p>
+  <p class="mt-3 text-xs text-ink-muted dark:text-night-muted">Promoted/Demoted change their current position; Left marks them as gone (NOC goes to Pending) and Rejoined makes them Active again. Strikes and warnings need a reason; three strikes is the limit and warnings never turn into strikes. Commission fines show up here by themselves.</p>
 </section>
 
 {% if overview['stints'] %}

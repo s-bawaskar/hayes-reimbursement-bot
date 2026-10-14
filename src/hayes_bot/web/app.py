@@ -1731,6 +1731,7 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
             strikes=overview["strikes"],
             max_strikes=MAX_STRIKES,
             event_types=EMPLOYEE_EVENT_TYPES,
+            leave_statuses=EMPLOYEE_STATUSES[1:],
             positions=[p for p in PROFILE_ROLES if p],
             today=datetime.now().astimezone(IST).date().isoformat(),
         )
@@ -1748,6 +1749,7 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
                 event_date=request.form.get("event_date", ""),
                 reason=request.form.get("reason", ""),
                 to_position=request.form.get("to_position", ""),
+                leave_status=request.form.get("leave_status", "Left"),
                 actor_id=user.discord_id,
             )
         except ValueError as error:
