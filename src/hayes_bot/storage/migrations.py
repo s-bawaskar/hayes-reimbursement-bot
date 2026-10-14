@@ -13,6 +13,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 
+from hayes_bot.names import proper_name
+
 _BASELINE_SCHEMA = """
 CREATE TABLE IF NOT EXISTS periods (
     id INTEGER PRIMARY KEY,
@@ -617,6 +619,26 @@ def _apply_employee_events_table(connection: sqlite3.Connection) -> None:
     _execute_script_in_transaction(connection, _EMPLOYEE_EVENTS_SCHEMA)
 
 
+def _apply_proper_case_names(connection: sqlite3.Connection) -> None:
+    """Rewrite stored names that were typed in capitals (or all lowercase) into
+    'First Last' form, matching what the write paths now do."""
+    for table, key, column in (
+        ("profiles", "discord_id", "ingame_name"),
+        ("employee_records", "id", "character_name"),
+        ("form_submissions", "id", "character_name"),
+    ):
+        rows = connection.execute(
+            f"SELECT {key} AS key, {column} AS name FROM {table}"  # noqa: S608
+        ).fetchall()
+        for row in rows:
+            fixed = proper_name(row["name"] or "")
+            if fixed != row["name"]:
+                connection.execute(
+                    f"UPDATE {table} SET {column} = ? WHERE {key} = ?",  # noqa: S608
+                    (fixed, row["key"]),
+                )
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     Migration(1, "baseline schema", _apply_baseline_schema),
     Migration(2, "decouple ticket from channel_id", _apply_ticket_decoupling),
@@ -677,6 +699,7 @@ MIGRATIONS: tuple[Migration, ...] = (
         "add employee_events for promotions, strikes, LOA and other dated history",
         _apply_employee_events_table,
     ),
+    Migration(20, "put stored names in First Last form", _apply_proper_case_names),
 )
 
 
