@@ -59,6 +59,11 @@ PAID_COLORS: list[ColorRule] = [
     ("eq", "UNPAID", *RED),
     ("eq", "WAIVE OFF", *YELLOW),
 ]
+# The hand-made commission sheet shows PAID as a dark green chip.
+COMMISSION_PAID_COLORS: list[ColorRule] = [
+    ("eq", "PAID", "#0b8043", "#ffffff"),
+    ("eq", "WAIVE OFF", *YELLOW),
+]
 STATUS_COLORS: list[ColorRule] = [
     ("eq", "Active", *GREEN),
     ("eq", "Left", *YELLOW),
@@ -94,22 +99,44 @@ class TabData:
     banner: str = ""
     # (column, value): rows whose cell in `column` is anything else get a pink wash.
     dim_unless: tuple[str, str] | None = None
+    # The commission look: blue frame around a black-bordered table, spare empty
+    # rows, an empty box underneath, and dropdowns (column -> choices).
+    frame: bool = False
+    spare_rows: int = 0
+    dropdowns: dict[str, list[str]] = field(default_factory=dict)
+
+    @property
+    def top(self) -> int:
+        return 1 if self.frame else 0
+
+    @property
+    def left(self) -> int:
+        return 1 if self.frame else 0
+
+    @property
+    def total_columns(self) -> int:
+        return len(self.header) + 2 * self.left
 
     @property
     def first_body_row(self) -> int:
-        return FIRST_BODY_ROW + (3 if self.banner else 0)
+        return self.top + FIRST_BODY_ROW + (3 if self.banner else 0)
 
     def to_rows(self) -> Rows:
-        return [
+        spare: Rows = [[len(self.body) + 1] if i == 0 else [] for i in range(self.spare_rows)]
+        table: Rows = [
             [Formula(f'=IMAGE("{LOGO_URL}", 1)')],
             [self.heading],
             self.header,
             *([[], [self.banner], []] if self.banner else []),
             *self.body,
+            *spare,
             *self.footer,
-            [],
-            [NOTE],
         ]
+        if not self.frame:
+            return [*table, [], [NOTE]]
+        # Margin column on the left, blue margin row above and below, then a gap
+        # and the empty box, then the note.
+        return [[], *([""] + row for row in table), [], [], [], [], [NOTE]]
 
 
 class SheetsClient(Protocol):
@@ -126,6 +153,8 @@ _HEADER_BLUE = _rgb("#4a86e8")
 _GRID_GREY = _rgb("#b7b7b7")
 _BORDER = {"style": "SOLID", "color": _GRID_GREY}
 _BORDERS = {side: _BORDER for side in ("top", "bottom", "left", "right")}
+_BLACK_BORDER = {"style": "SOLID", "color": _rgb("#000000")}
+_BLACK_BORDERS = {side: _BLACK_BORDER for side in ("top", "bottom", "left", "right")}
 
 
 def _column_width(tab: TabData, column: int) -> int:
@@ -166,10 +195,18 @@ def build_requests(sheet_id: int, tab: TabData, *, existing_rules: int = 0) -> l
     """
     rows = tab.to_rows()
     columns = len(tab.header)
+    top, left = tab.top, tab.left
+    right = left + columns
+    logo_row, heading_row, header_row = top, top + 1, top + 2
+    head_end = top + FIRST_BODY_ROW
     first = tab.first_body_row
-    body_end = first + len(tab.body)
+    body_end = first + len(tab.body) + tab.spare_rows
     footer_end = body_end + len(tab.footer)
     note_row = len(rows) - 1
+    borders = _BLACK_BORDERS if tab.frame else _BORDERS
+
+    def span(start: int, end: int) -> dict:
+        return _grid(sheet_id, start, end, left, right)
 
     def repeat(grid: dict, cell_format: dict, fields: str = "userEnteredFormat") -> dict:
         return {
@@ -186,6 +223,7 @@ def build_requests(sheet_id: int, tab: TabData, *, existing_rules: int = 0) -> l
     centered = {"horizontalAlignment": "CENTER", "verticalAlignment": "MIDDLE"}
     requests: list[dict] = [
         {"unmergeCells": {"range": {"sheetId": sheet_id}}},
+        {"setDataValidation": {"range": {"sheetId": sheet_id}}},
         *[{"deleteConditionalFormatRule": {"sheetId": sheet_id, "index": 0}}] * existing_rules,
         {
             "updateSheetProperties": {
@@ -193,8 +231,8 @@ def build_requests(sheet_id: int, tab: TabData, *, existing_rules: int = 0) -> l
                     "sheetId": sheet_id,
                     "gridProperties": {
                         "rowCount": len(rows),
-                        "columnCount": columns,
-                        "frozenRowCount": FIRST_BODY_ROW,
+                        "columnCount": tab.total_columns,
+                        "frozenRowCount": head_end,
                         "hideGridlines": True,
                     },
                 },
@@ -213,79 +251,131 @@ def build_requests(sheet_id: int, tab: TabData, *, existing_rules: int = 0) -> l
                 "fields": "userEnteredValue",
             }
         },
+    ]  # fmt: skip
+    if tab.frame:
+        # Blue all round; the table is painted white on top of it below.
+        requests.append(
+            repeat(
+                _grid(sheet_id, 0, footer_end + 1, 0, tab.total_columns),
+                {"backgroundColor": _HEADER_BLUE},
+            )
+        )
+    requests += [
         repeat(
-            _grid(sheet_id, LOGO_ROW, HEADING_ROW, 0, columns),
-            {"backgroundColor": _rgb("#ffffff"), "borders": _BORDERS, **centered},
+            span(logo_row, heading_row),
+            {"backgroundColor": _rgb("#ffffff"), "borders": borders, **centered},
         ),
         repeat(
-            _grid(sheet_id, HEADING_ROW, HEADER_ROW, 0, columns),
+            span(heading_row, header_row),
             {
                 "backgroundColor": _HEADER_BLUE,
-                "borders": _BORDERS,
+                "borders": borders,
                 "textFormat": {"bold": True, "fontSize": 14, "fontFamily": "Georgia"},
                 **centered,
             },
         ),
         repeat(
-            _grid(sheet_id, HEADER_ROW, FIRST_BODY_ROW, 0, columns),
+            span(header_row, head_end),
             {
                 "backgroundColor": _HEADER_BLUE,
-                "borders": _BORDERS,
+                "borders": borders,
                 "textFormat": {"bold": True, "fontSize": 10},
                 "wrapStrategy": "WRAP",
                 **centered,
             },
         ),
-        merge(_grid(sheet_id, LOGO_ROW, HEADING_ROW, 0, columns)),
-        merge(_grid(sheet_id, HEADING_ROW, HEADER_ROW, 0, columns)),
+        merge(span(logo_row, heading_row)),
+        merge(span(heading_row, header_row)),
         repeat(
             _grid(sheet_id, note_row, note_row + 1, 0, 1),
             {"textFormat": {"italic": True, "fontSize": 9, "foregroundColor": _rgb("#7f7f7f")}},
         ),
     ]  # fmt: skip
     if tab.banner:
-        spacer = {"backgroundColor": _HEADER_BLUE, "borders": _BORDERS}
-        for row in (FIRST_BODY_ROW, FIRST_BODY_ROW + 2):
-            requests.append(repeat(_grid(sheet_id, row, row + 1, 0, columns), spacer))
-        banner_row = FIRST_BODY_ROW + 1
+        spacer = {"backgroundColor": _HEADER_BLUE, "borders": borders}
+        for row in (head_end, head_end + 2):
+            requests.append(repeat(span(row, row + 1), spacer))
+        banner_row = head_end + 1
         requests.append(
             repeat(
-                _grid(sheet_id, banner_row, banner_row + 1, 0, columns),
+                span(banner_row, banner_row + 1),
                 {
                     "backgroundColor": _rgb("#ffff00"),
-                    "borders": _BORDERS,
+                    "borders": borders,
                     "textFormat": {"bold": True, "italic": True, "fontSize": 14},
                     **centered,
                 },
             )
         )
-        requests.append(merge(_grid(sheet_id, banner_row, banner_row + 1, 0, columns)))
-    if tab.body:
-        requests.append(
-            repeat(
-                _grid(sheet_id, first, body_end, 0, columns),
-                {"borders": _BORDERS, **centered},
-            )
-        )
+        requests.append(merge(span(banner_row, banner_row + 1)))
+    if tab.body or tab.spare_rows:
+        body_format: dict = {"borders": borders, **centered}
+        if tab.frame:
+            body_format |= {
+                "backgroundColor": _rgb("#ffffff"),
+                "textFormat": {"fontFamily": "Comfortaa", "fontSize": 9},
+            }
+        requests.append(repeat(span(first, body_end), body_format))
     if tab.footer:
-        requests.append(
-            repeat(
-                _grid(sheet_id, body_end, footer_end, 0, columns),
-                {"textFormat": {"bold": True}, **centered},
-            )
-        )
+        footer_format: dict = {"textFormat": {"bold": True}, **centered}
+        if tab.frame:
+            footer_format |= {"backgroundColor": _rgb("#ffffff"), "borders": borders}
+        requests.append(repeat(span(body_end, footer_end), footer_format))
     for name in tab.bold:
-        if name in tab.header and tab.body:
-            column = tab.header.index(name)
-            requests.append(
-                repeat(
-                    _grid(sheet_id, first, body_end, column, column + 1),
-                    {"textFormat": {"bold": True}},
-                    "userEnteredFormat.textFormat.bold",
+        if name in tab.header and (tab.body or tab.spare_rows):
+            column = left + tab.header.index(name)
+            grid = _grid(sheet_id, first, body_end, column, column + 1)
+            if tab.frame:
+                bold = {"bold": True, "fontFamily": "Arial", "fontSize": 10}
+                requests.append(repeat(grid, {"textFormat": bold}, "userEnteredFormat.textFormat"))
+            else:
+                requests.append(
+                    repeat(
+                        grid,
+                        {"textFormat": {"bold": True}},
+                        "userEnteredFormat.textFormat.bold",
+                    )
                 )
+    if tab.frame:
+        outline = {"style": "SOLID_MEDIUM", "color": _rgb("#000000")}
+        box_row = footer_end + 2
+        box = _grid(sheet_id, box_row, box_row + 1, right - 2, right)
+        requests += [
+            {
+                "updateBorders": {
+                    "range": span(logo_row, footer_end),
+                    **{side: outline for side in ("top", "bottom", "left", "right")},
+                }
+            },
+            merge(box),
+            {
+                "updateBorders": {
+                    "range": box,
+                    **{side: outline for side in ("top", "bottom", "left", "right")},
+                }
+            },
+        ]
+    for name, choices in tab.dropdowns.items():
+        if name in tab.header:
+            column = left + tab.header.index(name)
+            requests.append(
+                {
+                    "setDataValidation": {
+                        "range": _grid(sheet_id, first, body_end, column, column + 1),
+                        "rule": {
+                            "condition": {
+                                "type": "ONE_OF_LIST",
+                                "values": [{"userEnteredValue": choice} for choice in choices],
+                            },
+                            "showCustomUi": True,
+                            "strict": False,
+                        },
+                    }
+                }
             )
 
-    for column in range(columns):
+    for column in range(tab.total_columns):
+        margin = tab.frame and column in (0, tab.total_columns - 1)
         requests.append(
             {
                 "updateDimensionProperties": {
@@ -295,26 +385,34 @@ def build_requests(sheet_id: int, tab: TabData, *, existing_rules: int = 0) -> l
                         "startIndex": column,
                         "endIndex": column + 1,
                     },
-                    "properties": {"pixelSize": _column_width(tab, column)},
+                    "properties": {
+                        "pixelSize": 18 if margin else _column_width(tab, column - left)
+                    },
                     "fields": "pixelSize",
                 }
             }
         )
-    for start, end, height in (
-        (LOGO_ROW, HEADING_ROW, 110),
-        (HEADING_ROW, HEADER_ROW, 38),
-        (HEADER_ROW, FIRST_BODY_ROW, 34),
+    row_heights = [
+        (logo_row, heading_row, 110),
+        (heading_row, header_row, 38),
+        (header_row, head_end, 34),
         *(
             (
-                (FIRST_BODY_ROW, FIRST_BODY_ROW + 1, 14),
-                (FIRST_BODY_ROW + 1, FIRST_BODY_ROW + 2, 34),
-                (FIRST_BODY_ROW + 2, first, 14),
+                (head_end, head_end + 1, 14),
+                (head_end + 1, head_end + 2, 34),
+                (head_end + 2, first, 14),
             )
             if tab.banner
             else ()
         ),
         (first, footer_end, 26),
-    ):
+        *(
+            ((0, 1, 18), (footer_end, footer_end + 1, 18), (footer_end + 2, footer_end + 3, 46))
+            if tab.frame
+            else ()
+        ),
+    ]
+    for start, end, height in row_heights:
         if end > start:
             requests.append(
                 {
@@ -334,12 +432,13 @@ def build_requests(sheet_id: int, tab: TabData, *, existing_rules: int = 0) -> l
     # Conditional colouring. Earlier rules win, so the specific columns go first
     # and the whole-row wash for people who've left goes last.
     if tab.body:
+        body_rows = first, first + len(tab.body) + tab.spare_rows
         rules: list[dict] = []
         for name, color_rules in tab.colors.items():
             if name not in tab.header:
                 continue
-            column = tab.header.index(name)
-            grid = _grid(sheet_id, first, body_end, column, column + 1)
+            column = left + tab.header.index(name)
+            grid = _grid(sheet_id, *body_rows, column, column + 1)
             for match, text, background, foreground in color_rules:
                 rules.append(
                     _rule(
@@ -357,10 +456,10 @@ def build_requests(sheet_id: int, tab: TabData, *, existing_rules: int = 0) -> l
         for name in tab.signature:
             if name not in tab.header:
                 continue
-            column = tab.header.index(name)
+            column = left + tab.header.index(name)
             rules.append(
                 _rule(
-                    _grid(sheet_id, first, body_end, column, column + 1),
+                    _grid(sheet_id, *body_rows, column, column + 1),
                     {"type": "NOT_BLANK"},
                     {
                         "backgroundColor": _rgb(BLUE[0]),
@@ -373,10 +472,10 @@ def build_requests(sheet_id: int, tab: TabData, *, existing_rules: int = 0) -> l
                 )
             )
         if tab.dim_unless and tab.dim_unless[0] in tab.header:
-            letter = _column_letter(tab.header.index(tab.dim_unless[0]))
+            letter = _column_letter(left + tab.header.index(tab.dim_unless[0]))
             rules.append(
                 _rule(
-                    _grid(sheet_id, first, body_end, 0, columns),
+                    span(*body_rows),
                     {
                         "type": "CUSTOM_FORMULA",
                         "values": [
@@ -460,9 +559,10 @@ class GspreadClient:
         book = self._book(spreadsheet_id)
         known = self._sheets[spreadsheet_id]
         if title not in known:
-            columns = len(tab.header)
             sheet = self._with_retry(
-                lambda: book.add_worksheet(title, rows=len(tab.to_rows()), cols=max(columns, 2))
+                lambda: book.add_worksheet(
+                    title, rows=len(tab.to_rows()), cols=max(tab.total_columns, 2)
+                )
             )
             known[title] = (sheet.id, 0)
         sheet_id, existing_rules = known[title]
@@ -665,7 +765,7 @@ def commission_tabs(
     """One (tab title, data) per week from week 1 that has dues, oldest first, so the tabs
     are created in week order."""
     header: list[object] = [
-        "SL NO.", "NAME", "CID", "PHONE NO.", "POSITION", "AMOUNT", "FINE", "PAID/UNPAID",
+        "SL NO.", "NAME", "CID", "PHONE NO.", "POSITION", "AMOUNT", "PAID/UNPAID",
         "DATE OF PAYMENT", "SIGNATURE",
     ]  # fmt: skip
     tabs: list[tuple[str, TabData]] = []
@@ -678,12 +778,14 @@ def commission_tabs(
         body: Rows = []
         total = 0
         for row in store.list_commission_payments(period["id"]):
+            # Like the hand-made sheet: the fine is part of the amount, and an
+            # unpaid row is left blank for someone to pick PAID from the dropdown.
+            amount = _dollars(row["amount_due_cents"] + (row["fine_cents"] or 0))
             if row["waived"]:
                 status = "WAIVE OFF"
             else:
-                status = "PAID" if row["paid"] else "UNPAID"
-                if row["paid"]:
-                    total += row["amount_due_cents"] + (row["fine_cents"] or 0)
+                status = "PAID" if row["paid"] else ""
+                total += amount
             body.append(
                 [
                     len(body) + 1,
@@ -691,10 +793,9 @@ def commission_tabs(
                     row["cid"],
                     _phone_for(store, row["discord_id"]),
                     row["role"] or "",
-                    _dollars(row["amount_due_cents"]),
-                    _dollars(row["fine_cents"] or 0),
+                    amount,
                     status,
-                    format_date(row["paid_at"]) if row["paid"] else "--",
+                    format_date(row["paid_at"]) if row["paid"] else "",
                     _name_for(store, row["marked_by"]) if row["paid"] else "",
                 ]
             )
@@ -702,7 +803,7 @@ def commission_tabs(
             # Nobody owed anything (only the auto-paid $0 managers), so this week
             # was never really collected on the site; the hand-made tab has it.
             continue
-        total_row: list[object] = ["", "", "", "", "", "TOTAL COLLECTED", _dollars(total)]
+        total_row: list[object] = ["", "", "", "", "", total]
         tabs.append(
             (
                 f"Site Week {week_number}",
@@ -711,10 +812,13 @@ def commission_tabs(
                     banner=f"WEEK {starts:%d/%m/%y} to {ends:%d/%m/%y} (Week {week_number})",
                     header=header,
                     body=body,
-                    footer=[[], total_row],
-                    colors={"PAID/UNPAID": PAID_COLORS},
-                    bold=("POSITION",),
+                    footer=[total_row],
+                    colors={"PAID/UNPAID": COMMISSION_PAID_COLORS},
+                    bold=("SL NO.", "POSITION", "AMOUNT"),
                     signature=("SIGNATURE",),
+                    frame=True,
+                    spare_rows=5,
+                    dropdowns={"PAID/UNPAID": ["PAID", "UNPAID", "WAIVE OFF"]},
                 ),
             )
         )

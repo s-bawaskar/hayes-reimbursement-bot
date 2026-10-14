@@ -173,7 +173,14 @@ def test_commission_tab_mirrors_the_sheet_columns(store) -> None:
     assert ann[header.index("AMOUNT")] == 15000
     assert ann[header.index("PAID/UNPAID")] == "PAID"
     assert ann[header.index("SIGNATURE")] == "Root"
-    assert tab.footer[-1][-1] == 15000
+    # The total is every amount on the sheet (like the hand-made one), unlabelled.
+    assert tab.footer == [["", "", "", "", "", sum(r[5] for r in tab.body)]]
+    assert "FINE" not in header
+    assert tab.frame and tab.spare_rows == 5
+    unpaid = next(r for r in tab.body if r[1] != "Ann")
+    assert (
+        unpaid[header.index("PAID/UNPAID")] == "" and unpaid[header.index("DATE OF PAYMENT")] == ""
+    )
 
 
 def test_tow_tab_lists_assignments(store) -> None:
@@ -380,15 +387,17 @@ def test_commission_tab_has_the_blue_spacers_and_yellow_week_banner(store) -> No
     ((_, tab),) = commission_tabs(store)
 
     rows = tab.to_rows()
-    assert rows[2][1] == "NAME"
-    assert rows[3] == [] and rows[5] == []
-    assert rows[4] == ["WEEK 10/08/26 to 16/08/26 (Week 1)"]
-    assert rows[6][1] == tab.body[0][1]
-    assert tab.first_body_row == 6
+    # Blue margin row on top and a margin column on the left frame the table.
+    assert rows[0] == [] and rows[3][2] == "NAME"
+    assert rows[4] == [""] and rows[6] == [""]
+    assert rows[5] == ["", "WEEK 10/08/26 to 16/08/26 (Week 1)"]
+    assert rows[7][2] == tab.body[0][1]
+    assert tab.first_body_row == 7
 
     requests = build_requests(7, tab)
     props = next(r for r in requests if "updateSheetProperties" in r)["updateSheetProperties"]
-    assert props["properties"]["gridProperties"]["frozenRowCount"] == FIRST_BODY_ROW
+    assert props["properties"]["gridProperties"]["frozenRowCount"] == FIRST_BODY_ROW + 1
+    assert props["properties"]["gridProperties"]["columnCount"] == len(tab.header) + 2
     yellow = [
         r["repeatCell"]["range"]["startRowIndex"]
         for r in requests
@@ -396,15 +405,21 @@ def test_commission_tab_has_the_blue_spacers_and_yellow_week_banner(store) -> No
         and r["repeatCell"]["cell"].get("userEnteredFormat", {}).get("backgroundColor")
         == {"red": 1.0, "green": 1.0, "blue": 0.0}
     ]
-    assert yellow == [4]
+    assert yellow == [5]
     merged_rows = [r["mergeCells"]["range"]["startRowIndex"] for r in requests if "mergeCells" in r]
-    assert merged_rows == [0, 1, 4]
+    # logo, heading, week banner, then the empty box under the table
+    assert merged_rows[:3] == [1, 2, 5] and len(merged_rows) == 4
+    dropdown = next(
+        r["setDataValidation"] for r in requests if "rule" in r.get("setDataValidation", {})
+    )
+    assert dropdown["range"]["startRowIndex"] == 7
+    assert dropdown["range"]["endRowIndex"] == 7 + len(tab.body) + 5
     colored = [
         r["addConditionalFormatRule"]["rule"]["ranges"][0]["startRowIndex"]
         for r in requests
         if "addConditionalFormatRule" in r
     ]
-    assert set(colored) == {6}
+    assert set(colored) == {7}
 
 
 def test_weeks_before_week_one_or_with_no_dues_get_no_tab(store) -> None:
