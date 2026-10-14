@@ -4,15 +4,18 @@ import pytest
 
 from hayes_bot.config import Settings
 from hayes_bot.sheets_sync import (
+    FIRST_BODY_ROW,
     NOTE,
     SheetsConfig,
+    TabData,
+    build_requests,
     commission_tabs,
     extract_sheet_id,
     format_date,
-    history_rows,
-    roster_rows,
+    history_tab,
+    roster_tab,
     sync_all,
-    tow_rows,
+    tow_tab,
 )
 from hayes_bot.storage import ReceiptStore
 from hayes_bot.web.app import create_app
@@ -24,10 +27,10 @@ class FakeClient:
         self.tabs: dict[tuple[str, str], list] = {}
         self.fail_on = fail_on
 
-    def write_tab(self, spreadsheet_id: str, title: str, rows: list) -> None:
+    def write_tab(self, spreadsheet_id: str, title: str, tab: TabData) -> None:
         if title == self.fail_on:
             raise RuntimeError("boom")
-        self.tabs[(spreadsheet_id, title)] = rows
+        self.tabs[(spreadsheet_id, title)] = tab
 
 
 @pytest.fixture
@@ -90,9 +93,8 @@ def test_promotion_moves_position_and_shows_on_the_roster(store) -> None:
     )  # fmt: skip
 
     assert store.get_employee_record(rid)["position"] == "Lead Mechanic"
-    rows = roster_rows(store, active_only=True)
-    header, ann = rows[1], rows[2]
-    assert rows[0] == [NOTE]
+    tab = roster_tab(store, active_only=True)
+    header, ann = tab.header, tab.body[0]
     assert ann[header.index("Rank")] == "Lead Mechanic"
     assert ann[header.index("Last Promotion Date")] == "14/09/2026"
     assert ann[header.index("Joining Date")] == "10/08/2026"
@@ -115,7 +117,8 @@ def test_strikes_count_cap_and_need_a_reason(store) -> None:
     )
 
     assert store.strike_count(rid) == 2
-    header, ann = roster_rows(store, active_only=True)[1:3]
+    tab = roster_tab(store, active_only=True)
+    header, ann = tab.header, tab.body[0]
     assert ann[header.index("Strikes")] == "2/3"
 
 
@@ -147,10 +150,10 @@ def test_history_rows_list_every_event_with_who_logged_it(store) -> None:
         rid, event_type="Strike", event_date="2026-09-01", reason="late", actor_id="u-root"
     )
 
-    rows = history_rows(store)
+    row = history_tab(store).body[0]
 
-    assert rows[2][:4] == ["01/09/2026", "Ann", "1001", "Strike"]
-    assert rows[2][6] == "late" and rows[2][7] == "Root"
+    assert row[:4] == ["01/09/2026", "Ann", "1001", "Strike"]
+    assert row[6] == "late" and row[7] == "Root"
 
 
 def test_commission_tab_mirrors_the_sheet_columns(store) -> None:
@@ -159,17 +162,17 @@ def test_commission_tab_mirrors_the_sheet_columns(store) -> None:
     due = next(r for r in store.list_commission_payments(period) if r["discord_id"] == "u-ann")
     store.set_commission_paid(due["id"], True, actor_id="u-root")
 
-    (title, rows), = commission_tabs(store)
+    ((title, tab),) = commission_tabs(store)
 
     assert title == "Site Week 10-08-26"
-    assert rows[1] == ["WEEK 10/08/26 to 16/08/26"]
-    header = rows[2]
-    ann = next(r for r in rows[3:] if r and r[1] == "Ann")
+    assert tab.heading == "Commission Sheet: WEEK 10/08/26 to 16/08/26"
+    header = tab.header
+    ann = next(r for r in tab.body if r[1] == "Ann")
     assert ann[header.index("PHONE NO.")] == "111-2222"
     assert ann[header.index("AMOUNT")] == 15000
     assert ann[header.index("PAID/UNPAID")] == "PAID"
     assert ann[header.index("SIGNATURE")] == "Root"
-    assert rows[-1][-1] == 15000
+    assert tab.footer[-1][-1] == 15000
 
 
 def test_tow_tab_lists_assignments(store) -> None:
@@ -178,10 +181,10 @@ def test_tow_tab_lists_assignments(store) -> None:
         truck_model="MLT Flatbed Tow Truck", truck_number="29GVN369", actor_id="u-root",
     )  # fmt: skip
 
-    rows = tow_rows(store)
+    row = tow_tab(store).body[0]
 
-    assert rows[2][1:3] == ["Ann", "1001"]
-    assert rows[2][5:11] == [
+    assert row[1:3] == ["Ann", "1001"]
+    assert row[5:11] == [
         "10000$", "PAID", "MLT Flatbed Tow Truck", "20/08/2026", "29GVN369", "Root",
     ]  # fmt: skip
 
@@ -270,3 +273,83 @@ def test_sheets_page_is_root_only_and_says_when_unconfigured(store, tmp_path) ->
     assert "Not set up on the server" in client.get("/sheets").data.decode()
     response = client.post("/sheets/sync", follow_redirects=True)
     assert "isn&#39;t set up" in response.data.decode()
+
+
+def _kinds(requests):
+    return [next(iter(r)) for r in requests]
+
+
+def test_tab_rows_put_the_logo_first_and_the_sync_note_last(store) -> None:
+    rows = tow_tab(store).to_rows()
+
+    assert rows[0][0].startswith("=IMAGE(") and "hayes-logo.png" in rows[0][0]
+    assert rows[1] == ["Tow Truck Sheet"]
+    assert rows[2][1] == "NAME"
+    assert rows[-1] == [NOTE]
+
+
+def test_build_requests_formats_the_tab_like_the_shops_sheets(store) -> None:
+    store.create_tow_truck(
+        discord_id="u-ann", deposit_cents=1_000_000, paid=True, date_assigned="2026-08-20",
+        truck_model="MLT Flatbed Tow Truck", truck_number="29GVN369", actor_id="u-root",
+    )  # fmt: skip
+    tab = tow_tab(store)
+
+    requests = build_requests(42, tab, existing_rules=2)
+    kinds = _kinds(requests)
+
+    # Old rules are removed, merges reset, and the header band + freeze are applied.
+    assert kinds.count("deleteConditionalFormatRule") == 2
+    assert kinds[0] == "unmergeCells"
+    props = next(r for r in requests if "updateSheetProperties" in r)["updateSheetProperties"]
+    assert props["properties"]["gridProperties"]["frozenRowCount"] == FIRST_BODY_ROW
+    assert props["properties"]["gridProperties"]["rowCount"] == len(tab.to_rows())
+    merges = [r["mergeCells"]["range"] for r in requests if "mergeCells" in r]
+    assert [(m["startRowIndex"], m["endColumnIndex"]) for m in merges] == [(0, 11), (1, 11)]
+    # Every column gets a width so nothing is cut off like before.
+    widths = [r for r in requests if "updateDimensionProperties" in r]
+    assert (
+        sum(w["updateDimensionProperties"]["range"]["dimension"] == "COLUMNS" for w in widths) == 11
+    )
+    # The data is written as text, so "10000$" is never parsed as money.
+    cells = next(r for r in requests if "updateCells" in r)["updateCells"]["rows"]
+    assert cells[FIRST_BODY_ROW]["values"][5] == {"userEnteredValue": {"stringValue": "10000$"}}
+    assert cells[0]["values"][0]["userEnteredValue"]["formulaValue"].startswith("=IMAGE(")
+    # Colour rules: flatbed trucks blue, PAID green, UNPAID red, signature chip.
+    rules = [
+        r["addConditionalFormatRule"]["rule"] for r in requests if "addConditionalFormatRule" in r
+    ]
+    conditions = [
+        (r["booleanRule"]["condition"]["type"], r["booleanRule"]["condition"].get("values"))
+        for r in rules
+    ]
+    assert ("TEXT_CONTAINS", [{"userEnteredValue": "Flatbed"}]) in conditions
+    assert ("TEXT_EQ", [{"userEnteredValue": "UNPAID"}]) in conditions
+    assert ("NOT_BLANK", None) in conditions
+
+
+def test_names_that_look_like_formulas_stay_text(store) -> None:
+    tab = TabData(heading="h", header=["A"], body=[["=HYPERLINK(1)"], [5]])
+
+    cells = next(r for r in build_requests(1, tab) if "updateCells" in r)["updateCells"]["rows"]
+
+    assert cells[FIRST_BODY_ROW]["values"][0] == {
+        "userEnteredValue": {"stringValue": "=HYPERLINK(1)"}
+    }
+    assert cells[FIRST_BODY_ROW + 1]["values"][0] == {"userEnteredValue": {"numberValue": 5}}
+
+
+def test_left_employees_get_a_pink_row_rule_only_on_the_all_records_tab(store) -> None:
+    def formulas(tab):
+        return [
+            r["addConditionalFormatRule"]["rule"]["booleanRule"]["condition"]["values"][0][
+                "userEnteredValue"
+            ]
+            for r in build_requests(1, tab)
+            if "addConditionalFormatRule" in r
+            and r["addConditionalFormatRule"]["rule"]["booleanRule"]["condition"]["type"]
+            == "CUSTOM_FORMULA"
+        ]
+
+    assert formulas(roster_tab(store, active_only=True)) == []
+    assert formulas(roster_tab(store, active_only=False)) == ['=AND($G4<>"",$G4<>"Active")']

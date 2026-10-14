@@ -2,8 +2,9 @@
 
 The site database stays the source of truth. Each sync rewrites tabs that the
 site owns (all named "Site ...") inside the existing spreadsheets, so the
-hand-built tabs and their formatting are never touched. Row builders are plain
-functions of the store, so they're testable without any Google connection; the
+hand-built tabs are never touched. Row builders are plain functions of the
+store that return a `TabData` (heading, header, body, colour rules), so they
+and the formatting requests are testable without any Google connection; the
 only thing that talks to Google is `GspreadClient`.
 """
 
@@ -11,6 +12,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -25,14 +27,363 @@ Rows = list[list[object]]
 AUDIT_ROW_LIMIT = 5000
 COMMISSION_WEEKS = 12
 NOTE = "Synced from the Hayes site. Edits made here are overwritten on the next sync."
+LOGO_URL = "https://www.hayesvip.shop/static/hayes-logo.png"
+
+# Layout of every tab: a logo banner, a title band, the column headers, then data.
+LOGO_ROW, HEADING_ROW, HEADER_ROW, FIRST_BODY_ROW = 0, 1, 2, 3
+
+
+class Formula(str):
+    """A cell the sheet should evaluate. Only the logo uses it; every other
+    value is written as plain text so a name starting with "=" stays a name."""
+
+
+# (how to match, text, background, text colour) -- shades the shop's sheets use.
+ColorRule = tuple[str, str, str, str]
+GREEN = ("#d9ead3", "#38761d")
+RED = ("#f4cccc", "#990000")
+YELLOW = ("#fff2cc", "#7f6000")
+ORANGE = ("#fce5cd", "#b45f06")
+BLUE = ("#cfe2f3", "#1155cc")
+
+TRUCK_COLORS: list[ColorRule] = [
+    ("contains", "Flatbed", *BLUE),
+    ("contains", "Custom", *ORANGE),
+    ("contains", "Slam", *GREEN),
+]
+PAID_COLORS: list[ColorRule] = [
+    ("eq", "PAID", *GREEN),
+    ("eq", "UNPAID", *RED),
+    ("eq", "WAIVE OFF", *YELLOW),
+]
+STATUS_COLORS: list[ColorRule] = [
+    ("eq", "Active", *GREEN),
+    ("eq", "Left", *YELLOW),
+    ("eq", "Resigned", *YELLOW),
+    ("eq", "Fired", *RED),
+    ("eq", "Terminated", *RED),
+]
+STRIKE_COLORS: list[ColorRule] = [
+    ("eq", "1/3", *YELLOW),
+    ("eq", "2/3", *ORANGE),
+    ("eq", "3/3", *RED),
+]
+EVENT_COLORS: list[ColorRule] = [
+    ("eq", "Strike", *RED),
+    ("eq", "Promoted", *GREEN),
+    ("eq", "Joined", *GREEN),
+    ("eq", "Rejoined", *GREEN),
+    ("eq", "Demoted", *ORANGE),
+    ("eq", "Left", *YELLOW),
+]
+
+
+@dataclass
+class TabData:
+    heading: str
+    header: list[object]
+    body: Rows
+    footer: Rows = field(default_factory=list)
+    colors: dict[str, list[ColorRule]] = field(default_factory=dict)
+    bold: tuple[str, ...] = ()
+    signature: tuple[str, ...] = ()
+    # (column, value): rows whose cell in `column` is anything else get a pink wash.
+    dim_unless: tuple[str, str] | None = None
+
+    def to_rows(self) -> Rows:
+        return [
+            [Formula(f'=IMAGE("{LOGO_URL}", 1)')],
+            [self.heading],
+            self.header,
+            *self.body,
+            *self.footer,
+            [],
+            [NOTE],
+        ]
 
 
 class SheetsClient(Protocol):
-    def write_tab(self, spreadsheet_id: str, title: str, rows: Rows) -> None: ...
+    def write_tab(self, spreadsheet_id: str, title: str, tab: TabData) -> None: ...
+
+
+def _rgb(hex_color: str) -> dict[str, float]:
+    value = hex_color.lstrip("#")
+    red, green, blue = (int(value[i : i + 2], 16) / 255 for i in (0, 2, 4))
+    return {"red": red, "green": green, "blue": blue}
+
+
+_HEADER_BLUE = _rgb("#4a86e8")
+_GRID_GREY = _rgb("#b7b7b7")
+_BORDER = {"style": "SOLID", "color": _GRID_GREY}
+_BORDERS = {side: _BORDER for side in ("top", "bottom", "left", "right")}
+
+
+def _column_width(tab: TabData, column: int) -> int:
+    longest = len(str(tab.header[column]))
+    for row in tab.body:
+        if column < len(row):
+            longest = max(longest, len(str(row[column])))
+    return min(max(longest * 8 + 28, 90), 380)
+
+
+def _cell_value(value: object) -> dict[str, object]:
+    if isinstance(value, Formula):
+        return {"userEnteredValue": {"formulaValue": str(value)}}
+    if isinstance(value, bool):
+        return {"userEnteredValue": {"boolValue": value}}
+    if isinstance(value, int | float):
+        return {"userEnteredValue": {"numberValue": value}}
+    if value is None or value == "":
+        return {}
+    return {"userEnteredValue": {"stringValue": str(value)}}
+
+
+def _grid(sheet_id: int, start_row: int, end_row: int, start_col: int, end_col: int) -> dict:
+    return {
+        "sheetId": sheet_id,
+        "startRowIndex": start_row,
+        "endRowIndex": end_row,
+        "startColumnIndex": start_col,
+        "endColumnIndex": end_col,
+    }
+
+
+def build_requests(sheet_id: int, tab: TabData, *, existing_rules: int = 0) -> list[dict]:
+    """Every Sheets API request that turns an existing tab into `tab`.
+
+    Resets all values, formatting, merges and conditional rules first, so each
+    sync fully replaces the last one, whatever its size.
+    """
+    rows = tab.to_rows()
+    columns = len(tab.header)
+    body_end = FIRST_BODY_ROW + len(tab.body)
+    footer_end = body_end + len(tab.footer)
+    note_row = len(rows) - 1
+
+    def repeat(grid: dict, cell_format: dict, fields: str = "userEnteredFormat") -> dict:
+        return {
+            "repeatCell": {
+                "range": grid,
+                "cell": {"userEnteredFormat": cell_format},
+                "fields": fields,
+            }
+        }
+
+    def merge(grid: dict) -> dict:
+        return {"mergeCells": {"range": grid, "mergeType": "MERGE_ALL"}}
+
+    centered = {"horizontalAlignment": "CENTER", "verticalAlignment": "MIDDLE"}
+    requests: list[dict] = [
+        {"unmergeCells": {"range": {"sheetId": sheet_id}}},
+        *[{"deleteConditionalFormatRule": {"sheetId": sheet_id, "index": 0}}] * existing_rules,
+        {
+            "updateSheetProperties": {
+                "properties": {
+                    "sheetId": sheet_id,
+                    "gridProperties": {
+                        "rowCount": len(rows),
+                        "columnCount": columns,
+                        "frozenRowCount": FIRST_BODY_ROW,
+                        "hideGridlines": True,
+                    },
+                },
+                "fields": "gridProperties(rowCount,columnCount,frozenRowCount,hideGridlines)",
+            }
+        },
+        # Wipe formatting everywhere, then write the values (text, so "1/3" or
+        # "10000$" are never reinterpreted as a date or a currency).
+        {"repeatCell": {"range": {"sheetId": sheet_id}, "cell": {}, "fields": "userEnteredFormat"}},
+        {
+            "updateCells": {
+                "start": {"sheetId": sheet_id, "rowIndex": 0, "columnIndex": 0},
+                "rows": [
+                    {"values": [_cell_value(value) for value in row]} for row in rows
+                ],
+                "fields": "userEnteredValue",
+            }
+        },
+        repeat(
+            _grid(sheet_id, LOGO_ROW, HEADING_ROW, 0, columns),
+            {"backgroundColor": _rgb("#ffffff"), "borders": _BORDERS, **centered},
+        ),
+        repeat(
+            _grid(sheet_id, HEADING_ROW, HEADER_ROW, 0, columns),
+            {
+                "backgroundColor": _HEADER_BLUE,
+                "borders": _BORDERS,
+                "textFormat": {"bold": True, "fontSize": 14, "fontFamily": "Georgia"},
+                **centered,
+            },
+        ),
+        repeat(
+            _grid(sheet_id, HEADER_ROW, FIRST_BODY_ROW, 0, columns),
+            {
+                "backgroundColor": _HEADER_BLUE,
+                "borders": _BORDERS,
+                "textFormat": {"bold": True, "fontSize": 10},
+                "wrapStrategy": "WRAP",
+                **centered,
+            },
+        ),
+        merge(_grid(sheet_id, LOGO_ROW, HEADING_ROW, 0, columns)),
+        merge(_grid(sheet_id, HEADING_ROW, HEADER_ROW, 0, columns)),
+        repeat(
+            _grid(sheet_id, note_row, note_row + 1, 0, 1),
+            {"textFormat": {"italic": True, "fontSize": 9, "foregroundColor": _rgb("#7f7f7f")}},
+        ),
+    ]  # fmt: skip
+    if tab.body:
+        requests.append(
+            repeat(
+                _grid(sheet_id, FIRST_BODY_ROW, body_end, 0, columns),
+                {"borders": _BORDERS, **centered},
+            )
+        )
+    if tab.footer:
+        requests.append(
+            repeat(
+                _grid(sheet_id, body_end, footer_end, 0, columns),
+                {"textFormat": {"bold": True}, **centered},
+            )
+        )
+    for name in tab.bold:
+        if name in tab.header and tab.body:
+            column = tab.header.index(name)
+            requests.append(
+                repeat(
+                    _grid(sheet_id, FIRST_BODY_ROW, body_end, column, column + 1),
+                    {"textFormat": {"bold": True}},
+                    "userEnteredFormat.textFormat.bold",
+                )
+            )
+
+    for column in range(columns):
+        requests.append(
+            {
+                "updateDimensionProperties": {
+                    "range": {
+                        "sheetId": sheet_id,
+                        "dimension": "COLUMNS",
+                        "startIndex": column,
+                        "endIndex": column + 1,
+                    },
+                    "properties": {"pixelSize": _column_width(tab, column)},
+                    "fields": "pixelSize",
+                }
+            }
+        )
+    for start, end, height in (
+        (LOGO_ROW, HEADING_ROW, 110),
+        (HEADING_ROW, HEADER_ROW, 38),
+        (HEADER_ROW, FIRST_BODY_ROW, 34),
+        (FIRST_BODY_ROW, footer_end, 26),
+    ):
+        if end > start:
+            requests.append(
+                {
+                    "updateDimensionProperties": {
+                        "range": {
+                            "sheetId": sheet_id,
+                            "dimension": "ROWS",
+                            "startIndex": start,
+                            "endIndex": end,
+                        },
+                        "properties": {"pixelSize": height},
+                        "fields": "pixelSize",
+                    }
+                }
+            )
+
+    # Conditional colouring. Earlier rules win, so the specific columns go first
+    # and the whole-row wash for people who've left goes last.
+    if tab.body:
+        rules: list[dict] = []
+        for name, color_rules in tab.colors.items():
+            if name not in tab.header:
+                continue
+            column = tab.header.index(name)
+            grid = _grid(sheet_id, FIRST_BODY_ROW, body_end, column, column + 1)
+            for match, text, background, foreground in color_rules:
+                rules.append(
+                    _rule(
+                        grid,
+                        {
+                            "type": "TEXT_EQ" if match == "eq" else "TEXT_CONTAINS",
+                            "values": [{"userEnteredValue": text}],
+                        },
+                        {
+                            "backgroundColor": _rgb(background),
+                            "textFormat": {"foregroundColor": _rgb(foreground), "bold": True},
+                        },
+                    )
+                )
+        for name in tab.signature:
+            if name not in tab.header:
+                continue
+            column = tab.header.index(name)
+            rules.append(
+                _rule(
+                    _grid(sheet_id, FIRST_BODY_ROW, body_end, column, column + 1),
+                    {"type": "NOT_BLANK"},
+                    {
+                        "backgroundColor": _rgb(BLUE[0]),
+                        "textFormat": {
+                            "foregroundColor": _rgb(BLUE[1]),
+                            "bold": True,
+                            "italic": True,
+                        },
+                    },
+                )
+            )
+        if tab.dim_unless and tab.dim_unless[0] in tab.header:
+            letter = _column_letter(tab.header.index(tab.dim_unless[0]))
+            rules.append(
+                _rule(
+                    _grid(sheet_id, FIRST_BODY_ROW, body_end, 0, columns),
+                    {
+                        "type": "CUSTOM_FORMULA",
+                        "values": [
+                            {
+                                "userEnteredValue": (
+                                    f'=AND(${letter}{FIRST_BODY_ROW + 1}<>"",'
+                                    f'${letter}{FIRST_BODY_ROW + 1}<>"{tab.dim_unless[1]}")'
+                                )
+                            }
+                        ],
+                    },
+                    {"backgroundColor": _rgb("#f4cccc")},
+                )
+            )
+        requests += [
+            {"addConditionalFormatRule": {"rule": rule, "index": index}}
+            for index, rule in enumerate(rules)
+        ]
+    return requests
+
+
+def _rule(grid: dict, condition: dict, cell_format: dict) -> dict:
+    return {
+        "ranges": [grid],
+        "booleanRule": {"condition": condition, "format": cell_format},
+    }
+
+
+def _column_letter(index: int) -> str:
+    letters = ""
+    index += 1
+    while index:
+        index, remainder = divmod(index - 1, 26)
+        letters = chr(65 + remainder) + letters
+    return letters
 
 
 class GspreadClient:
     """Writes tabs through a Google service account (needs the `gspread` package)."""
+
+    # Google allows about 60 write requests a minute per user; one request per
+    # tab keeps a full sync well under that, and a 429 just waits and retries.
+    RETRY_WAIT_SECONDS = 30
+    RETRIES = 3
 
     def __init__(self, service_account_file: str) -> None:
         import gspread
@@ -40,21 +391,46 @@ class GspreadClient:
         self._gspread = gspread
         self._client = gspread.service_account(filename=service_account_file)
         self._books: dict[str, object] = {}
+        self._sheets: dict[str, dict[str, tuple[int, int]]] = {}
 
-    def write_tab(self, spreadsheet_id: str, title: str, rows: Rows) -> None:
+    def _book(self, spreadsheet_id: str) -> object:
         book = self._books.get(spreadsheet_id)
         if book is None:
             book = self._client.open_by_key(spreadsheet_id)
             self._books[spreadsheet_id] = book
-        width = max((len(row) for row in rows), default=1)
-        try:
-            sheet = book.worksheet(title)
-        except self._gspread.WorksheetNotFound:
-            sheet = book.add_worksheet(title, rows=max(len(rows) + 10, 50), cols=max(width, 8))
-        sheet.clear()
-        if sheet.row_count < len(rows) or sheet.col_count < width:
-            sheet.resize(rows=max(sheet.row_count, len(rows)), cols=max(sheet.col_count, width))
-        sheet.update(values=rows, range_name="A1", value_input_option="RAW")
+            metadata = book.fetch_sheet_metadata()
+            self._sheets[spreadsheet_id] = {
+                sheet["properties"]["title"]: (
+                    sheet["properties"]["sheetId"],
+                    len(sheet.get("conditionalFormats", [])),
+                )
+                for sheet in metadata["sheets"]
+            }
+        return book
+
+    def _with_retry(self, action: Callable[[], object]) -> object:
+        for attempt in range(self.RETRIES):
+            try:
+                return action()
+            except self._gspread.exceptions.APIError as error:
+                rate_limited = getattr(error.response, "status_code", 0) == 429
+                if not rate_limited or attempt == self.RETRIES - 1:
+                    raise
+                time.sleep(self.RETRY_WAIT_SECONDS)
+        raise AssertionError("unreachable")
+
+    def write_tab(self, spreadsheet_id: str, title: str, tab: TabData) -> None:
+        book = self._book(spreadsheet_id)
+        known = self._sheets[spreadsheet_id]
+        if title not in known:
+            columns = len(tab.header)
+            sheet = self._with_retry(
+                lambda: book.add_worksheet(title, rows=len(tab.to_rows()), cols=max(columns, 2))
+            )
+            known[title] = (sheet.id, 0)
+        sheet_id, existing_rules = known[title]
+        requests = build_requests(sheet_id, tab, existing_rules=existing_rules)
+        self._with_retry(lambda: book.batch_update({"requests": requests}))
 
 
 def extract_sheet_id(value: str) -> str:
@@ -132,16 +508,12 @@ def _phone_for(store: ReceiptStore, discord_id: str) -> str:
     return (record["phone_number"] or "") if record is not None else ""
 
 
-def _with_note(header: list[object], body: Rows) -> Rows:
-    return [[NOTE], header, *body]
-
-
 def _latest(events: list, event_type: str) -> str:
     dates = [e["event_date"] for e in events if e["event_type"] == event_type]
     return format_date(max(dates)) if dates else ""
 
 
-def roster_rows(store: ReceiptStore, *, active_only: bool) -> Rows:
+def roster_tab(store: ReceiptStore, *, active_only: bool) -> TabData:
     """One row per employee record: the roster sheet's columns plus history."""
     events_by_record: dict[int, list] = {}
     for event in store.list_employee_events():
@@ -180,10 +552,17 @@ def roster_rows(store: ReceiptStore, *, active_only: bool) -> Rows:
                 "" if record["status"] == "Active" else record["noc_status"],
             ]
         )
-    return _with_note(header, body)
+    return TabData(
+        heading="Hayes Employee Roster" if active_only else "Employee Records",
+        header=header,
+        body=body,
+        colors={"Status": STATUS_COLORS, "Strikes": STRIKE_COLORS, "Tow Truck": TRUCK_COLORS},
+        bold=("Rank",),
+        dim_unless=None if active_only else ("Status", "Active"),
+    )
 
 
-def history_rows(store: ReceiptStore) -> Rows:
+def history_tab(store: ReceiptStore) -> TabData:
     header: list[object] = [
         "Date", "Name", "CID", "Event", "From", "To", "Reason", "Logged By", "Logged At",
     ]  # fmt: skip
@@ -201,10 +580,16 @@ def history_rows(store: ReceiptStore) -> Rows:
         ]
         for e in store.list_employee_events()
     ]
-    return _with_note(header, body)
+    return TabData(
+        heading="Employee History",
+        header=header,
+        body=body,
+        colors={"Event": EVENT_COLORS},
+        signature=("Logged By",),
+    )
 
 
-def tow_rows(store: ReceiptStore) -> Rows:
+def tow_tab(store: ReceiptStore) -> TabData:
     header: list[object] = [
         "SL NO.", "NAME", "CID", "PHONE NO.", "POSITION", "DEPOSIT", "PAID", "TRUCK NAME",
         "DATE OF ASSIGNMENT", "TOW TRUCK NUMBER", "ASSIGNED BY",
@@ -227,18 +612,25 @@ def tow_rows(store: ReceiptStore) -> Rows:
                 _name_for(store, truck["assigned_by"]),
             ]
         )
-    return _with_note(header, body)
+    return TabData(
+        heading="Tow Truck Sheet",
+        header=header,
+        body=body,
+        colors={"PAID": PAID_COLORS, "TRUCK NAME": TRUCK_COLORS},
+        bold=("POSITION",),
+        signature=("ASSIGNED BY",),
+    )
 
 
 def commission_tabs(
     store: ReceiptStore, *, weeks: int = COMMISSION_WEEKS
-) -> list[tuple[str, Rows]]:
-    """One (tab title, rows) per recent week, newest first."""
+) -> list[tuple[str, TabData]]:
+    """One (tab title, data) per recent week, newest first."""
     header: list[object] = [
         "SL NO.", "NAME", "CID", "PHONE NO.", "POSITION", "AMOUNT", "FINE", "PAID/UNPAID",
         "DATE OF PAYMENT", "SIGNATURE",
     ]  # fmt: skip
-    tabs: list[tuple[str, Rows]] = []
+    tabs: list[tuple[str, TabData]] = []
     for period in store.list_periods(limit=weeks):
         starts = datetime.strptime(period["starts_on"], "%Y-%m-%d")
         ends = datetime.strptime(period["ends_on"], "%Y-%m-%d")
@@ -265,16 +657,25 @@ def commission_tabs(
                     _name_for(store, row["marked_by"]) if row["paid"] else "",
                 ]
             )
-        title_row: list[object] = [
-            f"WEEK {starts:%d/%m/%y} to {ends:%d/%m/%y}",
-        ]
         total_row: list[object] = ["", "", "", "", "", "TOTAL COLLECTED", _dollars(total)]
-        rows = [[NOTE], title_row, header, *body, [], total_row]
-        tabs.append((f"Site Week {starts:%d-%m-%y}", rows))
+        tabs.append(
+            (
+                f"Site Week {starts:%d-%m-%y}",
+                TabData(
+                    heading=f"Commission Sheet: WEEK {starts:%d/%m/%y} to {ends:%d/%m/%y}",
+                    header=header,
+                    body=body,
+                    footer=[[], total_row],
+                    colors={"PAID/UNPAID": PAID_COLORS},
+                    bold=("POSITION",),
+                    signature=("SIGNATURE",),
+                ),
+            )
+        )
     return tabs
 
 
-def audit_rows(store: ReceiptStore, *, limit: int = AUDIT_ROW_LIMIT) -> Rows:
+def audit_tab(store: ReceiptStore, *, limit: int = AUDIT_ROW_LIMIT) -> TabData:
     header: list[object] = ["Time (IST)", "Event", "Actor", "Details"]
     body: Rows = [
         [
@@ -285,7 +686,7 @@ def audit_rows(store: ReceiptStore, *, limit: int = AUDIT_ROW_LIMIT) -> Rows:
         ]
         for event in store.list_audit_events(limit=limit)
     ]
-    return _with_note(header, body)
+    return TabData(heading="Audit Log (newest first)", header=header, body=body)
 
 
 @dataclass
@@ -299,9 +700,7 @@ class SyncResult:
         return not self.errors
 
     def to_json(self) -> str:
-        return json.dumps(
-            {"synced_at": self.synced_at, "tabs": self.tabs, "errors": self.errors}
-        )
+        return json.dumps({"synced_at": self.synced_at, "tabs": self.tabs, "errors": self.errors})
 
 
 def sync_all(
@@ -313,12 +712,13 @@ def sync_all(
 ) -> SyncResult:
     """Rewrite every site-owned tab. One failing tab doesn't stop the others."""
     result = SyncResult(synced_at=(now or datetime.now().astimezone(IST)).isoformat())
-    jobs: list[tuple[str, str, str, Callable[[], Rows]]] = []
-    def active_roster() -> Rows:
-        return roster_rows(store, active_only=True)
+    jobs: list[tuple[str, str, str, Callable[[], TabData]]] = []
 
-    def all_records() -> Rows:
-        return roster_rows(store, active_only=False)
+    def active_roster() -> TabData:
+        return roster_tab(store, active_only=True)
+
+    def all_records() -> TabData:
+        return roster_tab(store, active_only=False)
 
     if config.roster_id:
         jobs.append(("Roster", config.roster_id, "Site Roster", active_roster))
@@ -326,23 +726,23 @@ def sync_all(
         records = config.records_id
         jobs += [
             ("Records", records, "Site Employee Records", all_records),
-            ("Records", records, "Site Employee History", lambda: history_rows(store)),
-            ("Records", records, "Site Audit Log", lambda: audit_rows(store)),
+            ("Records", records, "Site Employee History", lambda: history_tab(store)),
+            ("Records", records, "Site Audit Log", lambda: audit_tab(store)),
         ]
     if config.tow_id:
-        jobs.append(("Tow", config.tow_id, "Site Tow Trucks", lambda: tow_rows(store)))
+        jobs.append(("Tow", config.tow_id, "Site Tow Trucks", lambda: tow_tab(store)))
     if config.commission_id:
-        for title, rows in commission_tabs(store):
-            jobs.append(("Commission", config.commission_id, title, lambda rows=rows: rows))
+        for title, data in commission_tabs(store):
+            jobs.append(("Commission", config.commission_id, title, lambda data=data: data))
 
     for label, spreadsheet_id, title, build in jobs:
         try:
-            rows = build()
-            client.write_tab(spreadsheet_id, title, rows)
+            tab = build()
+            client.write_tab(spreadsheet_id, title, tab)
         except Exception as error:  # noqa: BLE001 - report every tab's failure, keep going
             result.errors.append(f"{label} / {title}: {error}")
         else:
-            result.tabs.append({"sheet": label, "tab": title, "rows": max(0, len(rows) - 2)})
+            result.tabs.append({"sheet": label, "tab": title, "rows": len(tab.body)})
     if not jobs:
         result.errors.append("No spreadsheet IDs are set.")
     return result
