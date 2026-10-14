@@ -634,6 +634,7 @@ class SheetsConfig:
     commission_id: str = ""
     tow_id: str = ""
     records_id: str = ""
+    history_id: str = ""
 
     @classmethod
     def from_settings(cls, settings: object) -> SheetsConfig:
@@ -646,12 +647,15 @@ class SheetsConfig:
             # The employee records have no sheet of their own yet; keep them
             # in the roster workbook until one is set.
             records_id=extract_sheet_id(getattr(settings, "hayes_sheet_records_id", "")) or roster,
+            # Employee history and the audit log have their own workbook; until
+            # one is set they stay with the employee records.
+            history_id=extract_sheet_id(getattr(settings, "hayes_sheet_history_id", "")) or "",
         )
 
     @property
     def configured(self) -> bool:
         return bool(self.service_account_file) and any(
-            (self.roster_id, self.commission_id, self.tow_id, self.records_id)
+            (self.roster_id, self.commission_id, self.tow_id, self.records_id, self.history_id)
         )
 
 
@@ -693,6 +697,11 @@ def _name_for(store: ReceiptStore, discord_id: str | None) -> str:
 def _phone_for(store: ReceiptStore, discord_id: str) -> str:
     record = store.find_employee_record_by_discord_id(discord_id)
     return (record["phone_number"] or "") if record is not None else ""
+
+
+def _rank_label(position: str | None) -> str:
+    """The rank shown on the sheets. Sarkaar is an alias; the official post is Manager."""
+    return "Manager" if position == "Sarkaar" else (position or "")
 
 
 def _latest(events: list, event_type: str) -> str:
@@ -737,9 +746,7 @@ def roster_tab(store: ReceiptStore, *, active_only: bool) -> TabData:
         header=header,
         body=body,
         colors={"Status": STATUS_COLORS, "Strikes": STRIKE_COLORS, "Tow Truck": TRUCK_COLORS},
-        bold=("Rank",),
         frame=True,
-        heavy=("Sr. No.", "Name", "CID"),
         dim_unless=None if active_only else ("Status", "Active"),
     )
 
@@ -756,7 +763,7 @@ def _roster_row(
         record["character_id"],
         record["phone_number"] or "",
         record["discord_id"] or "",
-        record["position"] or "",
+        _rank_label(record["position"]),
         record["status"],
         record["rockstar_license"] or "",
         format_date(record["date_joined"]),
@@ -782,8 +789,8 @@ def history_tab(store: ReceiptStore) -> TabData:
             e["character_name"],
             e["character_id"],
             e["event_type"],
-            e["from_position"] or "",
-            e["to_position"] or "",
+            _rank_label(e["from_position"]),
+            _rank_label(e["to_position"]),
             e["reason"] or "",
             _name_for(store, e["created_by"]),
             format_time(e["created_at"]),
@@ -815,7 +822,7 @@ def tow_tab(store: ReceiptStore) -> TabData:
                 truck["ingame_name"],
                 truck["cid"],
                 _phone_for(store, truck["discord_id"]),
-                (profile["role"] if profile is not None else "") or "",
+                _rank_label(profile["role"] if profile is not None else ""),
                 f"{_dollars(truck['deposit_cents'])}$",
                 "PAID" if truck["paid"] else "UNPAID",
                 truck["truck_model"],
@@ -871,7 +878,7 @@ def commission_tabs(
                     row["ingame_name"],
                     row["cid"],
                     _phone_for(store, row["discord_id"]),
-                    row["role"] or "",
+                    _rank_label(row["role"]),
                     amount,
                     status,
                     format_date(row["paid_at"]) if row["paid"] else "",
@@ -954,11 +961,12 @@ def sync_all(
     if config.roster_id:
         jobs.append(("Roster", config.roster_id, "Site Roster", active_roster))
     if config.records_id:
-        records = config.records_id
+        jobs.append(("Records", config.records_id, "Site Employee Records", all_records))
+    history = config.history_id or config.records_id
+    if history:
         jobs += [
-            ("Records", records, "Site Employee Records", all_records),
-            ("Records", records, "Site Employee History", lambda: history_tab(store)),
-            ("Records", records, "Site Audit Log", lambda: audit_tab(store)),
+            ("History", history, "Site Employee History", lambda: history_tab(store)),
+            ("History", history, "Site Audit Log", lambda: audit_tab(store)),
         ]
     if config.tow_id:
         jobs.append(("Tow", config.tow_id, "Site Tow Trucks", lambda: tow_tab(store)))

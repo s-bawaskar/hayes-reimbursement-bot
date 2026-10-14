@@ -57,13 +57,15 @@ class Settings(BaseSettings):
 
     # Google Sheets sync. The service account's JSON key file, and the
     # spreadsheets to write into (a bare ID or the full URL). The employee
-    # records go in the roster workbook unless HAYES_SHEET_RECORDS_ID is set.
+    # records go in the roster workbook unless HAYES_SHEET_RECORDS_ID is set;
+    # employee history and the audit log go in HAYES_SHEET_HISTORY_ID.
     # Unset, the Sheets page just says it isn't configured.
     hayes_google_service_account_file: str = ""
     hayes_sheet_roster_id: str = ""
     hayes_sheet_commission_id: str = ""
     hayes_sheet_tow_id: str = ""
     hayes_sheet_records_id: str = ""
+    hayes_sheet_history_id: str = ""
 
     model_config = SettingsConfigDict(
         env_file=".env",

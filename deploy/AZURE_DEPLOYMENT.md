@@ -261,7 +261,8 @@ HAYES_GOOGLE_SERVICE_ACCOUNT_FILE=/etc/hayes-sheets-key.json
 HAYES_SHEET_ROSTER_ID=<id or full URL>
 HAYES_SHEET_COMMISSION_ID=<id or full URL>
 HAYES_SHEET_TOW_ID=<id or full URL>
-# HAYES_SHEET_RECORDS_ID=   (defaults to the roster workbook)
+# HAYES_SHEET_RECORDS_ID=   (employee records; defaults to the roster workbook)
+HAYES_SHEET_HISTORY_ID=<id or full URL>   # employee history + audit log
 ```
 
 4. Install the dependency and the timer, then restart the site:

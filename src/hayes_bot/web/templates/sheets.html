@@ -19,7 +19,7 @@
   <section class="{{ card }}">
     <h2 class="font-display text-base font-semibold text-ink dark:text-night">Spreadsheets</h2>
     <dl class="mt-3 space-y-2 text-sm">
-      {% for name, value in [('Roster', config.roster_id), ('Commission', config.commission_id), ('Tow trucks', config.tow_id), ('Records + audit log', config.records_id)] %}
+      {% for name, value in [('Roster', config.roster_id), ('Commission', config.commission_id), ('Tow trucks', config.tow_id), ('Employee records', config.records_id), ('History + audit log', config.history_id)] %}
       <div class="flex items-center justify-between gap-3">
         <dt class="text-ink-muted dark:text-night-muted">{{ name }}</dt>
         <dd class="font-mono text-xs text-ink dark:text-night">

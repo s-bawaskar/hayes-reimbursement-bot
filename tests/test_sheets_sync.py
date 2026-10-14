@@ -468,7 +468,9 @@ def test_old_values_are_wiped_before_a_tab_is_rewritten(store) -> None:
 def test_roster_and_tow_tabs_share_the_framed_look(store) -> None:
     for tab in (tow_tab(store), roster_tab(store, active_only=True)):
         assert tab.frame and not tab.box
-        assert tab.heavy[1:] == (tab.header[1], "CID")
+    # The tow tab sets serial/name/CID in Arial Black; the roster is all Comfortaa.
+    assert tow_tab(store).heavy[1:] == ("NAME", "CID")
+    assert roster_tab(store, active_only=True).heavy == ()
 
 
 def test_roster_groups_people_under_rank_bands_in_order(store) -> None:
@@ -483,3 +485,24 @@ def test_roster_groups_people_under_rank_bands_in_order(store) -> None:
     requests = build_requests(1, tab)
     merged = [r["mergeCells"]["range"]["startRowIndex"] for r in requests if "mergeCells" in r]
     assert len(merged) == 2 + len(bands)
+
+
+def test_history_and_audit_log_go_to_their_own_workbook(store) -> None:
+    config = SheetsConfig(
+        service_account_file="/k.json", roster_id="R", records_id="R", history_id="H"
+    )
+    client = FakeClient()
+
+    sync_all(store, client, config)
+
+    assert ("H", "Site Employee History") in client.tabs
+    assert ("H", "Site Audit Log") in client.tabs
+    assert ("R", "Site Employee Records") in client.tabs
+    assert ("R", "Site Employee History") not in client.tabs
+
+
+def test_sarkaar_is_shown_as_manager_everywhere(store) -> None:
+    from hayes_bot.sheets_sync import _rank_label
+
+    assert _rank_label("Sarkaar") == "Manager"
+    assert _rank_label("Boss") == "Boss" and _rank_label(None) == ""
