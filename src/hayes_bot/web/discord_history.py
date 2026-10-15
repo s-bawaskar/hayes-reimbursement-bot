@@ -52,8 +52,13 @@ FINES: tuple[tuple[str, int, tuple[str, ...]], ...] = (
     ("2026-10-12", 5000, ("Lalu Patel", "Yuvi Thakur")),
     ("2026-10-12", 20000, ("Rohan Walker",)),
 )
-# Reinstatements: (date, people). Their resignation posts carry no date, so only
-# the comeback is logged; these are history-only (they're Active already).
+# Resignations and the comebacks that followed: (date, people). Both are
+# history-only (they're Active again already), so they only fill the timeline.
+RESIGNED: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("2026-08-25", ("Millie Jones",)),
+    ("2026-09-17", ("Jack Willson",)),
+    ("2026-09-23", ("Leo Shelby",)),
+)
 REINSTATED: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("2026-09-13", ("Millie Jones",)),
     ("2026-09-30", ("Jack Willson",)),
@@ -200,6 +205,8 @@ def build_plan(
     overrides = overrides or {}
     events = list(EVENTS) + [
         (day, "Note", reason, (person,)) for day, reason, person in commission_notes()
+    ] + [
+        (day, "Left", "Resigned (own request)", people) for day, people in RESIGNED
     ] + [
         (day, "Rejoined", f"Reinstated as {REINSTATED_AS}", people)
         for day, people in REINSTATED

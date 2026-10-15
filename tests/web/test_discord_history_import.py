@@ -87,6 +87,10 @@ def test_past_reinstatements_are_logged_without_touching_the_record(tmp_path) ->
     client.post("/employees/import-discord-history")
 
     events = store.list_employee_events(leo["id"])
+    assert [(e["event_type"], e["event_date"]) for e in events if e["event_type"] in ("Left", "Rejoined")] == [
+        ("Left", "2026-09-23"),
+        ("Rejoined", "2026-10-02"),
+    ]
     comeback = [e for e in events if e["event_type"] == "Rejoined"]
     assert [(e["event_date"], e["to_position"]) for e in comeback] == [("2026-10-02", "Mechanic")]
     after = _record(store, "Leo Shelby")
