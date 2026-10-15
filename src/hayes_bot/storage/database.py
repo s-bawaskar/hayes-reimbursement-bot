@@ -1954,6 +1954,7 @@ class ReceiptStore:
         to_position: str = "",
         leave_status: str = "Left",
         actor_id: str,
+        record_only: bool = False,
     ) -> int:
         """Log a dated event on an employee's history.
 
@@ -1964,6 +1965,10 @@ class ReceiptStore:
         Promoted/Demoted record the old and new position and move the record's
         current `position` to match. A strike needs a reason, and nobody goes
         past `MAX_STRIKES`.
+
+        Rejoined with a position reinstates them in that role. `record_only`
+        just logs the event on the timeline (for back-filling something that
+        already happened) without touching the record's status or position.
         """
         if event_type not in EMPLOYEE_EVENT_TYPES:
             raise ValueError(f"Unknown event type: {event_type!r}")
@@ -1977,7 +1982,9 @@ class ReceiptStore:
             raise ValueError(f"A {event_type.lower()} needs a reason")
         if event_type == "Left" and leave_status not in EMPLOYEE_STATUSES[1:]:
             raise ValueError("Choose how they left")
-        moves = event_type in ("Promoted", "Demoted")
+        moves = event_type in ("Promoted", "Demoted") or (
+            event_type == "Rejoined" and bool(to_position)
+        )
         if moves and (not to_position or to_position not in PROFILE_ROLES):
             raise ValueError("Choose the position they moved to")
         now = datetime.now().astimezone().isoformat()
@@ -1988,11 +1995,13 @@ class ReceiptStore:
             if record is None:
                 raise ValueError("Employee record not found")
             from_position = record["position"] or ""
-            if event_type == "Left" and record["status"] != "Active":
+            if not record_only and event_type == "Left" and record["status"] != "Active":
                 raise ValueError("They have already left")
-            if event_type == "Rejoined" and record["status"] == "Active":
+            if not record_only and event_type == "Rejoined" and record["status"] == "Active":
                 raise ValueError("They are already active")
-            if event_type == "Left":
+            if record_only:
+                pass
+            elif event_type == "Left":
                 connection.execute(
                     "UPDATE employee_records SET status = ?, date_left = ?, "
                     "noc_status = 'Pending', noc_cleared = 0, updated_by = ?, updated_at = ? "
@@ -2011,7 +2020,7 @@ class ReceiptStore:
                 and self._strike_count(connection, record_id, today=event_date) >= MAX_STRIKES
             ):
                 raise ValueError(f"Already at {MAX_STRIKES} strikes")
-            if moves:
+            if moves and not record_only:
                 connection.execute(
                     "UPDATE employee_records SET position = ?, updated_by = ?, updated_at = ? "
                     "WHERE id = ?",

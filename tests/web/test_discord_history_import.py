@@ -77,3 +77,41 @@ def test_import_is_root_only(tmp_path) -> None:
     assert client.post("/employees/import-discord-history").status_code in (302, 403)
     assert store.list_employee_events() == []
     store.close()
+
+
+def test_past_reinstatements_are_logged_without_touching_the_record(tmp_path) -> None:
+    store, client = _setup(tmp_path)
+    leo = _record(store, "Leo Shelby")
+    before = (leo["status"], leo["position"], leo["date_left"])
+
+    client.post("/employees/import-discord-history")
+
+    events = store.list_employee_events(leo["id"])
+    comeback = [e for e in events if e["event_type"] == "Rejoined"]
+    assert [(e["event_date"], e["to_position"]) for e in comeback] == [("2026-10-02", "Mechanic")]
+    after = _record(store, "Leo Shelby")
+    assert (after["status"], after["position"], after["date_left"]) == before
+    store.close()
+
+
+def test_reinstate_button_brings_a_leaver_back_in_a_chosen_role(tmp_path) -> None:
+    store, client = _setup(tmp_path)
+    leo = _record(store, "Leo Shelby")["id"]
+    store.add_employee_event(
+        leo, event_type="Left", event_date="2026-09-25", leave_status="Resigned",
+        actor_id="admin-1",
+    )
+    assert b"Reinstate" in client.get(f"/employees/{leo}/history").data
+
+    client.post(
+        f"/employees/{leo}/reinstate",
+        data={"event_date": "2026-10-02", "position": "Mechanic", "reason": "Asked to return"},
+    )
+
+    record = _record(store, "Leo Shelby")
+    assert (record["status"], record["position"], record["date_left"]) == ("Active", "Mechanic", None)
+    last = store.list_employee_events(leo)[-1]
+    assert last["event_type"] == "Rejoined"
+    assert last["reason"] == "Reinstated as Mechanic - Asked to return"
+    assert b'id="reinstate"' not in client.get(f"/employees/{leo}/history").data
+    store.close()

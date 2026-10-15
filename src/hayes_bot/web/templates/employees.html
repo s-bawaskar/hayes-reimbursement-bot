@@ -91,6 +91,12 @@
                class="rounded-md border border-rule bg-paper px-3 py-1.5 text-xs font-semibold text-ink shadow-sm transition-colors hover:bg-paper-raised dark:border-graphite-600 dark:bg-graphite-700 dark:text-night dark:hover:bg-graphite-600">
               History
             </a>
+            {% if row['status'] != 'Active' %}
+            <a href="{{ url_for('employee_history', record_id=row['id']) }}#reinstate"
+               class="rounded-md bg-steel-600 px-3 py-1.5 text-xs font-semibold text-paper-raised shadow-sm transition-colors hover:bg-steel-700">
+              Reinstate
+            </a>
+            {% endif %}
             <button type="button" class="edit-employee-open rounded-md border border-rule bg-paper px-3 py-1.5 text-xs font-semibold text-ink shadow-sm transition-colors hover:bg-paper-raised dark:border-graphite-600 dark:bg-graphite-700 dark:text-night dark:hover:bg-graphite-600"
                     data-update-url="{{ url_for('employee_record_update', record_id=row['id']) }}"
                     data-name="{{ row['character_name'] }}"

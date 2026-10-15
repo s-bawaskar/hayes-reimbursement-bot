@@ -28,6 +28,34 @@
   </div>
 </div>
 
+{% if record['status'] != 'Active' %}
+<section id="reinstate" class="mt-6 rounded-lg border border-rule bg-paper-raised p-5 shadow-sm dark:border-graphite-600 dark:bg-graphite-800">
+  <h2 class="font-display text-base font-semibold text-ink dark:text-night">Reinstate</h2>
+  <p class="mt-1 text-sm text-ink-muted dark:text-night-muted">Bring them back: they become Active, the leave date clears, the NOC goes back to Pending and a new employment stint starts.</p>
+  <form method="post" action="{{ url_for('employee_reinstate', record_id=record['id']) }}" class="mt-4 grid grid-cols-1 items-end gap-4 sm:grid-cols-2 lg:grid-cols-4">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div>
+      <label class="{{ label }}" for="reinstate_date">Date</label>
+      <input id="reinstate_date" type="date" name="event_date" value="{{ today }}" required class="mt-1 {{ field }}">
+    </div>
+    <div>
+      <label class="{{ label }}" for="reinstate_position">Reinstated as</label>
+      <select id="reinstate_position" name="position" class="mt-1 {{ field }}">
+        <option value="">Same position</option>
+        {% for choice in positions %}<option value="{{ choice }}" {{ 'selected' if choice == 'Mechanic' }}>{{ choice }}</option>{% endfor %}
+      </select>
+    </div>
+    <div>
+      <label class="{{ label }}" for="reinstate_reason">Note (optional)</label>
+      <input id="reinstate_reason" type="text" name="reason" maxlength="200" class="mt-1 {{ field }}">
+    </div>
+    <div class="flex justify-end">
+      <button type="submit" class="rounded-md bg-steel-600 px-4 py-2 text-sm font-semibold text-paper-raised shadow-sm transition-colors hover:bg-steel-700">Reinstate</button>
+    </div>
+  </form>
+</section>
+{% endif %}
+
 <section class="mt-6 rounded-lg border border-rule bg-paper-raised p-5 shadow-sm dark:border-graphite-600 dark:bg-graphite-800">
   <h2 class="font-display text-base font-semibold text-ink dark:text-night">Add to history</h2>
   <form method="post" action="{{ url_for('employee_history_add', record_id=record['id']) }}" class="mt-4 grid grid-cols-1 items-end gap-4 sm:grid-cols-2 lg:grid-cols-4">

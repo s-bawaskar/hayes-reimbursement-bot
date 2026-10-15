@@ -52,6 +52,15 @@ FINES: tuple[tuple[str, int, tuple[str, ...]], ...] = (
     ("2026-10-12", 5000, ("Lalu Patel", "Yuvi Thakur")),
     ("2026-10-12", 20000, ("Rohan Walker",)),
 )
+# Reinstatements: (date, people). Their resignation posts carry no date, so only
+# the comeback is logged; these are history-only (they're Active already).
+REINSTATED: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("2026-09-13", ("Millie Jones",)),
+    ("2026-09-30", ("Jack Willson",)),
+    ("2026-10-02", ("Leo Shelby",)),
+)
+REINSTATED_AS = "Mechanic"
+
 # Still owed at the final amount (confirmed by Sarkaar).
 STILL_OWED = {"zaisha", "baali singh"}
 
@@ -170,6 +179,7 @@ class Row:
     record_id: int | None
     record_name: str
     state: str  # "add" | "exists" | "no match" | "ambiguous"
+    to_position: str = ""
 
 
 def build_plan(
@@ -190,6 +200,9 @@ def build_plan(
     overrides = overrides or {}
     events = list(EVENTS) + [
         (day, "Note", reason, (person,)) for day, reason, person in commission_notes()
+    ] + [
+        (day, "Rejoined", f"Reinstated as {REINSTATED_AS}", people)
+        for day, people in REINSTATED
     ]
     events.sort(key=lambda e: e[0])  # stable: strikes keep their issue order
     rows: list[Row] = []
@@ -210,6 +223,7 @@ def build_plan(
                 Row(
                     date, event_type, reason, person, record["id"],
                     record["character_name"], "exists" if exists else "add",
+                    REINSTATED_AS if event_type == "Rejoined" else "",
                 )
             )
     return rows

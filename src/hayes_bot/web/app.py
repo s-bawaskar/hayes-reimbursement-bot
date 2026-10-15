@@ -1764,6 +1764,32 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
             flash("Added to the history.")
         return redirect(url_for("employee_history", record_id=record_id))
 
+    @app.post("/employees/<int:record_id>/reinstate")
+    @require_login
+    @require_staff_access
+    def employee_reinstate(record_id: int):
+        user = _session_user()
+        assert user is not None
+        position = request.form.get("position", "")
+        note = request.form.get("reason", "").strip()
+        reason = " - ".join(
+            part for part in (f"Reinstated as {position}" if position else "Reinstated", note) if part
+        )
+        try:
+            store.add_employee_event(
+                record_id,
+                event_type="Rejoined",
+                event_date=request.form.get("event_date", ""),
+                reason=reason,
+                to_position=position,
+                actor_id=user.discord_id,
+            )
+        except ValueError as error:
+            flash(str(error))
+        else:
+            flash("Reinstated. They are Active again; their NOC is back to Pending.")
+        return redirect(url_for("employee_history", record_id=record_id))
+
     @app.post("/employees/<int:record_id>/history/<int:event_id>/delete")
     @require_login
     @require_root
@@ -1814,7 +1840,10 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
                     event_type=row.event_type,
                     event_date=row.date,
                     reason=row.reason,
+                    to_position=row.to_position,
                     actor_id=user.discord_id,
+                    # Past comebacks are only logged; those people are Active already.
+                    record_only=row.event_type == "Rejoined",
                 )
             except ValueError as error:
                 failed.append(f"{row.record_name} {row.date}: {error}")
