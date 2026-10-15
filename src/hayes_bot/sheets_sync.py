@@ -62,7 +62,7 @@ ROSTER_SECTIONS: tuple[tuple[str, str], ...] = (
 ROSTER_CAPACITY = 25
 
 # Bands that keep a few numbered empty rows under their people, for the next hire.
-SPARE_ROWS_UNDER = {"OWNER": 3, "VETERAN MECHANIC": 3, "EXPERT MECHANIC": 3}
+SPARE_ROWS_UNDER = {"OWNER": 1, "VETERAN MECHANIC": 3, "EXPERT MECHANIC": 3}
 
 # (how to match, text, background, text colour) -- shades the shop's sheets use.
 ColorRule = tuple[str, str, str, str]
@@ -132,6 +132,18 @@ class TabData:
     box: bool = False
     # Columns set in Arial Black (the serial number, name and CID).
     heavy: tuple[str, ...] = ()
+    # Sizing, so a tab can be set as large as the shop's hand-made sheet.
+    body_size: int = 9
+    header_font: str = "Arial Black"
+    header_size: int = 9
+    header_bold: bool = False
+    heading_size: int = 14
+    banner_font: str = "Arial"
+    banner_size: int = 14
+    logo_height: int = 110
+    row_height: int = 26
+    # Widest a column may grow when it is sized to fit its text.
+    max_width: int = 380
 
     @property
     def top(self) -> int:
@@ -191,7 +203,8 @@ def _column_width(tab: TabData, column: int) -> int:
     for row in tab.body:
         if column < len(row) and not isinstance(row[0], Section):
             longest = max(longest, len(str(row[column])))
-    return min(max(longest * 8 + 28, 90), 380)
+    per_character = tab.body_size * 8 / 9  # 8px a character at the 9pt default
+    return round(min(max(longest * per_character + 28, 90), tab.max_width))
 
 
 def _cell_value(value: object) -> dict[str, object]:
@@ -306,7 +319,11 @@ def build_requests(sheet_id: int, tab: TabData, *, existing_rules: int = 0) -> l
             {
                 "backgroundColor": _HEADER_BLUE,
                 "borders": borders,
-                "textFormat": {"bold": True, "fontSize": 14, "fontFamily": "Georgia"},
+                "textFormat": {
+                    "bold": True,
+                    "fontSize": tab.heading_size,
+                    "fontFamily": "Georgia",
+                },
                 **centered,
             },
         ),
@@ -316,7 +333,11 @@ def build_requests(sheet_id: int, tab: TabData, *, existing_rules: int = 0) -> l
                 "backgroundColor": _HEADER_BLUE,
                 "borders": borders,
                 "textFormat": (
-                    {"bold": False, "fontSize": 9, "fontFamily": "Arial Black"}
+                    {
+                        "bold": tab.header_bold,
+                        "fontSize": tab.header_size,
+                        "fontFamily": tab.header_font,
+                    }
                     if tab.frame
                     else {"bold": True, "fontSize": 10}
                 ),
@@ -342,7 +363,12 @@ def build_requests(sheet_id: int, tab: TabData, *, existing_rules: int = 0) -> l
                 {
                     "backgroundColor": _rgb("#ffff00"),
                     "borders": borders,
-                    "textFormat": {"bold": True, "italic": True, "fontSize": 14},
+                    "textFormat": {
+                        "bold": tab.banner_font == "Arial",
+                        "italic": True,
+                        "fontSize": tab.banner_size,
+                        "fontFamily": tab.banner_font,
+                    },
                     **centered,
                 },
             )
@@ -353,7 +379,7 @@ def build_requests(sheet_id: int, tab: TabData, *, existing_rules: int = 0) -> l
         if tab.frame:
             body_format |= {
                 "backgroundColor": _rgb("#ffffff"),
-                "textFormat": {"fontFamily": "Comfortaa", "fontSize": 9},
+                "textFormat": {"fontFamily": "Comfortaa", "fontSize": tab.body_size},
             }
         requests.append(repeat(span(first, body_end), body_format))
     if tab.footer:
@@ -366,7 +392,7 @@ def build_requests(sheet_id: int, tab: TabData, *, existing_rules: int = 0) -> l
             column = left + tab.header.index(name)
             grid = _grid(sheet_id, first, body_end, column, column + 1)
             if tab.frame:
-                bold = {"bold": True, "fontFamily": "Arial", "fontSize": 10}
+                bold = {"bold": True, "fontFamily": "Arial", "fontSize": tab.body_size}
                 requests.append(repeat(grid, {"textFormat": bold}, "userEnteredFormat.textFormat"))
             else:
                 requests.append(
@@ -379,7 +405,7 @@ def build_requests(sheet_id: int, tab: TabData, *, existing_rules: int = 0) -> l
     for name in tab.heavy:
         if name in tab.header and (tab.body or tab.spare_rows):
             column = left + tab.header.index(name)
-            heavy = {"bold": False, "fontFamily": "Arial Black", "fontSize": 9}
+            heavy = {"bold": False, "fontFamily": "Arial Black", "fontSize": tab.body_size}
             requests.append(
                 repeat(
                     _grid(sheet_id, first, body_end, column, column + 1),
@@ -396,7 +422,11 @@ def build_requests(sheet_id: int, tab: TabData, *, existing_rules: int = 0) -> l
                     {
                         "backgroundColor": _SECTION_BLUE,
                         "borders": borders,
-                        "textFormat": {"bold": True, "fontFamily": "Arial", "fontSize": 10},
+                        "textFormat": {
+                            "bold": True,
+                            "fontFamily": "Arial",
+                            "fontSize": tab.body_size + 1,
+                        },
                         **centered,
                     },
                 ),
@@ -447,19 +477,19 @@ def build_requests(sheet_id: int, tab: TabData, *, existing_rules: int = 0) -> l
             }
         )
     row_heights = [
-        (logo_row, heading_row, 110),
-        (heading_row, header_row, 38),
+        (logo_row, heading_row, tab.logo_height),
+        (heading_row, header_row, max(38, round(tab.heading_size * 2))),
         (header_row, head_end, 34),
         *(
             (
                 (head_end, head_end + 1, 14),
-                (head_end + 1, head_end + 2, 34),
+                (head_end + 1, head_end + 2, max(34, round(tab.banner_size * 2.2))),
                 (head_end + 2, first, 14),
             )
             if tab.banner
             else ()
         ),
-        (first, footer_end, 26),
+        (first, footer_end, tab.row_height),
         *(
             (
                 (0, 1, 18),
@@ -768,6 +798,12 @@ def roster_tab(store: ReceiptStore, *, active_only: bool) -> TabData:
         colors={"Status": STATUS_COLORS, "Strikes": STRIKE_COLORS, "Tow Truck": TRUCK_COLORS},
         frame=True,
         dim_unless=None if active_only else ("Status", "Active"),
+        body_size=11,
+        header_font="Arial",
+        header_size=11,
+        header_bold=True,
+        logo_height=200,
+        row_height=30,
     )
     if active_only:
         # The shop's headcount line replaces the plain title, counting the
@@ -967,6 +1003,13 @@ def commission_tabs(
                     box=True,
                     spare_rows=5,
                     dropdowns={"PAID/UNPAID": ["PAID", "UNPAID", "WAIVE OFF"]},
+                    body_size=12,
+                    header_size=11,
+                    heading_size=22,
+                    banner_font="Arial Black",
+                    banner_size=18,
+                    logo_height=200,
+                    row_height=34,
                 ),
             )
         )
@@ -984,7 +1027,14 @@ def audit_tab(store: ReceiptStore, *, limit: int = AUDIT_ROW_LIMIT) -> TabData:
         ]
         for event in store.list_audit_events(limit=limit)
     ]
-    return TabData(heading="Audit Log (newest first)", header=header, body=body, frame=True)
+    # Each column is sized to its longest text, the long Details one up to 900px.
+    return TabData(
+        heading="Audit Log (newest first)",
+        header=header,
+        body=body,
+        frame=True,
+        max_width=900,
+    )
 
 
 @dataclass

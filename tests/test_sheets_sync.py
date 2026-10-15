@@ -503,17 +503,15 @@ def test_roster_groups_people_under_rank_bands_in_order(store) -> None:
     requests = build_requests(1, tab)
     merged = [r["mergeCells"]["range"]["startRowIndex"] for r in requests if "mergeCells" in r]
     assert len(merged) == 2 + len(bands)
-    # Owner, Expert and Veteran bands keep three numbered empty rows under them.
-    for band in ("OWNER", "EXPERT MECHANIC", "VETERAN MECHANIC"):
+    # Owner keeps one numbered empty row under it; Expert and Veteran keep three.
+    for band, spare in (("OWNER", 1), ("EXPERT MECHANIC", 3), ("VETERAN MECHANIC", 3)):
         rows_below = []
         for row in tab.body[tab.body.index([band]) + 1 :]:
             if isinstance(row[0], Section):
                 break
             rows_below.append(row)
-        assert [r[0] for r in rows_below if len(r) == 1][-3:] == [
-            len(rows_below) - 2,
-            len(rows_below) - 1,
-            len(rows_below),
+        assert [r[0] for r in rows_below if len(r) == 1][-spare:] == [
+            len(rows_below) - spare + 1 + i for i in range(spare)
         ]
 
 
