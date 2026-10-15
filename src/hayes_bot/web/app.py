@@ -1784,7 +1784,9 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
         plan = build_discord_plan(
             store.list_employee_records(), store.list_employee_events()
         )
-        return render_template("employee_import.html", plan=plan)
+        return render_template(
+            "employee_import.html", plan=plan, records=store.list_employee_records()
+        )
 
     @app.post("/employees/import-discord-history")
     @require_login
@@ -1792,8 +1794,14 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
     def employee_import_discord_run():
         user = _session_user()
         assert user is not None
+        # Names the importer matched by hand in the page's dropdowns.
+        overrides = {
+            key[len("map__"):]: int(value)
+            for key, value in request.form.items()
+            if key.startswith("map__") and value.isdigit()
+        }
         plan = build_discord_plan(
-            store.list_employee_records(), store.list_employee_events()
+            store.list_employee_records(), store.list_employee_events(), overrides
         )
         added, failed = 0, []
         # Oldest first, so a strike's 1/3, 2/3 chain comes out the way it was issued.
@@ -1812,7 +1820,7 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
                 failed.append(f"{row.record_name} {row.date}: {error}")
             else:
                 added += 1
-        flash(f"Imported {added} warning/strike entries.")
+        flash(f"Imported {added} history entries.")
         for line in failed:
             flash(f"Skipped {line}")
         return redirect(url_for("employee_import_discord"))

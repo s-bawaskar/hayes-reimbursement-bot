@@ -20,7 +20,75 @@ ALIASES: dict[str, str] = {
     "mir4ge": "Baali Singh",
     "mirage": "Baali Singh",
     "lisa dior": "Lisa Clayton",
+    "rizu mirza": "Kaleen Triparthi",
+    "michael": "Michael Bablu",
 }
+
+# Commission fines as announced: (date, amount in dollars, people). Each is
+# the running total that day, so a fine that climbs on consecutive days is one
+# fine; `commission_notes` folds those chains into a single history note.
+FINES: tuple[tuple[str, int, tuple[str, ...]], ...] = (
+    ("2026-08-24", 2000, ("Harshita", "Akira", "Henry Wick")),
+    ("2026-08-31", 2000, ("Rohan Walker", "Mayank Baisla", "Alex Mersain")),
+    ("2026-09-01", 4000, ("Mayank Baisla",)),
+    ("2026-09-07", 2000, ("Rohan Walker", "Mayank Baisla", "Pardhan", "Alex Mersain",
+                          "Henry Wick", "Lisa Dior")),
+    ("2026-09-08", 4000, ("Pardhan", "Alex Mersain", "Henry Wick")),
+    ("2026-09-09", 6000, ("Pardhan", "Alex Mersain", "Henry Wick")),
+    ("2026-09-14", 2000, ("Akira", "Lisa Dior", "Rohan Walker", "Mayank Baisla",
+                          "Pardhan", "Alex Mersain", "Leo Shelby")),
+    ("2026-09-15", 2000, ("Rohan Walker", "Pardhan")),
+    ("2026-09-16", 4000, ("Pardhan",)),
+    ("2026-09-21", 2000, ("Alex Mersain", "Leo Shelby", "Michael Bablu", "Bhairav Singh",
+                          "Baali Singh", "Mayank Baisla", "Tony Gujjar", "Lisa Clayton",
+                          "Samay Lala")),
+    ("2026-09-29", 4000, ("Zaisha", "Mir4ge")),
+    ("2026-09-30", 6000, ("Zaisha", "Mir4ge")),
+    ("2026-10-01", 8000, ("Zaisha", "Mir4ge")),
+    ("2026-10-04", 14000, ("Zaisha", "Mir4ge")),
+    ("2026-10-05", 2000, ("Lisa Dior", "Mayank Baisla", "Alex Mersain", "Rizu Mirza",
+                          "Tony Gujjar")),
+    ("2026-10-10", 15000, ("Rohan Walker",)),
+    ("2026-10-12", 5000, ("Lalu Patel", "Yuvi Thakur")),
+    ("2026-10-12", 20000, ("Rohan Walker",)),
+)
+# Still owed at the final amount (confirmed by Sarkaar).
+STILL_OWED = {"zaisha", "baali singh"}
+
+
+def commission_notes() -> list[tuple[str, str, str]]:
+    """(date, reason, person) -- one Note per fine chain, at its final amount."""
+    from datetime import date as _date
+
+    chains: dict[str, list[list[tuple[str, int]]]] = {}
+    for day, amount, people in FINES:
+        for name in people:
+            person = ALIASES.get(name.lower(), name)  # one person, however tagged
+            runs = chains.setdefault(person, [])
+            last = runs[-1][-1] if runs else None
+            gap = (
+                (_date.fromisoformat(day) - _date.fromisoformat(last[0])).days
+                if last
+                else None
+            )
+            if last and gap is not None and gap <= 3 and amount > last[1]:
+                runs[-1].append((day, amount))
+            else:
+                runs.append([(day, amount)])
+    notes = []
+    for person, runs in chains.items():
+        for run in runs:
+            (start, first), (end, final) = run[0], run[-1]
+            span = f"{start[8:]}/{start[5:7]}" + (
+                f" to {end[8:]}/{end[5:7]}" if end != start else ""
+            )
+            reason = f"Commission fine ${final:,} ({span})"
+            if len(run) > 1:
+                reason += f", climbed from ${first:,}"
+            if person.lower() in STILL_OWED and run is runs[-1]:
+                reason += "; still owed"
+            notes.append((end, reason, person))
+    return sorted(notes)
 
 # (date, event type, reason, people as they appeared in Discord)
 EVENTS: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
@@ -97,21 +165,40 @@ class Row:
     state: str  # "add" | "exists" | "no match" | "ambiguous"
 
 
-def build_plan(records: Sequence[Any], existing: Iterable[Any]) -> list[Row]:
-    """One row per person per event, oldest first, deduped within an event."""
-    have = {(e["employee_record_id"], e["event_type"], e["event_date"]) for e in existing}
+def build_plan(
+    records: Sequence[Any],
+    existing: Iterable[Any],
+    overrides: dict[str, int] | None = None,
+) -> list[Row]:
+    """One row per person per event, oldest first, deduped within an event.
+
+    `overrides` maps a lowercased Discord name to the employee record id the
+    importer picked by hand for a name that didn't match.
+    """
+    have = {
+        (e["employee_record_id"], e["event_type"], e["event_date"], e["reason"] or "")
+        for e in existing
+    }
+    by_id = {r["id"]: r for r in records}
+    overrides = overrides or {}
+    events = list(EVENTS) + [
+        (day, "Note", reason, (person,)) for day, reason, person in commission_notes()
+    ]
+    events.sort(key=lambda e: e[0])  # stable: strikes keep their issue order
     rows: list[Row] = []
-    for date, event_type, reason, people in EVENTS:
+    for date, event_type, reason, people in events:
         seen: set[int] = set()
         for person in people:
             record, why = match_record(person, records)
+            if record is None and overrides.get(_norm(person)) in by_id:
+                record, why = by_id[overrides[_norm(person)]], ""
             if record is None:
                 rows.append(Row(date, event_type, reason, person, None, "", why))
                 continue
             if record["id"] in seen:
                 continue
             seen.add(record["id"])
-            exists = (record["id"], event_type, date) in have
+            exists = (record["id"], event_type, date, reason) in have
             rows.append(
                 Row(
                     date, event_type, reason, person, record["id"],
