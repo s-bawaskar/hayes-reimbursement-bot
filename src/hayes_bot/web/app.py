@@ -276,6 +276,17 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
 
     app.jinja_env.globals["csrf_token"] = csrf_token
 
+    @app.after_request
+    def keep_pages_fresh(response):
+        """Never let the browser reuse a saved copy of a page.
+
+        Without this, Back (or a cached page) shows the list as it was before
+        you accepted something, until you refresh it by hand.
+        """
+        if response.mimetype == "text/html":
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
     @app.before_request
     def check_csrf_token():
         """Reject a POST whose form token doesn't match the session's.

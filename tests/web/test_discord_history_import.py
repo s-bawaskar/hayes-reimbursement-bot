@@ -134,3 +134,12 @@ def test_past_promotions_are_logged_as_intern_to_mechanic_without_moving_anyone(
     ]
     assert _record(store, "Leo Shelby")["position"] == leo["position"]
     store.close()
+
+
+def test_pages_are_never_cached_so_back_shows_the_latest_status(tmp_path) -> None:
+    store, client = _setup(tmp_path)
+
+    response = client.get("/employees")
+
+    assert response.headers["Cache-Control"] == "no-store"
+    store.close()
