@@ -58,6 +58,9 @@ ROSTER_SECTIONS: tuple[tuple[str, str], ...] = (
     ("Intern Mechanic", "INTERN MECHANIC"),
 )
 
+# Seats on the roster; the headcount line shows how many are still vacant.
+ROSTER_CAPACITY = 25
+
 # Bands that keep a few numbered empty rows under their people, for the next hire.
 SPARE_ROWS_UNDER = {"OWNER": 3, "VETERAN MECHANIC": 3, "EXPERT MECHANIC": 3}
 
@@ -758,7 +761,7 @@ def roster_tab(store: ReceiptStore, *, active_only: bool) -> TabData:
         for _ in range(SPARE_ROWS_UNDER.get(band, 0)):
             numbered += 1
             body.append([numbered])
-    return TabData(
+    tab = TabData(
         heading="Hayes Employee Roster" if active_only else "Employee Records",
         header=header,
         body=body,
@@ -766,6 +769,20 @@ def roster_tab(store: ReceiptStore, *, active_only: bool) -> TabData:
         frame=True,
         dim_unless=None if active_only else ("Status", "Active"),
     )
+    if active_only:
+        # The shop's headcount line replaces the plain title, counting the
+        # Status column live like the original roster does.
+        column = chr(ord("A") + tab.left + header.index("Status"))
+        first = tab.first_body_row + 1
+        span = f"{column}{first}:{column}{first + len(body) + tab.spare_rows}"
+        active, inactive, leave = (f'COUNTIF({span},"{s}")' for s in ("ACTIVE", "INACTIVE", "LOA"))
+        staff = f"({active} + {inactive} + {leave})"
+        tab.heading = Formula(
+            f'="Total Hayes Employee: " & {staff} & " | ACTIVE: " & {active}'
+            f' & " | INACTIVE: " & {inactive} & " | LOA: " & {leave}'
+            f' & " | VACANT: " & ({ROSTER_CAPACITY} - {staff})'
+        )
+    return tab
 
 
 def _roster_row(

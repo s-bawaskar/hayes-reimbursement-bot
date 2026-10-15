@@ -646,3 +646,14 @@ def test_left_and_rejoined_update_the_record_status(store) -> None:
     store.add_employee_event(rid, event_type="Rejoined", event_date="2026-10-01", actor_id="r")
     back = store.get_employee_record(rid)
     assert (back["status"], back["date_left"]) == ("Active", None)
+
+
+def test_roster_heading_is_a_live_headcount_over_the_status_column(store) -> None:
+    tab = roster_tab(store, active_only=True)
+
+    heading = str(tab.heading)
+    column = chr(ord("A") + tab.left + tab.header.index("Status"))
+    assert heading.startswith('="Total Hayes Employee: "')
+    assert f'COUNTIF({column}{tab.first_body_row + 1}:{column}' in heading
+    assert "VACANT: \" & (25 - " in heading
+    assert str(roster_tab(store, active_only=False).heading) == "Employee Records"
