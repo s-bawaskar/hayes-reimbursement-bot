@@ -55,7 +55,7 @@
         <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">CID</th>
         <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Role</th>
         <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Status</th>
-        <th class="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Actions</th>
+        <th class="sticky right-0 bg-paper px-4 py-3 text-right text-xs font-semibold uppercase tracking-wide text-ink-muted shadow-[-8px_0_8px_-8px_rgba(0,0,0,0.35)] dark:bg-graphite-800 dark:text-night-muted">Actions</th>
       </tr>
     </thead>
     <tbody class="divide-y divide-rule bg-paper-raised dark:divide-graphite-600 dark:bg-graphite-800">
@@ -87,7 +87,7 @@
           {% endif %}
         </td>
         <td class="px-4 py-3 align-middle text-sm">{{ status_badge(profile['status']) }}</td>
-        <td class="px-4 py-3 align-middle text-right text-sm">
+        <td class="sticky right-0 bg-paper-raised px-4 py-3 align-middle text-right text-sm shadow-[-8px_0_8px_-8px_rgba(0,0,0,0.35)] dark:bg-graphite-800">
           {% if row['can_edit'] %}
           <div class="flex flex-nowrap items-center justify-end gap-2">
             {% if profile['status'] == 'approved' %}

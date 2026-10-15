@@ -52,7 +52,7 @@
         <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Position</th>
         <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Status</th>
         <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Date Joined</th>
-        <th class="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Actions</th>
+        <th class="sticky right-0 bg-paper px-4 py-3 text-right text-xs font-semibold uppercase tracking-wide text-ink-muted shadow-[-8px_0_8px_-8px_rgba(0,0,0,0.35)] dark:bg-graphite-800 dark:text-night-muted">Actions</th>
       </tr>
     </thead>
     <tbody class="divide-y divide-rule bg-paper-raised dark:divide-graphite-600 dark:bg-graphite-800">
@@ -78,7 +78,7 @@
           {% endif %}
         </td>
         <td class="whitespace-nowrap px-4 py-3 align-middle font-mono text-sm text-ink-muted dark:text-night-muted">{{ row['date_joined'] or '—' }}</td>
-        <td class="px-4 py-3 align-middle text-right text-sm">
+        <td class="sticky right-0 bg-paper-raised px-4 py-3 align-middle text-right text-sm shadow-[-8px_0_8px_-8px_rgba(0,0,0,0.35)] dark:bg-graphite-800">
           <div class="flex flex-nowrap items-center justify-end gap-2">
             <button type="button" aria-expanded="false" aria-controls="employee-detail-{{ row['id'] }}"
                     onclick="var d=document.getElementById('employee-detail-{{ row['id'] }}'); var nowHidden=d.classList.toggle('hidden'); this.setAttribute('aria-expanded', nowHidden ? 'false' : 'true'); this.classList.toggle('rotate-90', !nowHidden);"
