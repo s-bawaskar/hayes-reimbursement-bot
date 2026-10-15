@@ -85,6 +85,7 @@ from hayes_bot.storage import (
 )
 from hayes_bot.storage.database import form_fields
 from hayes_bot.web.auth import SessionUser, discord_avatar_url, is_admin
+from hayes_bot.web.discord_history import build_plan as build_discord_plan
 from hayes_bot.web.discord_oauth import (
     DiscordOAuthError,
     build_authorization_url,
@@ -1775,6 +1776,46 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
             return (str(error), 400)
         flash("History entry removed.")
         return redirect(url_for("employee_history", record_id=record_id))
+
+    @app.get("/employees/import-discord-history")
+    @require_login
+    @require_root
+    def employee_import_discord():
+        plan = build_discord_plan(
+            store.list_employee_records(), store.list_employee_events()
+        )
+        return render_template("employee_import.html", plan=plan)
+
+    @app.post("/employees/import-discord-history")
+    @require_login
+    @require_root
+    def employee_import_discord_run():
+        user = _session_user()
+        assert user is not None
+        plan = build_discord_plan(
+            store.list_employee_records(), store.list_employee_events()
+        )
+        added, failed = 0, []
+        # Oldest first, so a strike's 1/3, 2/3 chain comes out the way it was issued.
+        for row in plan:
+            if row.state != "add":
+                continue
+            try:
+                store.add_employee_event(
+                    row.record_id,
+                    event_type=row.event_type,
+                    event_date=row.date,
+                    reason=row.reason,
+                    actor_id=user.discord_id,
+                )
+            except ValueError as error:
+                failed.append(f"{row.record_name} {row.date}: {error}")
+            else:
+                added += 1
+        flash(f"Imported {added} warning/strike entries.")
+        for line in failed:
+            flash(f"Skipped {line}")
+        return redirect(url_for("employee_import_discord"))
 
     def _sheets_state_path() -> Path:
         return Path(settings.hayes_database_path).resolve().parent / "sheets_sync_state.json"

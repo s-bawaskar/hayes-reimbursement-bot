@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}Import Discord History — Hayes Auto Body Shop{% endblock %}
+{% block content %}
+{% set to_add = plan | selectattr('state', 'equalto', 'add') | list %}
+{% set unmatched = plan | rejectattr('state', 'in', ['add', 'exists']) | list %}
+<div>
+  <h1 class="font-display text-2xl font-semibold tracking-tight text-ink dark:text-night">Import Discord History</h1>
+  <p class="mt-1 text-sm text-ink-muted dark:text-night-muted">
+    Past warnings and strikes from the old Discord announcements, dated as posted (IST). Each person is matched to an employee record by name.
+    Anything already on a record is skipped, so this is safe to run twice. Commission fines are not included; they live on the Commissions page.
+  </p>
+</div>
+
+<section class="mt-6 rounded-lg border border-rule bg-paper-raised p-5 shadow-sm dark:border-graphite-600 dark:bg-graphite-800">
+  <p class="text-sm text-ink dark:text-night">
+    <strong>{{ to_add | length }}</strong> to add,
+    <strong>{{ plan | selectattr('state', 'equalto', 'exists') | list | length }}</strong> already there,
+    <strong>{{ unmatched | length }}</strong> not matched.
+  </p>
+  {% if unmatched %}
+  <p class="mt-2 text-sm text-hazard-800 dark:text-hazard-200">
+    Unmatched names are skipped. Add or rename the employee record and reload this page to pick them up.
+  </p>
+  {% endif %}
+  <form method="post" action="{{ url_for('employee_import_discord_run') }}" class="mt-4 flex justify-end"
+        data-confirm="Add {{ to_add | length }} warning/strike entries to the employee histories?" data-confirm-label="Import">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button type="submit" {{ 'disabled' if not to_add }}
+            class="rounded-md bg-steel-600 px-4 py-2 text-sm font-semibold text-paper-raised shadow-sm transition-colors hover:bg-steel-700 disabled:cursor-not-allowed disabled:opacity-50">
+      Import {{ to_add | length }} entries
+    </button>
+  </form>
+</section>
+
+<div class="mt-6 overflow-x-auto rounded-lg border border-rule shadow-sm dark:border-graphite-600">
+  <table class="min-w-full divide-y divide-rule dark:divide-graphite-600">
+    <thead class="bg-paper dark:bg-graphite-700/50">
+      <tr>
+        {% for heading in ('Date', 'Type', 'Discord name', 'Employee record', 'Reason', 'Status') %}
+        <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">{{ heading }}</th>
+        {% endfor %}
+      </tr>
+    </thead>
+    <tbody class="divide-y divide-rule bg-paper-raised text-sm text-ink dark:divide-graphite-600 dark:bg-graphite-800 dark:text-night">
+      {% for row in plan %}
+      <tr>
+        <td class="whitespace-nowrap px-4 py-2 font-mono">{{ row.date }}</td>
+        <td class="px-4 py-2">{{ row.event_type }}</td>
+        <td class="px-4 py-2">{{ row.discord_name }}</td>
+        <td class="px-4 py-2">{{ row.record_name or '—' }}</td>
+        <td class="px-4 py-2 text-ink-muted dark:text-night-muted">{{ row.reason }}</td>
+        <td class="whitespace-nowrap px-4 py-2 {{ 'text-hazard-800 dark:text-hazard-200' if row.state not in ('add', 'exists') else '' }}">
+          {{ {'add': 'Will add', 'exists': 'Already there'}.get(row.state, row.state | capitalize) }}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

@@ -9,6 +9,10 @@
   </div>
   <div class="flex flex-wrap gap-2">
     {% if is_admin_user %}
+    <a href="{{ url_for('employee_import_discord') }}"
+       class="rounded-md border border-rule bg-paper-raised px-4 py-2 text-sm font-semibold text-ink shadow-sm transition-colors hover:bg-paper dark:border-graphite-600 dark:bg-graphite-700 dark:text-night dark:hover:bg-graphite-600">
+      Import Discord History
+    </a>
     <button type="button" id="fill-missing-open"
             class="rounded-md border border-rule bg-paper-raised px-4 py-2 text-sm font-semibold text-ink shadow-sm transition-colors hover:bg-paper dark:border-graphite-600 dark:bg-graphite-700 dark:text-night dark:hover:bg-graphite-600">
       Fill Missing Details
