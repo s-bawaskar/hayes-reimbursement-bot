@@ -2156,6 +2156,17 @@ class ReceiptStore:
             raise ValueError("Employee record not found")
         if record["status"] != "Active":
             raise ValueError("Only active staff can go on LOA")
+        # Windows must not overlap (even by a day): the events are paired in
+        # date order, so interleaved windows would leave one open-ended.
+        existing = [
+            e
+            for e in self.list_employee_events(record_id)
+            if e["event_type"] in ("LOA Start", "LOA End")
+        ]
+        for old_start, old_end in self.loa_pairs(existing):
+            old_last = old_end["event_date"] if old_end else "9999-12-31"
+            if start_date <= old_last and old_start["event_date"] <= end_date:
+                raise ValueError("That overlaps an LOA already logged for them")
         for kind, day, why in (("LOA Start", start_date, reason), ("LOA End", end_date, "")):
             self.add_employee_event(
                 record_id, event_type=kind, event_date=day, reason=why, actor_id=actor_id

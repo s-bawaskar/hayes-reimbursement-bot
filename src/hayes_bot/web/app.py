@@ -1782,6 +1782,11 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
     def employee_history_add(record_id: int):
         user = _session_user()
         assert user is not None
+        if request.form.get("event_type", "").startswith("LOA"):
+            # An LOA is always logged as a start/end pair via /leave; a lone
+            # half would never pair up.
+            flash("Log leave with the Log LOA form.")
+            return redirect(url_for("employee_history", record_id=record_id))
         try:
             store.add_employee_event(
                 record_id,

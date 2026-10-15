@@ -148,6 +148,23 @@ def test_loa_sets_status_by_date_keeps_reason_off_the_sheet_and_counts_week_days
     assert not store.list_employee_events(rid)
 
 
+def test_overlapping_or_touching_loa_windows_are_refused(store) -> None:
+    rid = record_id(store, "1001")
+    log = lambda a, b: store.add_employee_leave(  # noqa: E731
+        rid, start_date=a, end_date=b, reason="trip", actor_id="u-root"
+    )
+    log("2026-11-10", "2026-11-20")
+    for a, b in (("2026-11-15", "2026-11-25"), ("2026-11-01", "2026-11-10"),
+                 ("2026-11-12", "2026-11-14"), ("2026-11-05", "2026-11-30")):  # fmt: skip
+        with pytest.raises(ValueError, match="overlaps"):
+            log(a, b)
+    log("2026-11-21", "2026-11-22")  # the day after is fine
+    pairs = store.loa_pairs(store.list_employee_events(rid))
+    assert [(s["event_date"], e["event_date"]) for s, e in pairs] == [
+        ("2026-11-10", "2026-11-20"), ("2026-11-21", "2026-11-22")
+    ]  # fmt: skip
+
+
 def test_strikes_count_cap_and_need_a_reason(store) -> None:
     rid = record_id(store, "1001")
     first = date.today() - timedelta(days=3)
