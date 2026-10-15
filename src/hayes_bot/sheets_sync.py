@@ -765,8 +765,8 @@ def roster_tab(store: ReceiptStore, *, active_only: bool) -> TabData:
 
     header: list[object] = [
         "Sr. No.", "Name", "CID", "Phone Number", "Discord ID", "Rank", "Status",
-        "Rockstar License ID", "Joining Date", "Last Promotion Date", "LOA Start Date",
-        "LOA End Date", "Strikes", "Tow Truck", "Vehicle Number", "Date Left", "Reason", "NOC",
+        "Rockstar License ID", "Joining Date", "Date Rejoined", "Last Promotion Date",
+        "LOA Start Date", "LOA End Date", "Strikes", "Tow Truck", "Vehicle Number", "Date Left", "Reason", "NOC",
     ]  # fmt: skip
     body: Rows = []
     records = store.list_employee_records(status="Active" if active_only else None)
@@ -837,6 +837,7 @@ def _roster_row(
         record["status"],
         record["rockstar_license"] or "",
         format_date(record["date_joined"]),
+        _latest(events, "Rejoined"),
         _latest(events, "Promoted"),
         _latest(events, "LOA Start"),
         _latest(events, "LOA End"),

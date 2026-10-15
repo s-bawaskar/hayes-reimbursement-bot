@@ -655,3 +655,18 @@ def test_roster_heading_is_a_live_headcount_over_the_status_column(store) -> Non
     assert f'COUNTIF({column}{tab.first_body_row + 1}:{column}' in heading
     assert "VACANT: \" & (25 - " in heading
     assert str(roster_tab(store, active_only=False).heading) == "Employee Records"
+
+
+def test_roster_shows_when_someone_rejoined_next_to_when_they_joined(store) -> None:
+    rid = record_id(store, "1001")
+    store.add_employee_event(
+        rid, event_type="Left", event_date="2026-09-01", leave_status="Resigned", actor_id="u-root"
+    )
+    store.add_employee_event(rid, event_type="Rejoined", event_date="2026-10-02", actor_id="u-root")
+
+    tab = roster_tab(store, active_only=True)
+    ann = next(r for r in tab.body if len(r) > 1 and r[1] == "Ann")
+
+    assert ann[tab.header.index("Date Rejoined")] == "02/10/2026"
+    assert tab.header.index("Date Rejoined") == tab.header.index("Joining Date") + 1
+    assert ann[tab.header.index("Date Left")] == ""
