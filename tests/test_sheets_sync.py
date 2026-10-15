@@ -668,5 +668,23 @@ def test_roster_shows_when_someone_rejoined_next_to_when_they_joined(store) -> N
     ann = next(r for r in tab.body if len(r) > 1 and r[1] == "Ann")
 
     assert ann[tab.header.index("Date Rejoined")] == "02/10/2026"
-    assert tab.header.index("Date Rejoined") == tab.header.index("Joining Date") + 1
+    order = ["Joining Date", "Date Left", "Reason", "Date Rejoined", "LOA Start Date",
+             "LOA End Date", "Strikes", "Last Promotion Date"]
+    start = tab.header.index("Joining Date")
+    assert tab.header[start : start + len(order)] == order
     assert ann[tab.header.index("Date Left")] == ""
+
+
+def test_commission_position_falls_back_to_the_employee_record(store) -> None:
+    period = store.create_period("2026-08-10", "2026-08-16")
+    store.ensure_commission_payments_for_period(period, amount_due_cents=1_500_000)
+    store.set_profile_role("u-ann", "", actor_id="u-root")
+    store.add_employee_event(
+        record_id(store, "1001"), event_type="Promoted", event_date="2026-08-10",
+        to_position="Intern Mechanic", actor_id="u-root",
+    )  # fmt: skip
+
+    ((_, tab),) = commission_tabs(store)
+
+    ann = next(r for r in tab.body if r[1] == "Ann")
+    assert ann[tab.header.index("POSITION")] == "Intern Mechanic"

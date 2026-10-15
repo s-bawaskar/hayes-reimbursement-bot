@@ -765,8 +765,9 @@ def roster_tab(store: ReceiptStore, *, active_only: bool) -> TabData:
 
     header: list[object] = [
         "Sr. No.", "Name", "CID", "Phone Number", "Discord ID", "Rank", "Status",
-        "Rockstar License ID", "Joining Date", "Date Rejoined", "Last Promotion Date",
-        "LOA Start Date", "LOA End Date", "Strikes", "Tow Truck", "Vehicle Number", "Date Left", "Reason", "NOC",
+        "Rockstar License ID", "Joining Date", "Date Left", "Reason", "Date Rejoined",
+        "LOA Start Date", "LOA End Date", "Strikes", "Last Promotion Date", "Tow Truck",
+        "Vehicle Number", "NOC",
     ]  # fmt: skip
     body: Rows = []
     records = store.list_employee_records(status="Active" if active_only else None)
@@ -837,15 +838,15 @@ def _roster_row(
         record["status"],
         record["rockstar_license"] or "",
         format_date(record["date_joined"]),
+        format_date(record["date_left"]),
+        record["reason"] or "",
         _latest(events, "Rejoined"),
-        _latest(events, "Promoted"),
         _latest(events, "LOA Start"),
         _latest(events, "LOA End"),
         f"{strikes}/3" if strikes else "",
+        _latest(events, "Promoted"),
         truck["truck_model"] if truck else "",
         truck["truck_number"] if truck else "",
-        format_date(record["date_left"]),
-        record["reason"] or "",
         "" if record["status"] == "Active" else record["noc_status"],
     ]
 
@@ -952,6 +953,12 @@ def commission_tabs(
         "DATE OF PAYMENT", "SIGNATURE",
     ]  # fmt: skip
     tabs: list[tuple[str, TabData]] = []
+    # A login profile can have no role yet; the roster knows their position.
+    positions: dict[str, str] = {}
+    for record in store.list_employee_records():
+        for key in (record["discord_id"], record["character_id"]):
+            if key and record["position"]:
+                positions.setdefault(str(key), record["position"])
     for period in reversed(store.list_periods(limit=weeks)):
         starts = datetime.strptime(period["starts_on"], "%Y-%m-%d")
         ends = datetime.strptime(period["ends_on"], "%Y-%m-%d")
@@ -977,7 +984,11 @@ def commission_tabs(
                     row["ingame_name"],
                     row["cid"],
                     _phone_for(store, row["discord_id"]),
-                    _rank_label(row["role"]),
+                    _rank_label(
+                        row["role"]
+                        or positions.get(str(row["discord_id"]))
+                        or positions.get(str(row["cid"]))
+                    ),
                     amount,
                     status,
                     format_date(row["paid_at"]) if row["paid"] else "",
