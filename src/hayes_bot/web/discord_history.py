@@ -139,19 +139,26 @@ def match_record(name: str, records: Sequence[Any]) -> tuple[Any | None, str]:
     table, then the full name, then a unique first-name or partial match so
     "Pardhan" finds "Pardhan Singh".
     """
-    wanted = _norm(ALIASES.get(_norm(name), name))
-    exact = [r for r in records if _norm(r["character_name"]) == wanted]
-    if len(exact) == 1:
-        return exact[0], ""
-    partial = [
-        r
-        for r in records
-        if wanted in _norm(r["character_name"]).split()
-        or wanted in _norm(r["character_name"])
-    ]
-    if len(partial) == 1:
-        return partial[0], ""
-    return None, "ambiguous" if partial or len(exact) > 1 else "no match"
+    target = _norm(ALIASES.get(_norm(name), name))
+    # The alias target first, then the name as written (the record may carry
+    # either), then the target's first name to forgive a spelling difference.
+    tries = [target, _norm(name), target.split()[0]]
+    why = "no match"
+    for wanted in dict.fromkeys(tries):
+        exact = [r for r in records if _norm(r["character_name"]) == wanted]
+        if len(exact) == 1:
+            return exact[0], ""
+        partial = [
+            r
+            for r in records
+            if wanted in _norm(r["character_name"]).split()
+            or wanted in _norm(r["character_name"])
+        ]
+        if len(partial) == 1:
+            return partial[0], ""
+        if partial or len(exact) > 1:
+            why = "ambiguous"
+    return None, why
 
 
 @dataclass
