@@ -41,6 +41,7 @@ from flask import (
     Flask,
     Response,
     flash,
+    g,
     redirect,
     render_template,
     request,
@@ -266,6 +267,18 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
     app.config["SESSION_COOKIE_SECURE"] = settings.discord_redirect_uri.startswith("https://")
     app.jinja_env.filters["ist"] = _format_ist
 
+    def cached_profile(discord_id: str):
+        """`store.get_profile`, remembered for the rest of this request.
+
+        The nav context processor and the login decorators each look up the
+        same profile on every page. Only those read-only gates use this, so a
+        route that edits a profile still reads fresh data from the store.
+        """
+        cache = g.setdefault("_profile_cache", {})
+        if discord_id not in cache:
+            cache[discord_id] = store.get_profile(discord_id)
+        return cache[discord_id]
+
     def csrf_token() -> str:
         """This session's CSRF token, created on first use."""
         token = session.get("csrf_token")
@@ -324,7 +337,7 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
         """
         user = _session_user()
         is_admin_user = is_admin(settings, user.discord_id) if user is not None else False
-        profile = store.get_profile(user.discord_id) if user is not None else None
+        profile = cached_profile(user.discord_id) if user is not None else None
         display_name = profile["ingame_name"] if profile is not None else (
             user.username if user is not None else None
         )
@@ -372,7 +385,7 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
         def wrapped(*args: object, **kwargs: object):
             user = _session_user()
             assert user is not None, "require_profile must run after require_login"
-            profile = store.get_profile(user.discord_id)
+            profile = cached_profile(user.discord_id)
             if profile is None:
                 return redirect(url_for("complete_profile_form"))
             if profile["status"] != "approved":
@@ -495,7 +508,7 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
                 store.set_profile_role(user.discord_id, "Sarkaar", actor_id=user.discord_id)
         return redirect(url_for("index"))
 
-    @app.get("/logout")
+    @app.post("/logout")
     def logout():
         session.clear()
         return redirect(url_for("index"))
@@ -935,7 +948,7 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
         last_week_starts_on = week_window.starts_on - timedelta(days=7)
 
         stats = {
-            "active_staff": len(store.list_employee_records(status="Active")),
+            "active_staff": store.count_employee_records(status="Active"),
             "period_paid_cents": sum(row["total_cents"] for row in period_totals),
             "all_time_paid_cents": sum(row["total_cents"] for row in all_time_totals),
             "period_top_name": _display_name_for(period_top["author_id"]) if period_top else None,
@@ -952,7 +965,7 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
                 last_week_starts_on.isoformat(),
                 exclude_discord_ids=settings.sarkaar_discord_ids,
             )[1],
-            "open_tickets": len(store.registered_channel_ids()),
+            "pending_signups": len(store.list_profiles(status="pending")),
         }
         return render_template("dashboard.html", stats=stats, week_window=week_window)
 
@@ -987,7 +1000,9 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
                     "can_delete": can_delete,
                 }
             )
-        all_profiles = store.list_profiles()
+        # With no filter the list above is already everyone; only re-query
+        # when a search or status filter narrowed it.
+        all_profiles = profiles if not (search or status_filter) else store.list_profiles()
         counts = {
             "total": len(all_profiles),
             "approved": sum(1 for p in all_profiles if p["status"] == "approved"),
@@ -2402,11 +2417,20 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
         total = store.count_audit_events()
         total_pages = max(1, -(-total // per_page))  # ceiling division
         page = min(max(1, request.args.get("page", 1, type=int) or 1), total_pages)
+        # One lookup per distinct actor, not per row: a page of 50 events is
+        # usually only a handful of people.
+        actor_names: dict[str, str] = {}
+
+        def actor_name(actor_id: str) -> str:
+            if actor_id not in actor_names:
+                actor_names[actor_id] = _display_name_for(actor_id)
+            return actor_names[actor_id]
+
         rows = [
             {
                 "created_at": event["created_at"],
                 "event_type": event["event_type"],
-                "actor": _display_name_for(event["actor_id"]) if event["actor_id"] else "System",
+                "actor": actor_name(event["actor_id"]) if event["actor_id"] else "System",
                 "details": json.loads(event["details_json"]) if event["details_json"] else {},
             }
             for event in store.list_audit_events(limit=per_page, offset=(page - 1) * per_page)

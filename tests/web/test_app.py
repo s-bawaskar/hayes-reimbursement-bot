@@ -173,7 +173,8 @@ def test_logout_clears_the_session(tmp_path) -> None:
     client = app.test_client()
     logged_in_client(client)
 
-    logout_response = client.get("/logout")
+    assert client.get("/logout").status_code == 405
+    logout_response = client.post("/logout")
     assert logout_response.status_code == 302
 
     protected_response = client.get("/")

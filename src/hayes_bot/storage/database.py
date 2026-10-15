@@ -1838,6 +1838,15 @@ class ReceiptStore:
             ),
         )
 
+    def count_employee_records(self, *, status: str | None = None) -> int:
+        if status:
+            row = self._connection.execute(
+                "SELECT COUNT(*) AS n FROM employee_records WHERE status = ?", (status,)
+            ).fetchone()
+        else:
+            row = self._connection.execute("SELECT COUNT(*) AS n FROM employee_records").fetchone()
+        return int(row["n"])
+
     def get_employee_record(self, record_id: int) -> sqlite3.Row | None:
         return self._connection.execute(
             "SELECT * FROM employee_records WHERE id = ?", (record_id,)

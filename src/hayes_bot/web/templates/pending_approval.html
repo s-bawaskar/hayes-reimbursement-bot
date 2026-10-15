@@ -28,9 +28,12 @@
       your access before you can submit receipts.
     </p>
   {% endif %}
-  <a href="{{ url_for('logout') }}"
+  <form method="post" action="{{ url_for('logout') }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <button type="submit"
      class="mt-8 inline-block rounded-md border border-rule bg-paper-raised px-5 py-2.5 text-sm font-semibold text-ink shadow-sm transition-colors hover:bg-paper dark:border-graphite-600 dark:bg-graphite-800 dark:text-night dark:hover:bg-graphite-700">
     Log Out
-  </a>
+  </button>
+</form>
 </div>
 {% endblock %}
