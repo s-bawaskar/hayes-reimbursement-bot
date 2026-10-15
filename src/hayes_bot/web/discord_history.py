@@ -66,6 +66,25 @@ REINSTATED: tuple[tuple[str, tuple[str, ...]], ...] = (
 )
 REINSTATED_AS = "Mechanic"
 
+# Intern Mechanic -> Mechanic promotions: (date, people). History-only; the
+# records already show Mechanic. Dates are Sarkaar's sheet where it has one.
+PROMOTED: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("2026-08-21", ("Henry Wick",)),
+    ("2026-08-23", ("Max Patel",)),
+    ("2026-08-24", ("Millie Jones", "Lisa Clayton", "Aryan Agarwal")),
+    ("2026-08-25", ("Samay Lala",)),
+    ("2026-09-06", ("Mayank Baisla",)),
+    ("2026-09-08", ("Leo Shelby",)),
+    ("2026-09-12", ("Dino James",)),
+    ("2026-09-14", ("Jack Willson", "Michael Bablu")),
+    ("2026-09-24", ("Arthur Gangay",)),
+    ("2026-09-26", ("Oggy Oberoi",)),
+    ("2026-10-02", ("Edwards Gogo", "Alex Mersain")),
+    ("2026-10-03", ("Lalu Patel",)),
+    ("2026-10-13", ("Yuvi Thakur",)),
+)
+PROMOTED_FROM, PROMOTED_TO = "Intern Mechanic", "Mechanic"
+
 # Still owed at the final amount (confirmed by Sarkaar).
 STILL_OWED = {"zaisha", "baali singh"}
 
@@ -185,6 +204,7 @@ class Row:
     record_name: str
     state: str  # "add" | "exists" | "no match" | "ambiguous"
     to_position: str = ""
+    from_position: str = ""
 
 
 def build_plan(
@@ -201,10 +221,16 @@ def build_plan(
         (e["employee_record_id"], e["event_type"], e["event_date"], e["reason"] or "")
         for e in existing
     }
+    # A promotion/leave/return already on a record that day counts as there,
+    # whatever its wording (the site or the sheet import may have added it).
+    have_any = {(rid, kind, day) for rid, kind, day, _ in have}
     by_id = {r["id"]: r for r in records}
     overrides = overrides or {}
     events = list(EVENTS) + [
         (day, "Note", reason, (person,)) for day, reason, person in commission_notes()
+    ] + [
+        (day, "Promoted", f"Promoted from {PROMOTED_FROM} to {PROMOTED_TO}", people)
+        for day, people in PROMOTED
     ] + [
         (day, "Left", "Resigned (own request)", people) for day, people in RESIGNED
     ] + [
@@ -225,12 +251,17 @@ def build_plan(
             if record["id"] in seen:
                 continue
             seen.add(record["id"])
-            exists = (record["id"], event_type, date, reason) in have
+            exists = (record["id"], event_type, date, reason) in have or (
+                event_type in ("Promoted", "Left", "Rejoined")
+                and (record["id"], event_type, date) in have_any
+            )
             rows.append(
                 Row(
                     date, event_type, reason, person, record["id"],
                     record["character_name"], "exists" if exists else "add",
-                    REINSTATED_AS if event_type == "Rejoined" else "",
+                    REINSTATED_AS if event_type == "Rejoined"
+                    else PROMOTED_TO if event_type == "Promoted" else "",
+                    PROMOTED_FROM if event_type == "Promoted" else "",
                 )
             )
     return rows

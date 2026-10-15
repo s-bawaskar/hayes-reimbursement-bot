@@ -1955,6 +1955,7 @@ class ReceiptStore:
         leave_status: str = "Left",
         actor_id: str,
         record_only: bool = False,
+        from_position: str | None = None,
     ) -> int:
         """Log a dated event on an employee's history.
 
@@ -1968,7 +1969,9 @@ class ReceiptStore:
 
         Rejoined with a position reinstates them in that role. `record_only`
         just logs the event on the timeline (for back-filling something that
-        already happened) without touching the record's status or position.
+        already happened) without touching the record's status or position;
+        `from_position` then names the rank they moved from, since the record
+        already shows the new one.
         """
         if event_type not in EMPLOYEE_EVENT_TYPES:
             raise ValueError(f"Unknown event type: {event_type!r}")
@@ -1994,7 +1997,8 @@ class ReceiptStore:
             ).fetchone()
             if record is None:
                 raise ValueError("Employee record not found")
-            from_position = record["position"] or ""
+            if from_position is None:
+                from_position = record["position"] or ""
             if not record_only and event_type == "Left" and record["status"] != "Active":
                 raise ValueError("They have already left")
             if not record_only and event_type == "Rejoined" and record["status"] == "Active":

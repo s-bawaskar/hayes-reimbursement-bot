@@ -119,3 +119,18 @@ def test_reinstate_button_brings_a_leaver_back_in_a_chosen_role(tmp_path) -> Non
     assert last["reason"] == "Reinstated as Mechanic - Asked to return"
     assert b'id="reinstate"' not in client.get(f"/employees/{leo}/history").data
     store.close()
+
+
+def test_past_promotions_are_logged_as_intern_to_mechanic_without_moving_anyone(tmp_path) -> None:
+    store, client = _setup(tmp_path)
+    leo = _record(store, "Leo Shelby")
+
+    client.post("/employees/import-discord-history")
+    client.post("/employees/import-discord-history")
+
+    promoted = [e for e in store.list_employee_events(leo["id"]) if e["event_type"] == "Promoted"]
+    assert [(e["event_date"], e["from_position"], e["to_position"]) for e in promoted] == [
+        ("2026-09-08", "Intern Mechanic", "Mechanic")
+    ]
+    assert _record(store, "Leo Shelby")["position"] == leo["position"]
+    store.close()

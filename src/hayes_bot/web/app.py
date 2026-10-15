@@ -1841,10 +1841,11 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
                     event_date=row.date,
                     reason=row.reason,
                     to_position=row.to_position,
+                    from_position=row.from_position or None,
                     actor_id=user.discord_id,
-                    # Past resignations and comebacks are only logged; those people
-                    # are Active again already.
-                    record_only=row.event_type in ("Left", "Rejoined"),
+                    # Past promotions, resignations and comebacks are only logged:
+                    # the records already show where those people ended up.
+                    record_only=row.event_type in ("Promoted", "Left", "Rejoined"),
                 )
             except ValueError as error:
                 failed.append(f"{row.record_name} {row.date}: {error}")
