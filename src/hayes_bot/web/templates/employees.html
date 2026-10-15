@@ -48,11 +48,11 @@
       <tr>
         <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Name</th>
         <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">CID</th>
-        <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">DC ID</th>
+        <th class="hidden px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted xl:table-cell">DC ID</th>
         <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Position</th>
         <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Status</th>
         <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Date Joined</th>
-        <th class="sticky right-0 bg-paper px-4 py-3 text-right text-xs font-semibold uppercase tracking-wide text-ink-muted shadow-[-8px_0_8px_-8px_rgba(0,0,0,0.35)] dark:bg-graphite-800 dark:text-night-muted">Actions</th>
+        <th class="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Actions</th>
       </tr>
     </thead>
     <tbody class="divide-y divide-rule bg-paper-raised dark:divide-graphite-600 dark:bg-graphite-800">
@@ -60,7 +60,7 @@
       <tr class="transition-colors hover:bg-paper dark:hover:bg-graphite-700/50">
         <td class="px-4 py-3 align-middle text-sm font-medium text-ink dark:text-night">{{ row['character_name'] }}</td>
         <td class="px-4 py-3 align-middle font-mono text-sm text-ink dark:text-night">{{ row['character_id'] }}</td>
-        <td class="px-4 py-3 align-middle font-mono text-sm text-ink-muted dark:text-night-muted">{{ row['discord_id'] or '—' }}</td>
+        <td class="hidden px-4 py-3 align-middle font-mono text-sm text-ink-muted dark:text-night-muted xl:table-cell">{{ row['discord_id'] or '—' }}</td>
         <td class="px-4 py-3 align-middle text-sm">
           {% if row['position'] %}
             {{ tag(row['position'], 'steel') }}
@@ -78,8 +78,8 @@
           {% endif %}
         </td>
         <td class="whitespace-nowrap px-4 py-3 align-middle font-mono text-sm text-ink-muted dark:text-night-muted">{{ row['date_joined'] or '—' }}</td>
-        <td class="sticky right-0 bg-paper-raised px-4 py-3 align-middle text-right text-sm shadow-[-8px_0_8px_-8px_rgba(0,0,0,0.35)] dark:bg-graphite-800">
-          <div class="flex flex-nowrap items-center justify-end gap-2">
+        <td class="px-4 py-3 align-middle text-right text-sm">
+          <div class="flex flex-wrap items-center justify-end gap-2">
             <button type="button" aria-expanded="false" aria-controls="employee-detail-{{ row['id'] }}"
                     onclick="var d=document.getElementById('employee-detail-{{ row['id'] }}'); var nowHidden=d.classList.toggle('hidden'); this.setAttribute('aria-expanded', nowHidden ? 'false' : 'true'); this.classList.toggle('rotate-90', !nowHidden);"
                     class="inline-flex items-center justify-center rounded p-1.5 text-ink-faint transition-transform hover:bg-paper hover:text-ink-muted dark:hover:bg-graphite-700 dark:hover:text-night-muted">
@@ -124,6 +124,10 @@
       <tr id="employee-detail-{{ row['id'] }}" class="hidden">
         <td colspan="7" class="bg-paper px-4 py-4 dark:bg-graphite-700/30">
           <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div class="xl:hidden">
+              <div class="text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Discord ID</div>
+              <div class="mt-1 break-all font-mono text-sm text-ink dark:text-night">{{ row['discord_id'] or '—' }}</div>
+            </div>
             <div>
               <div class="text-xs font-semibold uppercase tracking-wide text-ink-muted dark:text-night-muted">Phone Number</div>
               <div class="mt-1 font-mono text-sm text-ink dark:text-night">{{ row['phone_number'] or '—' }}</div>
