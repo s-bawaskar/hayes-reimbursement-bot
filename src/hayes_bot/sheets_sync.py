@@ -89,6 +89,7 @@ COMMISSION_PAID_COLORS: list[ColorRule] = [
 ]
 STATUS_COLORS: list[ColorRule] = [
     ("eq", "Active", *GREEN),
+    ("eq", "LOA", *YELLOW),
     ("eq", "Left", *YELLOW),
     ("eq", "Resigned", *YELLOW),
     ("eq", "Fired", *RED),
@@ -570,7 +571,8 @@ def build_requests(sheet_id: int, tab: TabData, *, existing_rules: int = 0) -> l
                             {
                                 "userEnteredValue": (
                                     f'=AND(${letter}{first + 1}<>"",'
-                                    f'${letter}{first + 1}<>"{tab.dim_unless[1]}")'
+                                    f'${letter}{first + 1}<>"{tab.dim_unless[1]}",'
+                                    f'${letter}{first + 1}<>"LOA")'
                                 )
                             }
                         ],
@@ -762,6 +764,7 @@ def roster_tab(store: ReceiptStore, *, active_only: bool) -> TabData:
     for event in store.list_employee_events():
         events_by_record.setdefault(event["employee_record_id"], []).append(event)
     trucks = {t["discord_id"]: t for t in reversed(store.list_tow_trucks())}
+    on_leave = store.on_leave_record_ids(datetime.now(IST).date().isoformat())
 
     header: list[object] = [
         "Sr. No.", "Name", "CID", "Phone Number", "Discord ID", "Rank", "Status",
@@ -788,7 +791,9 @@ def roster_tab(store: ReceiptStore, *, active_only: bool) -> TabData:
         numbered = 0
         for record in members:
             numbered += 1
-            body.append(_roster_row(store, record, numbered, events_by_record, trucks))
+            body.append(
+                _roster_row(store, record, numbered, events_by_record, trucks, on_leave)
+            )
         for _ in range(SPARE_ROWS_UNDER.get(band, 0)):
             numbered += 1
             body.append([numbered])
@@ -823,9 +828,17 @@ def roster_tab(store: ReceiptStore, *, active_only: bool) -> TabData:
 
 
 def _roster_row(
-    store: ReceiptStore, record, number: int, events_by_record: dict[int, list], trucks: dict
+    store: ReceiptStore,
+    record,
+    number: int,
+    events_by_record: dict[int, list],
+    trucks: dict,
+    on_leave: set[int],
 ) -> list[object]:
     events = events_by_record.get(record["id"], [])
+    # The most recent LOA, as a start/end pair (end blank while open-ended).
+    pairs = store.loa_pairs(e for e in events if e["event_type"] in ("LOA Start", "LOA End"))
+    loa_start, loa_end = pairs[-1] if pairs else (None, None)
     truck = trucks.get(record["discord_id"] or "")
     strikes = store.strike_count(record["id"])
     return [
@@ -835,14 +848,14 @@ def _roster_row(
         record["phone_number"] or "",
         record["discord_id"] or "",
         _rank_label(record["position"]),
-        record["status"],
+        "LOA" if record["id"] in on_leave else record["status"],
         record["rockstar_license"] or "",
         format_date(record["date_joined"]),
         format_date(record["date_left"]),
         record["reason"] or "",
         _latest(events, "Rejoined"),
-        _latest(events, "LOA Start"),
-        _latest(events, "LOA End"),
+        format_date(loa_start["event_date"]) if loa_start else "",
+        format_date(loa_end["event_date"]) if loa_end else "",
         f"{strikes}/3" if strikes else "",
         _latest(events, "Promoted"),
         truck["truck_model"] if truck else "",
@@ -871,7 +884,8 @@ def history_tab(store: ReceiptStore) -> TabData:
                 e["character_id"],
                 e["event_type"],
                 *_from_to(store, e),
-                e["reason"] or "",
+                # An LOA's reason stays on the site; only its dates go to the sheet.
+                "" if e["event_type"].startswith("LOA") else e["reason"] or "",
                 _name_for(store, e["created_by"]),
                 format_time(e["created_at"]),
             ],

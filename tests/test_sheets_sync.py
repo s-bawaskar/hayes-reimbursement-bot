@@ -106,6 +106,48 @@ def test_promotion_moves_position_and_shows_on_the_roster(store) -> None:
     assert ann[header.index("Joining Date")] == "10/08/2026"
 
 
+def test_loa_sets_status_by_date_keeps_reason_off_the_sheet_and_counts_week_days(store) -> None:
+    rid = record_id(store, "1001")
+    today = datetime.now(IST).date()
+    with pytest.raises(ValueError, match="before it starts"):
+        store.add_employee_leave(
+            rid, start_date=today.isoformat(), end_date=(today - timedelta(days=1)).isoformat(),
+            reason="trip", actor_id="u-root",
+        )  # fmt: skip
+    with pytest.raises(ValueError, match="reason"):
+        store.add_employee_leave(
+            rid, start_date=today.isoformat(), end_date=today.isoformat(), reason=" ",
+            actor_id="u-root",
+        )  # fmt: skip
+    store.add_employee_leave(
+        rid, start_date=today.isoformat(), end_date=(today + timedelta(days=2)).isoformat(),
+        reason="Family trip", actor_id="u-root",
+    )  # fmt: skip
+
+    tab = roster_tab(store, active_only=True)
+    ann = next(r for r in tab.body if len(r) > 1 and r[1] == "Ann")
+    assert ann[tab.header.index("Status")] == "LOA"
+    assert ann[tab.header.index("LOA Start Date")] == format_date(today.isoformat())
+    assert ann[tab.header.index("LOA End Date")] == format_date(
+        (today + timedelta(days=2)).isoformat()
+    )
+    history = history_tab(store)
+    loa_rows = [r for r in history.body if str(r[3]).startswith("LOA")]
+    assert len(loa_rows) == 2 and all("Family trip" not in str(r) for r in loa_rows)
+
+    monday = today - timedelta(days=today.weekday())
+    sunday = monday + timedelta(days=6)
+    days = store.leave_days_by_discord_id(monday.isoformat(), sunday.isoformat())
+    assert days["u-ann"] == min(3, (sunday - today).days + 1)
+
+    # Once the window has passed they are Active again; removing one half removes both.
+    assert rid in store.on_leave_record_ids(today.isoformat())
+    assert rid not in store.on_leave_record_ids((today + timedelta(days=3)).isoformat())
+    start = next(e for e in store.list_employee_events(rid) if e["event_type"] == "LOA Start")
+    store.delete_employee_event(start["id"], actor_id="u-root")
+    assert not store.list_employee_events(rid)
+
+
 def test_strikes_count_cap_and_need_a_reason(store) -> None:
     rid = record_id(store, "1001")
     first = date.today() - timedelta(days=3)
@@ -386,7 +428,9 @@ def test_left_employees_get_a_pink_row_rule_only_on_the_all_records_tab(store) -
         ]
 
     assert formulas(roster_tab(store, active_only=True)) == []
-    assert formulas(roster_tab(store, active_only=False)) == ['=AND($H5<>"",$H5<>"Active")']
+    assert formulas(roster_tab(store, active_only=False)) == [
+        '=AND($H5<>"",$H5<>"Active",$H5<>"LOA")'
+    ]
 
 
 def test_every_week_gets_its_own_numbered_tab_oldest_first(store) -> None:

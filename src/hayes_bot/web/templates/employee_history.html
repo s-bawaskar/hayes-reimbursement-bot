@@ -11,7 +11,7 @@
     <p class="mt-1 flex flex-wrap items-center gap-2 text-sm text-ink-muted dark:text-night-muted">
       <span class="font-mono">CID {{ record['character_id'] }}</span>
       {% if record['position'] %}{{ tag(record['position'], 'steel') }}{% endif %}
-      {{ tag(record['status'], 'green' if record['status'] == 'Active' else 'caution') }}
+      {% if on_leave %}{{ tag('LOA', 'caution') }}{% else %}{{ tag(record['status'], 'green' if record['status'] == 'Active' else 'caution') }}{% endif %}
     </p>
   </div>
   <div class="flex flex-wrap gap-3">
@@ -51,6 +51,31 @@
     </div>
     <div class="flex justify-end">
       <button type="submit" class="rounded-md bg-steel-600 px-4 py-2 text-sm font-semibold text-paper-raised shadow-sm transition-colors hover:bg-steel-700">Reinstate</button>
+    </div>
+  </form>
+</section>
+{% endif %}
+
+{% if record['status'] == 'Active' %}
+<section class="mt-6 rounded-lg border border-rule bg-paper-raised p-5 shadow-sm dark:border-graphite-600 dark:bg-graphite-800">
+  <h2 class="font-display text-base font-semibold text-ink dark:text-night">Log LOA</h2>
+  <p class="mt-1 text-sm text-ink-muted dark:text-night-muted">They show as LOA on the roster from the start date to the end date, then go back to Active by themselves. Only the dates reach the sheets; the reason stays here.</p>
+  <form method="post" action="{{ url_for('employee_leave_add', record_id=record['id']) }}" class="mt-4 grid grid-cols-1 items-end gap-4 sm:grid-cols-2 lg:grid-cols-4">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div>
+      <label class="{{ label }}" for="loa_start">Start date</label>
+      <input id="loa_start" type="date" name="start_date" value="{{ today }}" required class="mt-1 {{ field }}">
+    </div>
+    <div>
+      <label class="{{ label }}" for="loa_end">End date</label>
+      <input id="loa_end" type="date" name="end_date" value="{{ today }}" required class="mt-1 {{ field }}">
+    </div>
+    <div class="lg:col-span-2">
+      <label class="{{ label }}" for="loa_reason">Reason</label>
+      <input id="loa_reason" type="text" name="reason" maxlength="300" required class="mt-1 {{ field }}">
+    </div>
+    <div class="sm:col-span-2 lg:col-span-4 flex justify-end">
+      <button type="submit" class="rounded-md bg-steel-600 px-4 py-2 text-sm font-semibold text-paper-raised shadow-sm transition-colors hover:bg-steel-700">Log LOA</button>
     </div>
   </form>
 </section>

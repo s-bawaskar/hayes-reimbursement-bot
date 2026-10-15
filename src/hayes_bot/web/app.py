@@ -1257,6 +1257,9 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
         return render_template(
             "commissions.html",
             rows=rows,
+            loa_days=store.leave_days_by_discord_id(
+                window.starts_on.isoformat(), window.ends_on.isoformat()
+            ),
             week_start=window.starts_on,
             week_end=window.ends_on,
             week_value=window.starts_on.isoformat(),
@@ -1594,6 +1597,9 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
             positions=PROFILE_ROLES,
             noc_statuses=NOC_STATUSES,
             today=datetime.now().astimezone(IST).date().isoformat(),
+            on_leave_ids=store.on_leave_record_ids(
+                datetime.now().astimezone(IST).date().isoformat()
+            ),
         )
 
     @app.post("/employees")
@@ -1747,7 +1753,9 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
             overview=overview,
             strikes=overview["strikes"],
             max_strikes=MAX_STRIKES,
-            event_types=EMPLOYEE_EVENT_TYPES,
+            event_types=[t for t in EMPLOYEE_EVENT_TYPES if not t.startswith("LOA")],
+            on_leave=record["id"]
+            in store.on_leave_record_ids(datetime.now().astimezone(IST).date().isoformat()),
             leave_statuses=EMPLOYEE_STATUSES[1:],
             positions=[p for p in PROFILE_ROLES if p],
             today=datetime.now().astimezone(IST).date().isoformat(),
@@ -1773,6 +1781,26 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
             flash(str(error))
         else:
             flash("Added to the history.")
+        return redirect(url_for("employee_history", record_id=record_id))
+
+    @app.post("/employees/<int:record_id>/leave")
+    @require_login
+    @require_staff_access
+    def employee_leave_add(record_id: int):
+        user = _session_user()
+        assert user is not None
+        try:
+            store.add_employee_leave(
+                record_id,
+                start_date=request.form.get("start_date", ""),
+                end_date=request.form.get("end_date", ""),
+                reason=request.form.get("reason", ""),
+                actor_id=user.discord_id,
+            )
+        except ValueError as error:
+            flash(str(error))
+        else:
+            flash("LOA logged. They show as LOA on the roster while it runs.")
         return redirect(url_for("employee_history", record_id=record_id))
 
     @app.post("/employees/<int:record_id>/reinstate")

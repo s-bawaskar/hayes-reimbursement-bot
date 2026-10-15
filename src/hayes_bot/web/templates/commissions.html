@@ -93,7 +93,10 @@
       {% set fine_eligible = (not row['paid']) and (not row['waived']) and today > week_end %}
       {% set pending = pending_by_target.get(row['id']) %}
       <tr class="transition-colors hover:bg-paper dark:hover:bg-graphite-700/50">
-        <td class="px-4 py-3 align-middle text-sm font-medium text-ink dark:text-night">{{ row['ingame_name'] }}</td>
+        <td class="px-4 py-3 align-middle text-sm font-medium text-ink dark:text-night">{{ row['ingame_name'] }}
+          {% set loa = loa_days.get(row['discord_id'], 0) %}
+          {% if loa %}<div class="mt-1">{{ tag('LOA · ' ~ loa ~ (' day' if loa == 1 else ' days') ~ ' this week', 'caution') }}</div>{% endif %}
+        </td>
         <td class="px-4 py-3 align-middle font-mono text-sm text-ink dark:text-night">{{ row['cid'] }}</td>
         <td class="px-4 py-3 align-middle text-sm">
           {% if row['role'] %}

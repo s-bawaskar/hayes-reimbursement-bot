@@ -2078,7 +2078,19 @@ class ReceiptStore:
             ).fetchone()
             if row is None:
                 raise ValueError("Event not found")
-            connection.execute("DELETE FROM employee_events WHERE id = ?", (event_id,))
+            doomed = [event_id]
+            if row["event_type"] in ("LOA Start", "LOA End"):
+                # An LOA is one pair on the site, so removing either half removes both.
+                events = [
+                    e
+                    for e in self.list_employee_events(row["employee_record_id"])
+                    if e["event_type"] in ("LOA Start", "LOA End")
+                ]
+                for start, end in self.loa_pairs(events):
+                    if event_id in (start["id"], end["id"] if end else None):
+                        doomed = [start["id"], *([end["id"]] if end else [])]
+            for gone in doomed:
+                connection.execute("DELETE FROM employee_events WHERE id = ?", (gone,))
             self._audit(
                 connection,
                 event_type="employee_event_deleted",
@@ -2110,6 +2122,94 @@ class ReceiptStore:
             """,
             params,
         ).fetchall()
+
+    def add_employee_leave(
+        self, record_id: int, *, start_date: str, end_date: str, reason: str, actor_id: str
+    ) -> None:
+        """Log a leave of absence as a dated LOA Start / LOA End pair.
+
+        The reason rides on the start event (the site shows it; the sheets
+        only get the dates). While today falls inside the window the person
+        counts as being on LOA -- see `on_leave_record_ids`.
+        """
+        reason = reason.strip()
+        for day in (start_date, end_date):
+            try:
+                datetime.strptime(day, "%Y-%m-%d")
+            except ValueError:
+                raise ValueError("LOA start and end must be valid dates") from None
+        if end_date < start_date:
+            raise ValueError("LOA can't end before it starts")
+        if not reason:
+            raise ValueError("An LOA needs a reason")
+        record = self.get_employee_record(record_id)
+        if record is None:
+            raise ValueError("Employee record not found")
+        if record["status"] != "Active":
+            raise ValueError("Only active staff can go on LOA")
+        for kind, day, why in (("LOA Start", start_date, reason), ("LOA End", end_date, "")):
+            self.add_employee_event(
+                record_id, event_type=kind, event_date=day, reason=why, actor_id=actor_id
+            )
+
+    @staticmethod
+    def loa_pairs(events: Iterable[sqlite3.Row]) -> list[tuple[sqlite3.Row, sqlite3.Row | None]]:
+        """Pair each LOA Start with the LOA End after it (None while open-ended)."""
+        pairs: list[tuple[sqlite3.Row, sqlite3.Row | None]] = []
+        open_start: sqlite3.Row | None = None
+        for event in events:
+            if event["event_type"] == "LOA Start":
+                if open_start is not None:
+                    pairs.append((open_start, None))
+                open_start = event
+            elif event["event_type"] == "LOA End" and open_start is not None:
+                pairs.append((open_start, event))
+                open_start = None
+        if open_start is not None:
+            pairs.append((open_start, None))
+        return pairs
+
+    def _leave_windows(self) -> dict[int, list[tuple[str, str]]]:
+        """employee_record_id -> [(first day, last day)]; last day "" if open-ended."""
+        by_record: dict[int, list[sqlite3.Row]] = {}
+        for event in self.list_employee_events():
+            if event["event_type"] in ("LOA Start", "LOA End"):
+                by_record.setdefault(event["employee_record_id"], []).append(event)
+        return {
+            record_id: [
+                (start["event_date"], end["event_date"] if end else "")
+                for start, end in self.loa_pairs(events)
+            ]
+            for record_id, events in by_record.items()
+        }
+
+    def on_leave_record_ids(self, today: str) -> set[int]:
+        """Active staff whose LOA window covers `today` (YYYY-MM-DD)."""
+        active = {r["id"] for r in self.list_employee_records(status="Active")}
+        return {
+            record_id
+            for record_id, windows in self._leave_windows().items()
+            if record_id in active and any(s <= today and (not e or today <= e) for s, e in windows)
+        }
+
+    def leave_days_by_discord_id(self, starts_on: str, ends_on: str) -> dict[str, int]:
+        """Days of LOA falling inside a week (inclusive), keyed by Discord ID."""
+        first = datetime.strptime(starts_on, "%Y-%m-%d").date()
+        last = datetime.strptime(ends_on, "%Y-%m-%d").date()
+        windows = self._leave_windows()
+        days: dict[str, int] = {}
+        for record in self.list_employee_records():
+            discord_id = (record["discord_id"] or "").strip()
+            if not discord_id or record["id"] not in windows:
+                continue
+            counted: set = set()
+            for start, end in windows[record["id"]]:
+                low = max(first, datetime.strptime(start, "%Y-%m-%d").date())
+                high = min(last, datetime.strptime(end, "%Y-%m-%d").date()) if end else last
+                counted.update(low + timedelta(days=n) for n in range((high - low).days + 1))
+            if counted:
+                days[discord_id] = days.get(discord_id, 0) + len(counted)
+        return days
 
     def employee_overview(self, record_id: int) -> dict[str, object]:
         """Everything the timeline page summarises for one person.
