@@ -796,6 +796,13 @@ def _roster_row(
     ]
 
 
+def _from_to(store: ReceiptStore, event) -> tuple[str, str]:
+    """Ranks for promotions/demotions, the active window for a strike."""
+    if event["event_type"] == "Strike":
+        return format_date(event["event_date"]), format_date(store.strike_end(event["event_date"]))
+    return _rank_label(event["from_position"]), _rank_label(event["to_position"])
+
+
 def history_tab(store: ReceiptStore) -> TabData:
     header: list[object] = [
         "Date", "Name", "CID", "Event", "From", "To", "Reason", "Logged By", "Logged At",
@@ -808,8 +815,7 @@ def history_tab(store: ReceiptStore) -> TabData:
                 e["character_name"],
                 e["character_id"],
                 e["event_type"],
-                _rank_label(e["from_position"]),
-                _rank_label(e["to_position"]),
+                *_from_to(store, e),
                 e["reason"] or "",
                 _name_for(store, e["created_by"]),
                 format_time(e["created_at"]),

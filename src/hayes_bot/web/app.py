@@ -1682,8 +1682,13 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
                 "id": event["id"],
                 "type": event["event_type"],
                 "date": event["event_date"],
-                "from_position": event["from_position"] or "",
-                "to_position": event["to_position"] or "",
+                # A strike shows the window it is active for in the Change column.
+                "from_position": event["event_date"]
+                if event["event_type"] == "Strike"
+                else event["from_position"] or "",
+                "to_position": store.strike_end(event["event_date"])
+                if event["event_type"] == "Strike"
+                else event["to_position"] or "",
                 "reason": event["reason"] or "",
                 "by": _display_name_for(event["created_by"]),
                 "auto": False,

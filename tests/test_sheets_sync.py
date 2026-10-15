@@ -1,5 +1,5 @@
 from dataclasses import replace
-from datetime import datetime
+from datetime import date, datetime, timedelta
 
 import pytest
 
@@ -108,25 +108,42 @@ def test_promotion_moves_position_and_shows_on_the_roster(store) -> None:
 
 def test_strikes_count_cap_and_need_a_reason(store) -> None:
     rid = record_id(store, "1001")
+    first = date.today() - timedelta(days=3)
+    on = lambda n: (first + timedelta(days=n)).isoformat()  # noqa: E731
     with pytest.raises(ValueError, match="reason"):
-        store.add_employee_event(rid, event_type="Strike", event_date="2026-09-01", actor_id="r")
-    for _ in range(3):
+        store.add_employee_event(rid, event_type="Strike", event_date=on(0), actor_id="r")
+    for n in range(3):
         store.add_employee_event(
-            rid, event_type="Strike", event_date="2026-09-01", reason="late", actor_id="r"
+            rid, event_type="Strike", event_date=on(n), reason="late", actor_id="r"
         )
     with pytest.raises(ValueError, match="3 strikes"):
         store.add_employee_event(
-            rid, event_type="Strike", event_date="2026-09-02", reason="late", actor_id="r"
+            rid, event_type="Strike", event_date=on(3), reason="late", actor_id="r"
         )
-    store.add_employee_event(
-        rid, event_type="Strike Removed", event_date="2026-09-03", actor_id="r"
-    )
+    store.add_employee_event(rid, event_type="Strike Removed", event_date=on(3), actor_id="r")
 
     assert store.strike_count(rid) == 2
     tab = roster_tab(store, active_only=True)
     header = tab.header
     ann = next(r for r in tab.body if len(r) > 1 and r[1] == "Ann")
     assert ann[header.index("Strikes")] == "2/3"
+
+
+def test_strikes_last_14_days_chain_and_then_reset(store) -> None:
+    rid = record_id(store, "1001")
+    for day in ("2026-09-01", "2026-09-10"):  # second lands inside the first's 14 days
+        store.add_employee_event(rid, event_type="Strike", event_date=day, reason="x", actor_id="r")
+
+    assert store.strike_count(rid, today="2026-09-14") == 2
+    assert store.strike_count(rid, today="2026-09-23") == 2  # clock restarted on the 10th
+    assert store.strike_expiry(rid, today="2026-09-23") == "2026-09-24"
+    assert store.strike_count(rid, today="2026-09-24") == 0
+
+    # Nothing active any more, so the next strike is number 1 again.
+    store.add_employee_event(
+        rid, event_type="Strike", event_date="2026-10-05", reason="x", actor_id="r"
+    )
+    assert store.strike_count(rid, today="2026-10-06") == 1
 
 
 def test_promotion_needs_a_destination_and_dates_are_validated(store) -> None:
@@ -257,7 +274,7 @@ def test_managers_can_log_history_but_only_root_can_remove_it(store, tmp_path) -
     login(client, "mgr")
     client.post(
         f"/employees/{rid}/history",
-        data={"event_type": "Strike", "event_date": "2026-09-01", "reason": "late"},
+        data={"event_type": "Strike", "event_date": date.today().isoformat(), "reason": "late"},
     )
     page = client.get(f"/employees/{rid}/history").data.decode()
     assert "1/3" in page and "late" in page

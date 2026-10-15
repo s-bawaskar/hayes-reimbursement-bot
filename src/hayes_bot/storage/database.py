@@ -146,6 +146,8 @@ EMPLOYEE_EVENT_TYPES: tuple[str, ...] = (
     "Note",
 )
 MAX_STRIKES = 3
+# How long a strike stays active, counted from the day it was issued.
+STRIKE_DAYS = 14
 
 # The Google Forms whose responses are stored in form_submissions.
 FORM_TYPES: tuple[str, ...] = ("application", "resignation", "contract", "agreement")
@@ -2004,7 +2006,10 @@ class ReceiptStore:
                     "WHERE id = ?",
                     (actor_id, now, record_id),
                 )
-            if event_type == "Strike" and self._strike_count(connection, record_id) >= MAX_STRIKES:
+            if (
+                event_type == "Strike"
+                and self._strike_count(connection, record_id, today=event_date) >= MAX_STRIKES
+            ):
                 raise ValueError(f"Already at {MAX_STRIKES} strikes")
             if moves:
                 connection.execute(
@@ -2141,20 +2146,52 @@ class ReceiptStore:
             "commission_items": commission_items,
         }
 
-    def strike_count(self, record_id: int) -> int:
-        return self._strike_count(self._connection, record_id)
+    def strike_count(self, record_id: int, *, today: str | None = None) -> int:
+        return self._strike_count(self._connection, record_id, today=today)
+
+    def strike_expiry(self, record_id: int, *, today: str | None = None) -> str:
+        """The day the current run of strikes lapses, or "" with none active."""
+        return self._strike_state(self._connection, record_id, today)[1]
 
     @staticmethod
-    def _strike_count(connection: sqlite3.Connection, record_id: int) -> int:
-        row = connection.execute(
+    def strike_end(event_date: str) -> str:
+        """The last day a strike issued on `event_date` stays on the record."""
+        day = datetime.strptime(event_date, "%Y-%m-%d").date()
+        return (day + timedelta(days=STRIKE_DAYS)).isoformat()
+
+    @classmethod
+    def _strike_count(
+        cls, connection: sqlite3.Connection, record_id: int, *, today: str | None = None
+    ) -> int:
+        return cls._strike_state(connection, record_id, today)[0]
+
+    @classmethod
+    def _strike_state(
+        cls, connection: sqlite3.Connection, record_id: int, today: str | None
+    ) -> tuple[int, str]:
+        """(active strikes, lapse date). Each strike lasts STRIKE_DAYS from its
+        own date; one issued while the last is still running makes the next
+        number and restarts the clock from its date. Once the clock runs out
+        everything resets, so the next strike is number 1 again."""
+        rows = connection.execute(
             """
-            SELECT COALESCE(SUM(CASE event_type WHEN 'Strike' THEN 1
-                                                WHEN 'Strike Removed' THEN -1 ELSE 0 END), 0) AS n
-            FROM employee_events WHERE employee_record_id = ?
+            SELECT event_type, event_date FROM employee_events
+            WHERE employee_record_id = ? AND event_type IN ('Strike', 'Strike Removed')
+            ORDER BY event_date, id
             """,
             (record_id,),
-        ).fetchone()
-        return max(0, int(row["n"]))
+        ).fetchall()
+        level, lapse = 0, ""
+        for row in rows:
+            if row["event_type"] == "Strike":
+                level = level + 1 if lapse and row["event_date"] < lapse else 1
+                lapse = cls.strike_end(row["event_date"])
+            else:
+                level = max(0, level - 1)
+        now = today or datetime.now().astimezone().date().isoformat()
+        if not lapse or now >= lapse:
+            return 0, ""
+        return level, lapse if level else ""
 
     def create_form_submission(
         self,
