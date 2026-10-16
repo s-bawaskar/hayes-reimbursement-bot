@@ -1,0 +1,7 @@
+[Unit]
+Description=Check nginx config is valid and nginx is running; restore last good config if not
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/hayes-bot.env
+ExecStart=/opt/hayes-bot/scripts/nginx_guard.sh

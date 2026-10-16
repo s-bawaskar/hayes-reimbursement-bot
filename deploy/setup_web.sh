@@ -132,7 +132,15 @@ else
 fi
 
 log "Installing this app's nginx site (leaves every other site on this box untouched)"
-cat > "$NGINX_SITE_DEST" <<NGINXEOF
+# Only write the starter (port 80) site on a first run. Once certbot has added
+# its TLS blocks, rewriting would strip them, and hand edits must not be undone.
+if [ -f "$NGINX_SITE_DEST" ] && grep -q ssl_certificate "$NGINX_SITE_DEST"; then
+    echo "$NGINX_SITE_DEST already has TLS configured; leaving it as is."
+    NGINX_SITE_TARGET=/dev/null
+else
+    NGINX_SITE_TARGET="$NGINX_SITE_DEST"
+fi
+cat > "$NGINX_SITE_TARGET" <<NGINXEOF
 server {
 	listen 80;
 	listen [::]:80;
