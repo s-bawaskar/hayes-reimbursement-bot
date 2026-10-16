@@ -220,6 +220,30 @@ sudo systemctl start hayes-web-healthcheck.service
 journalctl -u hayes-web-healthcheck -n 5 --no-pager
 ```
 
+## nginx guard
+
+nginx fronts every site on this VM, so one bad config line takes all of them down. nginx
+only reads its config on start or reload, so a broken edit can sit unnoticed until the
+next restart (the daily `apt-daily-upgrade` restarts it). This happened on 2026-10-16: a
+repeated `client_max_body_size` line made the 06:11 UTC restart fail and both sites went
+dark for about 3 hours.
+
+`scripts/nginx_guard.sh` runs as root every 2 minutes (`hayes-nginx-guard.timer`):
+
+- Config valid: saves a snapshot of `/etc/nginx` to `/var/lib/hayes-bot/nginx-guard/last-good.tar.gz`, and starts nginx if it is stopped.
+- Config broken: keeps a copy of the broken config as `broken-<timestamp>.tar.gz` in that folder, restores the last-good snapshot, and starts nginx.
+- Posts to `HAYES_HEALTHCHECK_WEBHOOK_URL` (if set) whenever it has to act.
+
+```bash
+sudo cp deploy/systemd/hayes-nginx-guard.service deploy/systemd/hayes-nginx-guard.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now hayes-nginx-guard.timer
+```
+
+When hand-editing nginx on the VM, always run `sudo nginx -t` before `sudo systemctl reload nginx`.
+`deploy/setup_web.sh` only writes the starter site file on a first run; once certbot has
+added TLS it leaves the file alone.
+
 ## Commission reminder
 
 Every Sunday at 6 PM IST, `scripts/commission_reminder.py` posts to the

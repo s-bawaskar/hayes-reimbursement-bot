@@ -107,7 +107,8 @@ Do not put real Discord OAuth credentials or `FLASK_SECRET_KEY` values in source
 ## Deployment
 
 Production is an Azure VM running the web app under `systemd` (gunicorn behind nginx,
-TLS via certbot), with database backups and an auto-deploy timer that picks up pushes to
+TLS via certbot), with database backups, an uptime health check, an nginx guard that
+restores the last good config if nginx breaks, and an auto-deploy timer that picks up pushes to
 `main`. See [deploy/AZURE_DEPLOYMENT.md](deploy/AZURE_DEPLOYMENT.md) for the full setup.
 
 ## Security
