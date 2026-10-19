@@ -114,17 +114,30 @@ def test_promotion_also_moves_the_login_role_and_backfill_fixes_old_mismatches(s
     )  # fmt: skip
     assert store.get_profile("u-ann")["role"] == "Lead Mechanic"
 
-    # History-only entries leave the login role alone; the backfill then fixes drift.
+    # A role set on the Staff page carries over to the employee record too.
     store.set_profile_role("u-ann", "Intern Mechanic", actor_id="root")
-    store.add_employee_event(
-        rid, event_type="Promoted", event_date="2026-09-15", to_position="Lead Mechanic",
-        actor_id="u-root", record_only=True,
-    )  # fmt: skip
+    assert store.get_employee_record(rid)["position"] == "Intern Mechanic"
+
+    # Drift that predates the two-way sync (old data) is fixed by the backfill.
+    with store._transaction() as connection:
+        connection.execute(
+            "UPDATE employee_records SET position = 'Lead Mechanic' WHERE id = ?", (rid,)
+        )
     assert store.get_profile("u-ann")["role"] == "Intern Mechanic"
     assert [m["name"] for m in store.role_mismatches()] == ["Ann"]
     store.sync_profile_roles_from_records(actor_id="u-root")
     assert store.get_profile("u-ann")["role"] == "Lead Mechanic"
     assert store.role_mismatches() == []
+
+
+def test_new_signup_takes_its_role_from_the_employee_record(store) -> None:
+    rid = record_id(store, "2002")
+    store.update_employee_record(
+        rid, status="Active", position="Lead Mechanic", reason="", date_joined="",
+        date_left="", noc_status="Pending", actor_id="u-root",
+    )  # fmt: skip
+    store.create_profile("u-new", username="n", ingame_name="Nia New", cid="2002", status="pending")
+    assert store.get_profile("u-new")["role"] == "Lead Mechanic"
 
 
 def test_loa_sets_status_by_date_keeps_reason_off_the_sheet_and_counts_week_days(store) -> None:

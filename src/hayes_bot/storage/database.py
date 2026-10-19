@@ -279,6 +279,9 @@ class ReceiptStore:
                 """,
                 (discord_id, username, ingame_name, cid, status, now, now),
             )
+            record = self._profile_record(connection, discord_id, cid)
+            if record is not None and record["position"]:
+                self._sync_profile_role(connection, record, record["position"], discord_id, now)
 
     def update_profile_username(self, discord_id: str, username: str) -> None:
         """Keep a profile's displayed Discord username current on every login."""
@@ -373,6 +376,7 @@ class ReceiptStore:
                 (role, now, discord_id),
             )
             if previous is not None and previous["role"] != role:
+                self._sync_record_position(connection, discord_id, role, actor_id, now)
                 self._audit(
                     connection,
                     event_type="profile_role_changed",
@@ -1928,6 +1932,48 @@ class ReceiptStore:
                     },
                     created_at=now,
                 )
+
+    def _profile_record(
+        self, connection: sqlite3.Connection, discord_id: str, cid: str
+    ) -> sqlite3.Row | None:
+        """The active employee record behind a login profile: Discord ID, else CID."""
+        return connection.execute(
+            """
+            SELECT * FROM employee_records
+            WHERE status = 'Active'
+              AND (discord_id = ? OR (TRIM(?) <> '' AND TRIM(character_id) = TRIM(?)))
+            ORDER BY (discord_id = ?) DESC LIMIT 1
+            """,
+            (discord_id, cid, cid, discord_id),
+        ).fetchone()
+
+    def _sync_record_position(
+        self,
+        connection: sqlite3.Connection,
+        discord_id: str,
+        role: str,
+        actor_id: str,
+        now: str,
+    ) -> None:
+        """Carry a role set on the Staff page over to the profile's employee
+        record, so the two never drift. Management roles are left alone."""
+        manager = profile_role_rank("Manager")
+        profile = connection.execute(
+            "SELECT cid FROM profiles WHERE discord_id = ?", (discord_id,)
+        ).fetchone()
+        if profile is None or profile_role_rank(role) >= manager:
+            return
+        record = self._profile_record(connection, discord_id, profile["cid"])
+        if (
+            record is None
+            or record["position"] == role
+            or profile_role_rank(record["position"]) >= manager
+        ):
+            return
+        connection.execute(
+            "UPDATE employee_records SET position = ?, updated_by = ?, updated_at = ? WHERE id = ?",
+            (role, actor_id, now, record["id"]),
+        )
 
     def _record_profile(self, connection: sqlite3.Connection, record) -> sqlite3.Row | None:
         """The login profile behind an employee record: Discord ID, else CID."""
