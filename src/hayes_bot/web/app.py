@@ -1615,7 +1615,22 @@ def create_app(settings: Settings | None = None, store: ReceiptStore | None = No
             on_leave_ids=store.on_leave_record_ids(
                 datetime.now().astimezone(IST).date().isoformat()
             ),
+            role_mismatches=(
+                store.role_mismatches()
+                if (u := _session_user()) is not None and is_admin(settings, u.discord_id)
+                else []
+            ),
         )
+
+    @app.post("/employees/sync-roles")
+    @require_login
+    @require_root
+    def employee_records_sync_roles():
+        user = _session_user()
+        assert user is not None
+        changed = store.sync_profile_roles_from_records(actor_id=user.discord_id)
+        flash(f"Synced the login role of {len(changed)} staff to their employee record.")
+        return redirect(url_for("employee_records"))
 
     @app.post("/employees")
     @require_login

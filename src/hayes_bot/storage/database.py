@@ -1911,6 +1911,8 @@ class ReceiptStore:
                     record_id,
                 ),
             )
+            if previous["position"] != position:
+                self._sync_profile_role(connection, previous, position, actor_id, now)
             if previous["status"] != status:
                 self._audit(
                     connection,
@@ -1926,6 +1928,97 @@ class ReceiptStore:
                     },
                     created_at=now,
                 )
+
+    def _record_profile(self, connection: sqlite3.Connection, record) -> sqlite3.Row | None:
+        """The login profile behind an employee record: Discord ID, else CID."""
+        return connection.execute(
+            """
+            SELECT discord_id, role FROM profiles
+            WHERE (? <> '' AND discord_id = ?)
+               OR (TRIM(?) <> '' AND TRIM(cid) = TRIM(?))
+            ORDER BY (discord_id = ?) DESC LIMIT 1
+            """,
+            (
+                record["discord_id"] or "",
+                record["discord_id"] or "",
+                record["character_id"] or "",
+                record["character_id"] or "",
+                record["discord_id"] or "",
+            ),
+        ).fetchone()
+
+    def _sync_profile_role(
+        self,
+        connection: sqlite3.Connection,
+        record,
+        position: str,
+        actor_id: str,
+        now: str,
+    ) -> bool:
+        """Carry a record's position over to its profile's role, which is what
+        the commission panel and permissions read. Management roles (Manager and
+        up) are only ever set by hand, in either direction, so they are left
+        alone. Returns whether the profile changed."""
+        profile = self._record_profile(connection, record)
+        manager = profile_role_rank("Manager")
+        if (
+            profile is None
+            or profile["role"] == position
+            or profile_role_rank(profile["role"]) >= manager
+            or profile_role_rank(position) >= manager
+        ):
+            return False
+        connection.execute(
+            "UPDATE profiles SET role = ?, updated_at = ? WHERE discord_id = ?",
+            (position, now, profile["discord_id"]),
+        )
+        self._audit(
+            connection,
+            event_type="profile_role_changed",
+            actor_id=actor_id,
+            receipt_id=None,
+            period_id=None,
+            details={
+                "discord_id": profile["discord_id"],
+                "from_role": profile["role"],
+                "to_role": position,
+                "source": "employee_record",
+            },
+            created_at=now,
+        )
+        return True
+
+    def role_mismatches(self) -> list[dict[str, str]]:
+        """Active records whose position differs from their profile's role."""
+        found = []
+        for record in self.list_employee_records(status="Active"):
+            if not record["position"]:
+                continue
+            profile = self._record_profile(self._connection, record)
+            if (
+                profile is not None
+                and profile["role"] != record["position"]
+                and profile_role_rank(profile["role"]) < profile_role_rank("Manager")
+                and profile_role_rank(record["position"]) < profile_role_rank("Manager")
+            ):
+                found.append(
+                    {
+                        "name": record["character_name"],
+                        "from_role": profile["role"],
+                        "to_role": record["position"],
+                    }
+                )
+        return found
+
+    def sync_profile_roles_from_records(self, *, actor_id: str) -> list[dict[str, str]]:
+        """Backfill: set every mismatched profile's role to its record's position."""
+        now = datetime.now().astimezone().isoformat()
+        changed = self.role_mismatches()
+        with self._transaction() as connection:
+            for record in self.list_employee_records(status="Active"):
+                if record["position"]:
+                    self._sync_profile_role(connection, record, record["position"], actor_id, now)
+        return changed
 
     def delete_employee_record(self, record_id: int, *, actor_id: str) -> None:
         now = datetime.now().astimezone().isoformat()
@@ -2039,6 +2132,7 @@ class ReceiptStore:
                     "WHERE id = ?",
                     (to_position, actor_id, now, record_id),
                 )
+                self._sync_profile_role(connection, record, to_position, actor_id, now)
             cursor = connection.execute(
                 """
                 INSERT INTO employee_events (

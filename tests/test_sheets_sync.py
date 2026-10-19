@@ -106,6 +106,27 @@ def test_promotion_moves_position_and_shows_on_the_roster(store) -> None:
     assert ann[header.index("Joining Date")] == "10/08/2026"
 
 
+def test_promotion_also_moves_the_login_role_and_backfill_fixes_old_mismatches(store) -> None:
+    rid = record_id(store, "1001")
+    store.add_employee_event(
+        rid, event_type="Promoted", event_date="2026-09-14", to_position="Lead Mechanic",
+        actor_id="u-root",
+    )  # fmt: skip
+    assert store.get_profile("u-ann")["role"] == "Lead Mechanic"
+
+    # History-only entries leave the login role alone; the backfill then fixes drift.
+    store.set_profile_role("u-ann", "Intern Mechanic", actor_id="root")
+    store.add_employee_event(
+        rid, event_type="Promoted", event_date="2026-09-15", to_position="Lead Mechanic",
+        actor_id="u-root", record_only=True,
+    )  # fmt: skip
+    assert store.get_profile("u-ann")["role"] == "Intern Mechanic"
+    assert [m["name"] for m in store.role_mismatches()] == ["Ann"]
+    store.sync_profile_roles_from_records(actor_id="u-root")
+    assert store.get_profile("u-ann")["role"] == "Lead Mechanic"
+    assert store.role_mismatches() == []
+
+
 def test_loa_sets_status_by_date_keeps_reason_off_the_sheet_and_counts_week_days(store) -> None:
     rid = record_id(store, "1001")
     today = datetime.now(IST).date()
